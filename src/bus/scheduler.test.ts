@@ -28,6 +28,53 @@ function recordingBench(timing?: Parameters<typeof makeBench>[0]) {
   return { b, log, scheduler, run: (t: Transaction) => b.drive(scheduler.submit(t)) };
 }
 
+describe('a transport that takes its own time (ADR 0026)', () => {
+  // A sink that answers 150 ms after it is handed a frame, as the hasseb does.
+  function slow(observeAtResult: boolean) {
+    const b = makeBench();
+    const seen: number[] = [];
+    const starts: number[] = [];
+    const scheduler = new Scheduler({
+      clock: b.clock,
+      sink: {
+        send: (f, a) => {
+          starts.push(b.clock.now());
+          return new Promise((resolve) => {
+            b.clock.at(b.clock.now() + 150, () => {
+              void b.sink.send(f, a).then(resolve);
+            });
+          });
+        },
+        sendPanic: (f) => b.sink.sendPanic(f),
+      },
+      gate: {
+        judge: (t, now) => b.governor.judge(t, now),
+        observe: (sent, result) => {
+          seen.push(sent.at);
+          b.governor.observe(sent, result);
+        },
+        latch: () => {
+          b.governor.latch();
+        },
+      },
+      timing: b.timing,
+      observeAtResult,
+    });
+    return { b, seen, starts, run: (t: Transaction) => b.drive(scheduler.submit(t)) };
+  }
+  it('tells the gate a frame arrived when its result came back, never before', async () => {
+    const { seen, starts, run } = slow(true);
+    await run(tx([{ id: 'OFF', address: A }]));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBeGreaterThanOrEqual((starts[0] ?? 0) + 150);
+  });
+  it('the simulated bus keeps the true time, one frame after the start', async () => {
+    const { seen, starts, run } = slow(false);
+    await run(tx([{ id: 'OFF', address: A }]));
+    expect(seen[0]).toBeCloseTo((starts[0] ?? 0) + 14.2, 6);
+  });
+});
+
 describe('scheduler timing', () => {
   it('spaces frames with the default settling times', async () => {
     const { log, run } = recordingBench();

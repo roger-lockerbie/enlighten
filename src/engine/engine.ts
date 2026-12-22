@@ -8,7 +8,7 @@
  */
 import type { Cancel, Clock } from '../bus/clock.ts';
 import { Scheduler, type BusRecord, type Gate, type TxResult } from '../bus/scheduler.ts';
-import { withFloors, type BusTiming } from '../bus/timing.ts';
+import { HASSEB_PACE, withFloors, type BusTiming } from '../bus/timing.ts';
 import { addressText, short, type Address } from '../dali/address.ts';
 import {
   commandText,
@@ -583,7 +583,8 @@ export class Engine {
     const governor = new Governor({
       target: kind,
       shadow: kind === 'simulator' ? this.sim : new Simulator([]),
-      timing: this.timing,
+      // On hardware the governor predicts later frames at the hasseb's pace (ADR 0026).
+      timing: kind === 'hardware' ? { ...this.timing, ...HASSEB_PACE } : this.timing,
       ceilingArc: this.ceiling,
       shadowFedByTransport: kind === 'simulator',
       connectedAt: this.clock.now(),
@@ -624,6 +625,7 @@ export class Engine {
       sink: router,
       gate,
       timing: this.timing,
+      observeAtResult: kind === 'hardware',
       onFrame: (r) => {
         if (ref.conn !== undefined) this.onFrame(ref.conn, r);
       },

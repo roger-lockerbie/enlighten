@@ -86,6 +86,13 @@ export interface SchedulerOptions {
   readonly sink: FrameSink;
   readonly gate: Gate;
   readonly timing?: Partial<BusTiming>;
+  /**
+   * Tell the gate each frame reached the gear when its result came back, not one frame time after
+   * it was handed over. For a transport that takes its own time, such as the hasseb: its result is
+   * the latest the frame can have gone out, so what the gate holds after a frame is never short
+   * (ADR 0026). The simulated bus knows the true time and leaves this off.
+   */
+  readonly observeAtResult?: boolean;
   /** Called with each frame once it is done. */
   readonly onFrame?: (r: BusRecord) => void;
   /** Called as each approved frame is handed to the sink, before its result. */
@@ -97,6 +104,7 @@ export class Scheduler {
   private readonly sink: FrameSink;
   private readonly gate: Gate;
   readonly timing: BusTiming;
+  private readonly observeAtResult: boolean;
   private readonly onFrame: ((r: BusRecord) => void) | undefined;
   private readonly onStart: ((frame: TxFrame, source: Source) => void) | undefined;
   private readonly interactive: Queued[] = [];
@@ -121,6 +129,7 @@ export class Scheduler {
     this.sink = o.sink;
     this.gate = o.gate;
     this.timing = withFloors(o.timing ?? DEFAULT_TIMING);
+    this.observeAtResult = o.observeAtResult === true;
     this.onFrame = o.onFrame;
     this.onStart = o.onStart;
   }
@@ -227,7 +236,7 @@ export class Scheduler {
       const settle = settleMs(f, k === 0, this.timing);
       this.freeAt = end;
       this.record(wireStart - settle, end);
-      const deliverAt = wireStart + FORWARD_FRAME_MS;
+      const deliverAt = this.deliveredAt(wireStart);
       this.gate.observe({ frame: f, at: deliverAt, source: tx.source, tx: txId }, result);
       this.onFrame?.({ frame: f, source: tx.source, wireStart, deliverAt, end, settle, result });
       results.push(result);
@@ -305,10 +314,16 @@ export class Scheduler {
       const end = Math.max(this.clock.now(), wireStart + wireMs(f, this.timing));
       this.freeAt = end;
       this.record(wireStart - settle, end);
-      const deliverAt = wireStart + FORWARD_FRAME_MS;
+      const deliverAt = this.deliveredAt(wireStart);
       this.gate.observe({ frame: f, at: deliverAt, source: 'panic' }, result);
       this.onFrame?.({ frame: f, source: 'panic', wireStart, deliverAt, end, settle, result });
     }
+  }
+
+  /** When the gate is told a frame reached the gear. Called once the frame's result is in. */
+  private deliveredAt(wireStart: number): number {
+    const earliest = wireStart + FORWARD_FRAME_MS;
+    return this.observeAtResult ? Math.max(earliest, this.clock.now()) : earliest;
   }
 
   private waitFor(t: number): Promise<void> {

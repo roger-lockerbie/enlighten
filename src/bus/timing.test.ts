@@ -1,6 +1,14 @@
 /** U-bus: timing figures and floors. */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_TIMING, FLOOR_TIMING, frameMs, withFloors } from './timing.ts';
+import {
+  DEFAULT_TIMING,
+  FLOOR_TIMING,
+  HASSEB_PACE,
+  frameMs,
+  planFrames,
+  wireMs,
+  withFloors,
+} from './timing.ts';
 import { VirtualClock } from './clock.ts';
 
 const cmd = { sendTwice: false, expectReply: false };
@@ -69,5 +77,36 @@ describe('send-twice inside a transaction (dali.md section 14)', () => {
   it('is never under 56.7 ms, even after another frame of the same transaction', () => {
     expect(frameMs(twice, false, FLOOR_TIMING)).toBeGreaterThanOrEqual(56.7);
     expect(frameMs(twice, false, DEFAULT_TIMING)).toBeCloseTo(59.4, 6);
+  });
+});
+
+describe("a transport's own pace (ADR 0026)", () => {
+  const paced = { ...DEFAULT_TIMING, ...HASSEB_PACE };
+  const plain = { sendTwice: false, expectReply: false };
+  it('a frame keeps the bus for at least the pace, a pair for at least the pair pace', () => {
+    expect(wireMs(plain, paced)).toBe(120);
+    expect(wireMs({ sendTwice: false, expectReply: true }, paced)).toBe(120);
+    expect(wireMs(twice, paced)).toBe(290);
+    // Without a pace nothing changes.
+    expect(wireMs(plain, DEFAULT_TIMING)).toBeCloseTo(14.2, 6);
+  });
+  it('is under what the hasseb was measured at, so a prediction is never late', () => {
+    expect(HASSEB_PACE.frameMinMs).toBeLessThan(121);
+    expect(HASSEB_PACE.twiceMinMs).toBeLessThan(294);
+  });
+  it('spaces later frames of a plan and leaves the first where it was', () => {
+    const at = planFrames([plain, plain, twice], 0, paced);
+    const bare = planFrames([plain, plain, twice], 0, DEFAULT_TIMING);
+    expect(at[0]?.deliverAt).toBe(bare[0]?.deliverAt);
+    expect((at[1]?.wireStart ?? 0) - (at[0]?.wireStart ?? 0)).toBeCloseTo(120 + 14, 6);
+    expect((at[2]?.end ?? 0) - (at[2]?.wireStart ?? 0)).toBe(290);
+  });
+  it('survives the floors, and a pace that is not a number is dropped', () => {
+    expect(withFloors(paced)).toEqual(paced);
+    expect(withFloors({ frameMinMs: Number.NaN, twiceMinMs: -5 })).toEqual({
+      ...DEFAULT_TIMING,
+      twiceMinMs: 0,
+    });
+    expect(withFloors({})).toEqual(DEFAULT_TIMING);
   });
 });
