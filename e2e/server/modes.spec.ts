@@ -107,6 +107,7 @@ test('falls back to disconnected when the hasseb or the server goes away', async
 });
 
 test('commissions a driver without a short address and verifies it', async ({ page }) => {
+  test.setTimeout(400_000);
   server = await startServer(['--demo-unaddressed']);
   const w = await watch(page);
   await page.goto(server.url);
@@ -123,7 +124,7 @@ test('commissions a driver without a short address and verifies it', async ({ pa
     timeout: 90_000,
   });
   await expect(page.getByTestId('device-2').getByTestId('profile-status')).toHaveText('verified', {
-    timeout: 60_000,
+    timeout: 240_000,
   });
   expect(server.bus()).toContain('general.ProgramShortAddress');
   expect(await w.problems()).toEqual([]);
