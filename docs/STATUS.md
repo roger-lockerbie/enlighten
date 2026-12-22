@@ -492,8 +492,13 @@ Pass 2, with the tapes, so far:
 - **The check's wording misled the owner:** the restore text of `p4-system-failure-fade` says "Write the safety profile again", which reads as the check's own step of that name. It should name the button at the top of the Devices page.
 - **A lost bus changes the colour.** With SYSTEM FAILURE LEVEL 255 the level holds, but tape A went from 167 mirek to 400 mirek, its warmest, when the bus supply was pulled, and stayed there. The driver keeps a failure colour of its own, 400 mirek as shipped, and the profile never sets it.
 - **Storing 65535 as the failure colour fixes it.** SET TEMPORARY COLOUR TEMPERATURE with DTR0 and DTR1 at 255, then SET SYSTEM FAILURE LEVEL 255: after that the bus pull left tape A at 167 mirek and level 170. The profile should do this for colour gear. Done by hand on A0 only so far.
+- **Lowering MAX LEVEL pulls the output down at once.** `p4-max-below-level` on A0: level 200, MAX LEVEL 150, read 150 at once and after 2 s. The owner saw a step, not a fade. `maxLowerPullsDown: true` is confirmed.
+- **Panic with a send-twice frame in flight keeps the order.** The server's trace shows SET FADE TIME reported, then TERMINATE and OFF. The check records the transaction as dropped and `inFlight: false` although the frame went out, because its read-backs were dropped.
+- **A send-twice frame is reported twice,** with one sequence number: once for each copy. The second report's byte 8 holds the second byte of whatever frame was written since. The server moves on at the first report, about 140 ms before the second copy is done. Settings have all stored, so the hasseb queues the next frame, but the server should wait for the second report.
+- **After that check step the app refused a colour change on A0:** "its fade settings have not all been read back". Panic had dropped the read-back. `fade 0` cleared it. The check should read the fades again after itself, and the refusal should say how to clear it.
+- **The power-on colour is kept.** With tape A last at 167 mirek, a power cycle, ACTIVATE and a level brought it up at 370 mirek, the profile's warm colour. The light came on with the level, not the ACTIVATE.
 
-Pass 1 is done. Not done yet: the rest of pass 2 (parts 4 to 8), the research docs, the simulator's profile and bus timing, the exit crash, and the stage close.
+Part 4 is done but for the two `expert` steps. Pass 1 is done. Not done yet: the rest of pass 2 (parts 5 to 8), the research docs, the simulator's profile and bus timing, the exit crash, and the stage close.
 
 ## Tests known to fail now and then in CI
 
