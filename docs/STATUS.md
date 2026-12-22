@@ -2,7 +2,9 @@
 
 ## Where the build is up to
 
-Stages 0 to 11 are merged. The repo is public under Apache-2.0, and v0.1.0 was released on 2026-11-26 from `8d66815`, with the owner's yes to the licence, the public switch and the tag. Stage 12 (hardware day) is next. After it, between stages, the console gained help for every DALI command and `explain` (ADR 0023), merged as PR 25 on 2026-11-26. Version 0.2.0 carries it, tagged at the owner's request. Stage 11b (user documentation, ADR 0024) is PR 27, and version 0.3.0 carries it, tagged at the owner's request on 2026-11-27.
+Stages 0 to 11 are merged. The repo is public under Apache-2.0, and v0.1.0 was released on 2026-11-26 from `8d66815`, with the owner's yes to the licence, the public switch and the tag. Between stages, the console gained help for every DALI command and `explain` (ADR 0023), merged as PR 25 on 2026-11-26. Version 0.2.0 carries it, tagged at the owner's request. Stage 11b (user documentation, ADR 0024) is PR 27, and version 0.3.0 carries it, tagged at the owner's request on 2026-11-27.
+
+Stage 12 (hardware day) is in progress on the branch `stage-12-hardware-day`, not pushed. The hasseb and both drivers are on the bench, and the first bench session was on 2026-12-22. The fixes it led to have passed `pnpm verify` and both reviews, and none has been tried on the hardware yet. A second bench session is next: see "Next" at the end.
 
 ## Done in Stage 0
 
@@ -18,9 +20,7 @@ Stages 0 to 11 are merged. The repo is public under Apache-2.0, and v0.1.0 was r
 
 ## Open items
 
-- Private repo `roger-lockerbie/enlighten` exists, with Dependabot alerts on. PR 1 (Stage 0) is merged.
-- CodeQL is written but skips while the repo is private, because code scanning needs a paid plan there. It runs once the repo is public in Stage 11.
-- The `main` ruleset is not set: rulesets on a private repo need GitHub Pro. Add it in Stage 11. Until then, merge only with a green `verify`.
+- The repo is public, with Dependabot alerts, CodeQL and the `main` and `v*` rulesets on (Stage 11).
 - Commits use the GitHub noreply email.
 
 ## Stage 1 (research), merged
@@ -536,7 +536,8 @@ None of these has shown a fault in the app. Each failed once or twice on a CI ru
 
 ## Next
 
-- On hardware day: whether the `rate` unlock gets a control for the swing limit.
-- The flaky mounts test above.
-- The owner's decisions on S9-P1 and S9-T1, and the hidden-tab check by hand.
-- Stage 12 (hardware day) on Opus, whenever the hasseb arrives.
+- **Second bench session of Stage 12**, with the hasseb on the laptop. It tries the fixes on the real drivers and runs what the first session left: the list is under Stage 12 above and in `docs/TEST_PLAN.md` part 5, and it includes a 10 minute trial of the 5C light type on driver B.
+- **Then Stage 12 closes** with driver B as C5: walk the manual's hardware ledger, `pnpm verify`, push and PR when the owner asks.
+- **The owner's decisions from this stage:** S12-E10 (the simulator's defaults against what the drivers reported), S12-E5 (a stored power-on colour above the ceiling) and S12-E8 (the Playground's side choice on hardware), all in `docs/SECURITY_FINDINGS.md`. Also whether the `rate` unlock gets a control for the swing limit.
+- **Older, still open:** the owner's decisions on S9-P1 and S9-T1, the hidden-tab check by hand, and the flaky mounts test above.
+- **After Stage 12:** the 5C decision (its own stage if the trial shows the drivers support it), then the bench computer stage: a Raspberry Pi on the bench reached over the LAN by HTTPS, with the ENTTEC OCTO behind it. That stage replaces the loopback and SSH parts of ADR 0003 and drops WebHID, each with an ADR. The two do not depend on each other.
