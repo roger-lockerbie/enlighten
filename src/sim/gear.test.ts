@@ -64,6 +64,33 @@ describe('profile', () => {
   });
 });
 
+describe('C5 as the DA5-L presents it: Tc beside three RGB channels', () => {
+  // Hardware day: a colour temperature lights the whites and puts the colours out, RGB with ACTIVATE
+  // lights the colours and puts the whites out, and SET TEMPORARY WAF DIMLEVEL changes nothing.
+  const lit = (r: Rig) =>
+    gearOf(r)
+      .outputAt(r.t + 1)
+      .terminals.map((v) => v > 0);
+  it('lights the whites under Tc and the colours under RGBWAF, never both', () => {
+    const r = rig({}, 'C5', 'tc');
+    r.run(tcCommands(short(0), 250));
+    r.to('DAPC', 0, 170);
+    expect(lit(r)).toEqual([false, false, false, true, true]);
+    r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255]));
+    expect(lit(r)).toEqual([true, false, false, false, false]);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x80);
+    r.run(rgbwafCommands(short(0), [255, 255, 255, 254, 254, 255]));
+    expect(lit(r)).toEqual([true, false, false, false, false]);
+    r.run(tcCommands(short(0), 250));
+    expect(lit(r)).toEqual([false, false, false, true, true]);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
+  });
+  it('reports Tc and three channels', () => {
+    const r = rig({}, 'C5', 'tc');
+    expect(r.ask('DT8_QUERY_COLOUR_TYPE_FEATURES', 0)).toBe(98);
+  });
+});
+
 describe('1. frames and addresses', () => {
   it('answers by short address, group, broadcast and unaddressed broadcast', () => {
     const r = twoGear();

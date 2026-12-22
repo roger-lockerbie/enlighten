@@ -71,7 +71,7 @@ import {
   type ConsoleHost,
   type ConsoleLine,
 } from './console.ts';
-import { readFacts, type DriverFacts } from './inventory.ts';
+import { readFacts, takes, type DriverFacts } from './inventory.ts';
 import { Router } from './router.ts';
 import { send, StepError, toSubmitted, txOf } from './submit.ts';
 import { lookFits, type Edit, type Look } from '../design/look.ts';
@@ -1313,7 +1313,7 @@ export class Engine {
     if (!Number.isInteger(address) || address < 0 || address > 63) return 'An address is 0 to 63.';
     const facts = conn.facts.get(address);
     if (facts === undefined) return `A${String(address)} has not been read yet.`;
-    if (facts.drive !== drive)
+    if (!takes(facts, drive))
       return drive === 'tc'
         ? `A${String(address)} does not report colour temperature control.`
         : `A${String(address)} does not report RGBWAF channels.`;

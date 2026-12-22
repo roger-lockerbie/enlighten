@@ -35,6 +35,7 @@ import { msText } from '../console/values.ts';
 import type { Outcome } from '../safety/governor.ts';
 import type { Source } from '../safety/types.ts';
 import type { DeviceView, FadeSetting, Intent, OutputTarget, RequestResult } from './engine.ts';
+import { takes } from './inventory.ts';
 
 /** How a line of console output reads: `out` is plain, the rest are prefixed so colour is never needed. */
 export type ConsoleLineKind =
@@ -597,7 +598,7 @@ export class ConsoleExec {
       );
       return false;
     }
-    const odd = members.filter((m) => m.facts?.drive !== drive).map((m) => `A${String(m.address)}`);
+    const odd = members.filter((m) => !takes(m.facts, drive)).map((m) => `A${String(m.address)}`);
     if (odd.length > 0) {
       this.out(
         'refused',

@@ -54,6 +54,12 @@ export interface Colour {
   readonly tc: number;
   /** RGBWAF channel levels 0 to 254, channels 0 to 5. */
   readonly ch: readonly number[];
+  /**
+   * The colour type in force. Gear that reports Tc and RGBWAF channels both, as the DA5-L does in C5,
+   * lights only that side: its whites under Tc, its colours under RGBWAF (hardware day,
+   * docs/research/da5-l.md). Absent means Tc where the gear has it.
+   */
+  readonly active?: ColourType;
 }
 
 export type ColourType = 'tc' | 'rgbwaf';
@@ -181,6 +187,8 @@ function colourAt(p: ColourPlan, t: number): Colour {
   return {
     tc: p.from.tc + (p.to.tc - p.from.tc) * k,
     ch: p.from.ch.map((v, i) => v + ((p.to.ch[i] ?? v) - v) * k),
+    // The type changes when the change starts: the DA5-L put its whites out at the ACTIVATE.
+    ...(p.to.active === undefined ? {} : { active: p.to.active }),
   };
 }
 
@@ -218,6 +226,7 @@ export class Da5l {
     const colour: Colour = {
       tc: set.factoryTc === 'warmest' ? lim.physicalWarmest : lim.physicalCoolest,
       ch: [ch, ch, ch, ch, ch, ch],
+      active: this.model.tc ? 'tc' : 'rgbwaf',
     };
     let groups = 0;
     for (const g of opts.groups ?? []) groups |= 1 << g;
@@ -385,14 +394,18 @@ export class Da5l {
     const span = lim.physicalWarmest - lim.physicalCoolest;
     const warm = span > 0 ? clamp((c.tc - lim.physicalCoolest) / span, 0, 1) : 0.5;
     const steps = set.pwmSteps;
+    // Gear with Tc and RGBWAF channels both lights one side at a time.
+    const both = this.model.tc && this.model.channels > 0;
+    const colours = c.active === 'rgbwaf';
     const terminals = this.model.sources.map((src) => {
       let w: number;
       if (src === null) w = 0;
       else if (src === 'arc') w = 1;
       else if (src === 'warm' || src === 'cool') {
         const f = src === 'warm' ? warm : 1 - warm;
-        w = set.tcMix === 'constant-total' ? f : Math.min(1, 2 * f);
-      } else {
+        w = both && colours ? 0 : set.tcMix === 'constant-total' ? f : Math.min(1, 2 * f);
+      } else if (both && !colours) w = 0;
+      else {
         const ch = clamp(c.ch[src] ?? 0, 0, 254);
         w = set.channelLaw === 'linear' ? ch / 254 : arcToFraction(ch);
       }
@@ -616,10 +629,14 @@ export class Da5l {
           s.tcOutOfRange = true;
         }
       } else s.tcOutOfRange = false;
-      to = { tc, ch: cur.ch };
+      to = { tc, ch: cur.ch, active: 'tc' };
       s.activeType = 'tc';
     } else if (t.type === 'rgbwaf') {
-      to = { tc: cur.tc, ch: cur.ch.map((v, i) => (t.ch[i] === MASK ? v : (t.ch[i] ?? v))) };
+      to = {
+        tc: cur.tc,
+        ch: cur.ch.map((v, i) => (t.ch[i] === MASK ? v : (t.ch[i] ?? v))),
+        active: 'rgbwaf',
+      };
       s.activeType = 'rgbwaf';
     }
     const fade = this.profile.settings.colourFade === 'fade-time' ? ms : 0;
@@ -641,8 +658,12 @@ export class Da5l {
     const cur = this.colourNow(at);
     const to: Colour =
       c.type === 'tc'
-        ? { tc: c.tc === MASK16 ? cur.tc : this.tcClamped(c.tc), ch: cur.ch }
-        : { tc: cur.tc, ch: cur.ch.map((v, i) => (c.ch[i] === MASK ? v : (c.ch[i] ?? v))) };
+        ? { tc: c.tc === MASK16 ? cur.tc : this.tcClamped(c.tc), ch: cur.ch, active: 'tc' }
+        : {
+            tc: cur.tc,
+            ch: cur.ch.map((v, i) => (c.ch[i] === MASK ? v : (c.ch[i] ?? v))),
+            active: 'rgbwaf',
+          };
     this.s.activeType = c.type;
     const fade = this.profile.settings.colourFade === 'fade-time' ? ms : 0;
     this.pushPlan(at, { colour: { from: cur, to, start: at, end: at + fade } });
@@ -703,8 +724,12 @@ export class Da5l {
       pc === null
         ? cur
         : pc.type === 'tc'
-          ? { tc: pc.tc === MASK16 ? cur.tc : this.tcClamped(pc.tc), ch: cur.ch }
-          : { tc: cur.tc, ch: cur.ch.map((v, i) => (pc.ch[i] === MASK ? v : (pc.ch[i] ?? v))) };
+          ? { tc: pc.tc === MASK16 ? cur.tc : this.tcClamped(pc.tc), ch: cur.ch, active: 'tc' }
+          : {
+              tc: cur.tc,
+              ch: cur.ch.map((v, i) => (pc.ch[i] === MASK ? v : (pc.ch[i] ?? v))),
+              active: 'rgbwaf',
+            };
     this.schedulePlan(when, {
       level: { from: lvl, to: lvl, start: when, end: when, offAtEnd: false },
       colour: { from: colour, to: colour, start: when, end: when },
@@ -734,8 +759,12 @@ export class Da5l {
       const cur = this.colourAt(when);
       const to: Colour =
         fc.type === 'tc'
-          ? { tc: fc.tc === MASK16 ? cur.tc : this.tcClamped(fc.tc), ch: cur.ch }
-          : { tc: cur.tc, ch: cur.ch.map((v, i) => (fc.ch[i] === MASK ? v : (fc.ch[i] ?? v))) };
+          ? { tc: fc.tc === MASK16 ? cur.tc : this.tcClamped(fc.tc), ch: cur.ch, active: 'tc' }
+          : {
+              tc: cur.tc,
+              ch: cur.ch.map((v, i) => (fc.ch[i] === MASK ? v : (fc.ch[i] ?? v))),
+              active: 'rgbwaf',
+            };
       this.schedulePlan(when, { colour: { from: cur, to, start: when, end: when } });
       return;
     }
@@ -750,8 +779,12 @@ export class Da5l {
       fc === null || !this.model.dt8
         ? cur
         : fc.type === 'tc'
-          ? { tc: fc.tc === MASK16 ? cur.tc : this.tcClamped(fc.tc), ch: cur.ch }
-          : { tc: cur.tc, ch: cur.ch.map((v, i) => (fc.ch[i] === MASK ? v : (fc.ch[i] ?? v))) };
+          ? { tc: fc.tc === MASK16 ? cur.tc : this.tcClamped(fc.tc), ch: cur.ch, active: 'tc' }
+          : {
+              tc: cur.tc,
+              ch: cur.ch.map((v, i) => (fc.ch[i] === MASK ? v : (fc.ch[i] ?? v))),
+              active: 'rgbwaf',
+            };
     this.schedulePlan(when, {
       level: {
         from: ms > 0 ? from : target,
@@ -1403,7 +1436,7 @@ export class Da5l {
         if (!m.tc || s.activeType !== 'tc') return undefined;
         const cur = this.colourNow(at);
         const tc = this.tcClamped(Math.round(cur.tc) + (sp.id === 'DT8_TC_STEP_COOLER' ? -1 : 1));
-        const to = { tc, ch: cur.ch };
+        const to: Colour = { tc, ch: cur.ch, active: 'tc' };
         this.pushPlan(at, { colour: { from: to, to, start: at, end: at } });
         return undefined;
       }
