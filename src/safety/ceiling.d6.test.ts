@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { short } from '../dali/address.ts';
 import { decode, type Frame } from '../dali/codec.ts';
 import { framesForAll } from '../dali/sequences.ts';
-import { benchA, benchB } from '../sim/profile.ts';
+import { benchA, channelsB } from '../sim/profile.ts';
 import { Rig } from '../sim/rig.ts';
 import { Simulator } from '../sim/simulator.ts';
 import { asSubmit, makeBench, type Bench } from '../../tests/harness/bench.ts';
@@ -23,7 +23,7 @@ async function litBench(
 ): Promise<Bench> {
   const sim = Simulator.of([
     { id: 'A', profile: benchA({ maxLowerPullsDown: pulls }), opts: { shortAddress: 0 } },
-    { id: 'B', profile: benchB({ maxLowerPullsDown: pulls }), opts: { shortAddress: 1 } },
+    { id: 'B', profile: channelsB({ maxLowerPullsDown: pulls }), opts: { shortAddress: 1 } },
   ]);
   // On hardware the governor lights no gear whose colour it does not know, so the gear is lit when
   // the app connects.

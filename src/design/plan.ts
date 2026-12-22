@@ -24,6 +24,11 @@ export const MAX_ROWS = 5000;
 export interface Driver {
   readonly address: number;
   readonly drive: Drive;
+  /**
+   * True when a driver driven by colour temperature takes RGBWAF channel levels as well. It lights
+   * its whites or its colours, whichever was activated last (ADR 0025).
+   */
+  readonly channels?: boolean;
   /** Group membership, one bit a group. */
   readonly groups: number;
   /** The lowest level it holds. A fade from off starts here. */
@@ -219,7 +224,8 @@ export function planTimed(
     const arc = Math.min(s.arc, ceiling);
     if (arc !== s.arc) notes.add('A level above the ceiling is planned at the ceiling.');
     let colour = s.colour;
-    if (colour.kind !== 'none' && colour.kind !== d.drive) {
+    const also = colour.kind === 'rgbwaf' && d.drive === 'tc' && d.channels === true;
+    if (colour.kind !== 'none' && colour.kind !== d.drive && !also) {
       notes.add(
         `A${String(d.address)} does not take ${colour.kind === 'tc' ? 'a colour temperature' : 'RGBWAF channel levels'}: it gets the level only.`,
       );

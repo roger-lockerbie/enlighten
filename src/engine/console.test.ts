@@ -149,11 +149,13 @@ describe('typed console lines', () => {
   it('refuses a colour where the driver does not report it (SPEC D2)', async () => {
     const t = setup();
     await t.settle();
-    const { r, out } = await t.type('tc 1 2700K');
+    const { r, out } = await t.type('rgb 0 1 2 3');
     expect(r.ok).toBe(false);
     expect(out[0]).toMatch(/^refused: /);
-    const g = await t.type('tc all 2700K');
-    expect(g.out[0]).toMatch(/^refused: A1 does not report colour temperature control\.$/);
+    const g = await t.type('rgb all 1 2 3');
+    expect(g.out[0]).toMatch(/^refused: A0 does not report RGBWAF channels\.$/);
+    // Driver B reports colour temperature and channels both, so it takes either (ADR 0025).
+    expect((await t.type('tc all 2700K')).r.ok).toBe(true);
   });
 
   it('stores a scene and reads it back, and lists the scenes', async () => {
@@ -386,7 +388,7 @@ describe('scripts', () => {
   it('stops at a refused step and names its line', async () => {
     const t = setup();
     await t.settle();
-    const { r } = await runAll(t, 'bad', 'level 0 50\ntc 1 2700K\noff 0');
+    const { r } = await runAll(t, 'bad', 'level 0 50\nrgb 0 1 2 3\noff 0');
     expect(r?.ok).toBe(false);
     expect(t.lines().slice(-2)).toEqual([
       expect.stringMatching(/^refused: /),

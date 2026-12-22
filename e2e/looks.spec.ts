@@ -61,10 +61,10 @@ test('a look is written to a slot, read back, recalled, and marked when it chang
   // The other driver takes the plain look in the same slot, and one command recalls both.
   await page.getByTestId('slots-driver').selectOption('1');
   await expect(page.getByTestId('slot-3-state')).toHaveText('Empty.');
-  // A look with a colour temperature is not offered to an RGBWAF driver.
+  // Tape B's driver takes a colour temperature and channel levels both, so the look is offered.
   await expect(
     page.getByTestId('slot-3-look').getByRole('option', { name: 'Warm low' }),
-  ).toBeDisabled();
+  ).toBeEnabled();
   await page.getByTestId('slot-3-look').selectOption('Plain half');
   await page.getByTestId('slot-3-write').click();
   await expect(page.getByTestId('slot-3-state')).toContainText('Holds arc 140, read back.');

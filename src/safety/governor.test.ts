@@ -35,7 +35,7 @@ const reason = (v: Verdict) => (v.kind === 'refuse' ? v.reason : '');
 
 let b: Bench;
 beforeEach(async () => {
-  b = makeBench();
+  b = makeBench({ sim: Simulator.benchWithChannels() });
   await b.ready();
   await b.clock.advance(5000);
 });
@@ -112,7 +112,7 @@ describe('registers', () => {
     expect(b.governor.dtrView()).toEqual([7, 8, 9]);
   });
   it('a command that reads an unknown register is refused', () => {
-    const g = new Governor({ target: 'simulator', shadow: Simulator.bench() });
+    const g = new Governor({ target: 'simulator', shadow: Simulator.benchWithChannels() });
     expect(reason(g.judge(tx([c('SET_MAX_LEVEL', A)], 'profile'), 0))).toMatch(
       /DTR0, which is unknown/,
     );
@@ -490,7 +490,11 @@ describe('the hardware target', () => {
     expect(reason(second)).toMatch(/hard step/);
   });
   it('broadcasts count a phantom driver while the inventory is stale', () => {
-    const g = new Governor({ target: 'hardware', shadow: Simulator.bench(), connectedAt: -10_000 });
+    const g = new Governor({
+      target: 'hardware',
+      shadow: Simulator.benchWithChannels(),
+      connectedAt: -10_000,
+    });
     g.observe(
       {
         frame: framesFor(c('OFF', broadcast))[0] ?? {
@@ -540,7 +544,7 @@ describe('the safety profile (S1)', () => {
     expect([g?.maxLevel, g?.powerOnLevel, g?.systemFailureLevel]).toEqual([220, 0, 255]);
   });
   it('a linear curve is a mismatch and the address stays unverified', async () => {
-    const sim = Simulator.bench();
+    const sim = Simulator.benchWithChannels();
     const r = new (await import('../sim/rig.ts')).Rig(sim);
     r.set('DT6_SELECT_DIMMING_CURVE', 0, 1);
     const h = makeBench({ sim });
@@ -562,7 +566,7 @@ describe('the safety profile (S1)', () => {
     expect(res.unconfirmed.length).toBe(2);
   });
   it('MIN LEVEL above the ceiling is lowered first', async () => {
-    const sim = Simulator.bench();
+    const sim = Simulator.benchWithChannels();
     const r = new (await import('../sim/rig.ts')).Rig(sim);
     r.set('SET_MIN_LEVEL', 0, 240);
     const h = makeBench({ sim });

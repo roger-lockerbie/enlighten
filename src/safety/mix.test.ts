@@ -21,6 +21,14 @@ describe('the mix measure', () => {
     expect(mixSum(c5, [0, 0, 0])).toBe(1);
     expect(mixSum(c5, [254, 254, 0])).toBe(2);
     expect(mixSum({ ...c5, together: true }, [])).toBe(4);
+    // With the side in force known, it alone counts.
+    expect(mixSum(c5, [254, 254, 254], 'tc')).toBe(1);
+    expect(mixSum(c5, [254, 254, 0], 'rgbwaf')).toBe(2);
+    expect(mixSum(c5, [], 'rgbwaf')).toBe(3);
+    expect(measure(0.5, c5, [254, 254, 254], 'tc')).toBe(0.5);
+    // The side means nothing for gear with one control, or for the worst case.
+    expect(mixSum({ tc: false, channels: 3 }, [254, 254, 254], 'tc')).toBe(3);
+    expect(mixSum(WORST_FACTS, [], 'tc')).toBe(7);
     // One control alone is as before.
     expect(mixSum({ tc: true, channels: 0 }, [])).toBe(1);
     expect(mixSum({ tc: false, channels: 3 }, [254, 127, 0])).toBeCloseTo(1.5, 6);

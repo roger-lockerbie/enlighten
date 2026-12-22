@@ -48,14 +48,14 @@ test('a refused step stops the script and names its line', async ({ page }) => {
   await goTo(page, 'Scripts');
   await page.getByTestId('script-new').click();
   await page.getByTestId('script-name').fill('bad colour');
-  await page.getByTestId('script-text').fill('level 1 100\ntc 1 2700K\noff 1');
+  await page.getByTestId('script-text').fill('level 0 100\nrgb 0 1 2 3\noff 0');
   await expect(page.getByTestId('script-parse')).toContainText('It parses: 3 steps');
   await page.getByTestId('script-save').click();
   await expect(page.getByTestId('script-message')).toContainText('Saved bad colour.');
   await page.getByTestId('script-run').click();
   const log = consoleLog(page);
   await expect(log).toContainText('bad colour stopped at line 2.', { timeout: 30_000 });
-  await expect(log).not.toContainText('+ 3: off 1');
+  await expect(log).not.toContainText('+ 3: off 0');
   await noProblems(w);
 });
 

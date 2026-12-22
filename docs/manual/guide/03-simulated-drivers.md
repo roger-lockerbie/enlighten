@@ -13,13 +13,13 @@ On the Devices page, the inventory lists what each driver reported when it was s
 
 ![The inventory: 1 scan again, 2 the safety profile's state, 3 how the driver is driven](../img/devices-inventory.png)
 
-| Column                     | Tells you                                                                               |
-| -------------------------- | --------------------------------------------------------------------------------------- |
-| Safety profile             | Whether the app's safety values were written and read back (2)                          |
-| Driven by                  | Colour temperature, or RGBWAF channels (3). This decides which controls the driver gets |
-| Physical minimum, MIN, MAX | How dim it can go, and its own ceiling                                                  |
-| Power on, System failure   | What it does when power returns, and when the bus fails                                 |
-| Fade time, rate, extended  | The fades it has stored                                                                 |
+| Column                     | Tells you                                                                                     |
+| -------------------------- | --------------------------------------------------------------------------------------------- |
+| Safety profile             | Whether the app's safety values were written and read back (2)                                |
+| Driven by                  | Colour temperature, RGBWAF channels, or both (3). This decides which controls the driver gets |
+| Physical minimum, MIN, MAX | How dim it can go, and its own ceiling                                                        |
+| Power on, System failure   | What it does when power returns, and when the bus fails                                       |
+| Fade time, rate, extended  | The fades it has stored                                                                       |
 
 Give a driver a name in the Name column and the console will take that name in place of the address.
 

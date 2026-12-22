@@ -639,9 +639,21 @@ export class Da5l {
       };
       s.activeType = 'rgbwaf';
     }
-    const fade = this.profile.settings.colourFade === 'fade-time' ? ms : 0;
+    const fade = this.colourFadeMs(cur, to, at, ms);
     this.pushPlan(at, { colour: { from: cur, to, start: at, end: at + fade } });
     if (this.profile.settings.temporaryClearedAfterActivate) this.clearTemp();
+  }
+
+  /**
+   * How long a colour change takes. A change of colour type on gear with both (whites to colours or
+   * back) has nothing lit to fade from, so by default it is a step: a profile setting, to try on the
+   * bench.
+   */
+  private colourFadeMs(from: Colour, to: Colour, at: number, ms: number): number {
+    if (this.profile.settings.colourFade !== 'fade-time') return 0;
+    const was = from.active ?? this.typeAt(at);
+    const changes = to.active !== undefined && to.active !== was;
+    return changes && this.profile.settings.colourTypeChange === 'step' ? 0 : ms;
   }
 
   private clearTemp(): void {
@@ -657,8 +669,9 @@ export class Da5l {
     if (c === null || !this.model.dt8) return;
     const cur = this.colourNow(at);
     const to: Colour = this.storedOver(c, cur);
+    const was = this.typeAt(at);
     this.s.activeType = to.active ?? c.type;
-    const fade = this.profile.settings.colourFade === 'fade-time' ? ms : 0;
+    const fade = this.colourFadeMs({ ...cur, active: cur.active ?? was }, to, at, ms);
     this.pushPlan(at, { colour: { from: cur, to, start: at, end: at + fade } });
   }
 

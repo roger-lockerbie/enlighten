@@ -136,7 +136,9 @@ test('solves in the light worker, follows the bus, and matches the pure core', a
   const expected = illuminanceAt(g, response, light, ph.face, ph.s, ph.t).xyz[1];
   expect(Math.abs(lux / expected - 1)).toBeLessThan(0.03);
   await expect(page.getByTestId('probe')).toContainText('Floor');
-  await expect(page.getByTestId('probe')).toContainText(/30\d0 K/);
+  // The driver mixes between its own limits, 2500 to 6250 K, and the tape's whites are 2700 and
+  // 6500 K, so the light is cooler than the 3000 K asked for.
+  await expect(page.getByTestId('probe')).toContainText(/3[23]\d0 K/);
 
   // False colour by lux: the same pixels through the palette.
   await page.getByTestId('false-colour').getByRole('button', { name: 'Lux' }).click();

@@ -130,10 +130,10 @@ describe('colour intents', () => {
     const { engine, settle, drive, idle, sim } = setup();
     await settle();
     await idle();
-    expect(await drive(engine.request({ kind: 'tc', address: 1, mirek: 300 }, 'ui'))).toEqual({
-      ok: false,
-      reason: 'A1 does not report colour temperature control.',
-    });
+    // Driver B reports colour temperature and channels both, so it takes either (ADR 0025).
+    expect((await drive(engine.request({ kind: 'tc', address: 1, mirek: 300 }, 'ui'))).ok).toBe(
+      true,
+    );
     expect(
       await drive(
         engine.request({ kind: 'rgbwaf', address: 0, channels: [1, 2, 3, 4, 5, 255] }, 'ui'),
@@ -338,10 +338,7 @@ describe('Apply in Commit mode', () => {
     expect(
       await ask({ kind: 'apply', address: 1, mirek: 300, channels: [0, 0, 0, 0, 0, 0] }),
     ).toEqual({ ok: false, reason: 'Apply a colour temperature or channels, not both.' });
-    expect(await ask({ kind: 'apply', address: 1, mirek: 300 })).toEqual({
-      ok: false,
-      reason: 'A1 does not report colour temperature control.',
-    });
+    expect((await ask({ kind: 'apply', address: 1, mirek: 300 })).ok).toBe(true);
     expect((await ask({ kind: 'apply', address: 0, mirek: 70_000 })).ok).toBe(false);
     expect(await ask({ kind: 'apply', address: 0, channels: [0, 0, 0, 0, 0, 0] })).toEqual({
       ok: false,
@@ -403,7 +400,7 @@ describe('start and set-up', () => {
     await drive(engine.request({ kind: 'apply', address: 1, arc: 150 }, 'ui'));
     await idle();
     expect(sim.unit('B')?.gear.levelAt(1e12)).toBeGreaterThan(0);
-    expect(engine.snapshot().bench.map((b) => b.setup.presentation)).toEqual(['tc', 'rgbwaf']);
+    expect(engine.snapshot().bench.map((b) => b.setup.presentation)).toEqual(['tc', 'tc']);
     expect(
       await drive(engine.setBench({ B: { presentation: 'tc', settings: {} } }, 'script')),
     ).toEqual({
@@ -419,16 +416,20 @@ describe('start and set-up', () => {
     );
     expect(tooHigh.ok ? '' : tooHigh.reason).toContain('raise the ceiling to at least arc 230');
     const r = await drive(
-      engine.setBench({ B: { presentation: 'tc', settings: { maxLowerPullsDown: false } } }, 'ui'),
+      engine.setBench(
+        { B: { presentation: 'rgbwaf', settings: { maxLowerPullsDown: false } } },
+        'ui',
+      ),
     );
     expect(r.ok).toBe(true);
     expect(sim.unit('B')?.gear.levelAt(1e12)).toBe(0);
     await settle();
     const s = engine.snapshot();
-    expect(s.devices.find((d) => d.address === 1)?.facts?.drive).toBe('tc');
+    // Driver B as five RGBWAF channels and no Tc, in place of the measured presentation.
+    expect(s.devices.find((d) => d.address === 1)?.facts?.drive).toBe('rgbwaf');
     expect(s.devices.every((d) => d.verified)).toBe(true);
     expect(s.bench.find((b) => b.unit === 'B')?.setup).toEqual({
-      presentation: 'tc',
+      presentation: 'rgbwaf',
       settings: { maxLowerPullsDown: false },
     });
     expect(s.bench.find((b) => b.unit === 'A')?.setup.presentation).toBe('tc');

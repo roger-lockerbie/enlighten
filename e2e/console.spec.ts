@@ -23,7 +23,7 @@ test('sends commands through the governor and prints what happened', async ({ pa
   await typeLine(page, 'query 0,1 level');
   await expect(log).toContainText('A1: actual level 0 (off) [0x00]');
   // A colour the driver does not report is refused, and the refusal is announced.
-  await typeLine(page, 'tc 1 2700K');
+  await typeLine(page, 'rgb 0 1 2 3');
   await expect(log).toContainText('refused:');
   await expect(page.getByTestId('console-alert')).toContainText('refused:');
   await typeLine(page, 'frob');

@@ -62,6 +62,8 @@ export interface Da5lSettings {
   c5Whites: 'w-warm-a-cool' | 'w-cool-a-warm';
   /** A stored Tc of 65535 (no change) applied while the RGBWAF channels are lit. */
   maskedTcStored: 'keeps-type' | 'to-tc';
+  /** A change of colour type (whites to colours or back) on gear with both, when a fade is set. */
+  colourTypeChange: 'step' | 'fade';
   factoryPowerOnLevel: number;
   factorySystemFailureLevel: number;
   factoryMaxLevel: number;
@@ -107,7 +109,7 @@ export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
   identify: 'flash-min-max',
   reset: 'immediate',
   deviceTypes: 'dt6-and-dt8',
-  tcLimits: { coolest: 154, warmest: 370, physicalCoolest: 154, physicalWarmest: 370 },
+  tcLimits: { coolest: 160, warmest: 400, physicalCoolest: 160, physicalWarmest: 400 },
   pwmSteps: 0,
   acceptsLinearCurve: true,
   autoActivation: true,
@@ -116,6 +118,7 @@ export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
   c2Terminals: ['WW', 'CW', 'WW', 'CW', 'unused'],
   c5Whites: 'w-warm-a-cool',
   maskedTcStored: 'keeps-type',
+  colourTypeChange: 'step',
   factoryPowerOnLevel: 254,
   factorySystemFailureLevel: 254,
   factoryMaxLevel: 254,
@@ -315,10 +318,10 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
   },
   {
     key: 'tcLimits',
-    unknown: 'Tc limits in C2',
-    default: '2700 to 6500 K (370 to 154 mirek), a placeholder from tape A',
+    unknown: 'Tc limits',
+    default: '2500 to 6250 K (400 to 160 mirek), as both drivers report them',
     alternative: 'any limits',
-    source: 'da5-l.md profile defaults',
+    source: 'da5-l.md, measured on hardware day',
     hardwareDay: 'QUERY COLOUR VALUE 128 to 131 (part 2)',
   },
   {
@@ -384,6 +387,16 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
     alternative: 'the colour type goes to Tc, and the whites light at the last colour temperature',
     source: 'da5-l.md, measured on hardware day: seen on tape A only, where the type cannot change',
     hardwareDay: 'On driver B with RGB lit, pull the bus supply with the profile written (part 4)',
+  },
+  {
+    key: 'colourTypeChange',
+    unknown: 'A change between the whites and the colours with a fade time set (C5)',
+    default: 'a step: the new side lights at once at its new colour',
+    alternative: 'a fade from the values the new side last held, lit or not',
+    source:
+      'da5-l.md, measured on hardware day: the whites went out at the ACTIVATE, with no fade set',
+    hardwareDay:
+      'Driver B at a white, fade time 4 s, then rgb: watch for a step or a fade (part 5)',
   },
   {
     key: 'factoryPowerOnLevel',
@@ -479,9 +492,14 @@ export function da5l(
   };
 }
 
-/** Driver A on the bench: C2 with tape A. Driver B: C5 with tape B (SPEC R14.1). */
+/**
+ * Driver A on the bench: C2 with tape A. Driver B: C5 with tape B (SPEC R14.1). As measured, C5
+ * reports Tc beside three RGBWAF channels and lights one side at a time (ADR 0025).
+ */
 export const benchA = (s: Partial<Da5lSettings> = {}) => da5l('C2', 'tc', s);
-export const benchB = (s: Partial<Da5lSettings> = {}) => da5l('C5', 'rgbwaf', s);
+export const benchB = (s: Partial<Da5lSettings> = {}) => da5l('C5', 'tc', s);
+/** C5 presenting five RGBWAF channels and no Tc: not what the bench measured, kept for tests. */
+export const channelsB = (s: Partial<Da5lSettings> = {}) => da5l('C5', 'rgbwaf', s);
 
 export interface ColourModel {
   readonly dt8: boolean;

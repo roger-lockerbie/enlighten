@@ -61,9 +61,22 @@ The simulator has a setting for what a stored 65535 does while the RGBWAF channe
 - Tape B's level on Hardware is held to about 13% at the default ceiling, up from about 10%. Its whites could go to the full ceiling if the governor knew the colour type in force. That needs the type tracked through every way it can change without the app (a scene, a power cycle, a lost bus, another controller), so it is not done here.
 - The ceiling stays a comfort feature. MAX LEVEL in the driver bounds each side on its own.
 
+## Amendment 1 (2026-12-22): the simulated bench is the measured C5
+
+The owner confirmed the drivers stay as they are: A in C2 and B in C5. The first two items of "Left for later" are done.
+
+- **The simulated bench.** Driver B is now the DA5-L in C5 as measured: colour temperature beside three channels, one side lit at a time. The simulator's Tc limits are the 160 to 400 mirek both drivers report. The five-channel presentation stays as `Simulator.benchWithChannels()`, for the tests of the rules for gear with channels and no Tc.
+- **The Playground.** A driver that takes both gets a "Whites" or "Colours" choice, and the panel shows the control for the side chosen. It follows the driver when the side changes by another hand.
+- **Looks, scenes, sequences and effects.** A driver driven by colour temperature that has channels as well takes a look of either kind (`lookFits`, the planner's `Driver.channels`). The planner reads the colour a driver shows now from the side that is lit.
+- **The ceiling counts the side that is lit, where the colour is known.** With the unlit channels counted, the simulated tape B's whites were held to a third of the ceiling and `first-light` was refused at a low ceiling. The governor's shadow follows each ACTIVATE, so on the simulator the measure takes the whites as one channel or the channels' sum, whichever side is lit. On a hardware connection the colour is never known, so the measure there is unchanged: the brighter side, with every channel full. A change of side is judged like any colour change: lighting all three colours at full at a level that suits the whites is refused, or the level in the same transaction is lowered.
+- **A change of side with a fade set is a step, by default.** The simulator had faded from the channel values the new side last held, which were never lit, and showed a flash that the rate guard then refused. What the driver does is not known: the bench saw the whites go out at the ACTIVATE with no fade set. It is a profile setting (`colourTypeChange`), with a bench check listed. The rate guard counts a change of side at a steady level as a hard step either way.
+- **`first-light`** lights tape B's whites by colour temperature. The white and amber channels it used do nothing on the measured driver.
+
+The 5C light type (five addresses, one for each output) is not built. It waits on a bench trial of whether the units have it.
+
 ## Left for later
 
-- The simulated bench still presents tape B with five RGBWAF channels, and the simulator's Tc limits are still the placeholder 154 to 370 mirek (the drivers report 160 to 400). Changing the defaults moves the Playground, the design pages, about 30 tests and the manual's pictures.
-- The Playground and the design pages take one control for each address. Offering both on tape B is UI work.
+- Done in amendment 1: the simulated bench still presents tape B with five RGBWAF channels, and the simulator's Tc limits are still the placeholder 154 to 370 mirek (the drivers report 160 to 400). Changing the defaults moves the Playground, the design pages, about 30 tests and the manual's pictures.
+- Done in amendment 1: the Playground and the design pages take one control for each address. Offering both on tape B is UI work.
 - Both wait on a question for the client: whether white and colour should mix on tape B. The DA5-L's 5C light type gives each of the five outputs its own address, which would allow it and would change how tape B is driven again.
 - Untried: a lost bus while RGB is active on driver B, and whether a store clears the temporary colour.

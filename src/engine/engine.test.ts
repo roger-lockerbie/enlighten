@@ -133,8 +133,9 @@ describe('the simulated bench', () => {
       [1, true, 'verified'],
     ]);
     expect(s.devices[0]?.facts?.drive).toBe('tc');
-    expect(s.devices[1]?.facts?.drive).toBe('rgbwaf');
-    expect(s.devices[1]?.facts?.assigned).toHaveLength(6);
+    // Driver B reports colour temperature and three channels (ADR 0025).
+    expect(s.devices[1]?.facts?.drive).toBe('tc');
+    expect(s.devices[1]?.facts?.colour).toMatchObject({ tc: true, channels: 3 });
     expect(s.devices[0]?.facts?.tcLimits?.coolest).toBeGreaterThan(0);
     expect(s.inventoryStale).toBe(false);
     engine.dispose();

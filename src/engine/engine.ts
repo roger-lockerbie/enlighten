@@ -189,6 +189,8 @@ export interface LightView {
   readonly target: number;
   readonly mirek: number;
   readonly channels: readonly number[];
+  /** Which the gear lights by now, on gear that takes both: its whites (Tc) or its channels. */
+  readonly colourType?: 'tc' | 'rgbwaf';
   readonly fadeTime: number;
   readonly extendedFade: number;
   readonly fastFade: number;
@@ -2255,9 +2257,11 @@ export class Engine {
   /** Write a look to one slot of one driver, and check the level it reads back. */
   async sceneWrite(address: number, slot: number, look: Look, source: Source): Promise<Outcome> {
     if (!isPerson(source)) return no('Only a person writes a look to a driver.');
-    const drive = this.active()?.facts.get(address)?.drive;
-    if (drive === undefined) return no(`A${String(address)} has not been read yet. Scan first.`);
-    const unfit = lookFits(look, drive);
+    const facts = this.active()?.facts.get(address);
+    const drive = facts?.drive;
+    if (facts === undefined || drive === undefined)
+      return no(`A${String(address)} has not been read yet. Scan first.`);
+    const unfit = lookFits(look, drive, takes(facts, 'rgbwaf'));
     if (unfit !== undefined) return no(unfit);
     return this.sceneJob(`Look "${look.name}" to A${String(address)}`, (_conn, submit) =>
       writeSlot(submit, source, address, slot, look, drive),
@@ -2579,6 +2583,7 @@ export class Engine {
         target: u.gear.finalLevel(),
         mirek: colour.tc,
         channels: [...colour.ch],
+        ...(colour.active === undefined ? {} : { colourType: colour.active }),
         fadeTime: st.fadeTime,
         extendedFade: st.extendedFade,
         fastFade: st.fastFade,

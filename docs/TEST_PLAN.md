@@ -214,6 +214,8 @@ Since ADR 0022 the app refuses a faded level on colour gear, and both bench driv
 - [ ] A new level mid-fade, and DAPC 255 mid-fade.
 - [ ] DAPC 0 with a fade time.
 - [ ] A colour change with a 4 s fade. Watch, and poll the fade-running bit. The holding rules of ADR 0019 refuse this from the app: see part 8 for how it is run.
+- [ ] On driver B at a white, with a 4 s fade time, send an RGB colour: whether the change of side is a step or a fade (`colourTypeChange`). Run as the item above is.
+- [ ] Switch driver B to the 5C light type at the buttons and run `tools/read_as_shipped.py`: whether the unit has it, the addresses it takes, and whether MAX LEVEL and POWER ON LEVEL survive the switch. Switch back to C5 and read again.
 - [ ] A colour temperature outside the limits.
 - [ ] Temporary colour before and after ACTIVATE (selector 208).
 - [ ] What SET SCENE stores as colour, with and without a temporary colour.

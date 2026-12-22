@@ -47,7 +47,7 @@ A mismatch is not an error. It is the app telling you that the library and the d
 
 ## One look, several drivers
 
-A look is not tied to one driver, but its colour has to be of a kind the driver takes: a look with a colour temperature fits tape A, and one with channel levels fits tape B. Write a warm white look to slot 0 of tape A and a matching channel mix to slot 0 of tape B, and "Recall on several drivers" brings both to it with one command. Each driver goes to what its own slot holds.
+A look is not tied to one driver, but its colour has to be of a kind the driver takes: a look with a colour temperature fits either tape, and one with channel levels fits tape B only. Write a warm white look to slot 0 of both tapes, and "Recall on several drivers" brings both to it with one command. Each driver goes to what its own slot holds.
 
 "On" can be every driver or a group. A group is made in the console: `group 0 add 1` and `group 1 add 1` put both tapes in group 1, and `scan` then brings the app's inventory up to date.
 

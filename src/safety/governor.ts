@@ -26,7 +26,7 @@ import {
 import type { Simulator, SimUnit } from '../sim/simulator.ts';
 import { Da5l, RESET_DEAF_MS } from '../sim/gear.ts';
 import { da5l, type Da5lProfile } from '../sim/profile.ts';
-import { maxArcForMix, measure, mixSum, WORST_FACTS, type ColourFacts } from './mix.ts';
+import { maxArcForMix, measure, mixSum, WORST_FACTS, type ColourFacts, type Side } from './mix.ts';
 import { PHANTOM, predictEvents, ROOM, scopeOf } from './rate/trace.ts';
 import { swingLimit, violations, withExtra, type Extra, type Violation } from './rate/guard.ts';
 import {
@@ -910,7 +910,8 @@ export class Governor {
       const f = this.factsFor(u);
       // 255 keeps the level, and the measure counts a masked channel (255) as full.
       const lvl = Math.min(level, this.ceiling);
-      if (measure(arcToFraction(lvl), f, t.ch) > arcToFraction(this.ceiling) + 1e-9) {
+      // A stored channel colour lights the channels when it is recalled.
+      if (measure(arcToFraction(lvl), f, t.ch, 'rgbwaf') > arcToFraction(this.ceiling) + 1e-9) {
         return no('the pending colour at that level would pass the ceiling.');
       }
     }
@@ -937,6 +938,16 @@ export class Governor {
     const known = n !== null && this.info.get(n)?.colourKnown === true;
     // An unknown colour has no channels to read, and the measure counts a missing channel as full.
     return known ? u.gear.colourAt(t).ch : [];
+  }
+
+  /**
+   * The side gear with Tc and channels both lights by, when the colour is known: the shadow follows
+   * each ACTIVATE. Unknown, as it always is on hardware, the measure takes the brighter side.
+   */
+  private sideOf(u: SimUnit, t: number): Side | undefined {
+    const n = u.gear.shortAddress;
+    const known = n !== null && this.info.get(n)?.colourKnown === true;
+    return known ? u.gear.colourAt(t).active : undefined;
   }
 
   /**
@@ -1027,7 +1038,10 @@ export class Governor {
     // Every time is inside the range: breakpoints come from it, and the rest lie between them.
     let max = 0;
     for (const t of times) {
-      max = Math.max(max, measure(u.gear.arcFractionAt(t), facts, this.colourOf(u, t)));
+      max = Math.max(
+        max,
+        measure(u.gear.arcFractionAt(t), facts, this.colourOf(u, t), this.sideOf(u, t)),
+      );
     }
     return max;
   }
@@ -1068,7 +1082,7 @@ export class Governor {
         let cap = value;
         for (const u of over) {
           if (!u.gear.hears(p.cmd.address)) continue;
-          const sum = mixSum(this.factsFor(u), this.colourOf(u, to));
+          const sum = mixSum(this.factsFor(u), this.colourOf(u, to), this.sideOf(u, to));
           cap = Math.min(cap, maxArcForMix(this.ceiling, sum));
         }
         if (cap >= value || cap < 1) return f;

@@ -6,7 +6,7 @@
   import type { Unlock } from '../../safety/types.ts';
   import StatusChip from '../components/StatusChip.svelte';
   import { MAX_NAME } from '../../store/schema.ts';
-  import { assignedText, driveText, kelvin, num } from '../format.ts';
+  import { assignedText, drivenBy, kelvin, num } from '../format.ts';
   import type { AppState } from '../state.svelte.ts';
   import HardwareCheck from './HardwareCheck.svelte';
   import SimDrivers from './SimDrivers.svelte';
@@ -122,7 +122,7 @@
                       kind={d.ceiling}
                     />
                   </td>
-                  <td>{driveText(d.facts?.drive)}</td>
+                  <td>{drivenBy(d.facts)}</td>
                   <td>{d.facts?.deviceTypes.join(', ') ?? 'not read'}</td>
                   <td>{num(d.facts?.physicalMinimum)}</td>
                   <td>{num(d.facts?.minLevel)}</td>

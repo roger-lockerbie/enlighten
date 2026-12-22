@@ -20,23 +20,36 @@ export interface ColourFacts {
 /** What the governor assumes when the gear has not said: every channel present, all lit together. */
 export const WORST_FACTS: ColourFacts = { tc: true, channels: 6, together: true };
 
+/** Which side gear with Tc and channels both lights by: its whites (Tc) or its channels. */
+export type Side = 'tc' | 'rgbwaf';
+
 /**
  * The sum of channel fractions for a colour state. Channels beyond `facts.channels` do not count.
- * Gear that reports Tc and channels both counts as the brighter of its two sides, whichever colour
- * type is in force: the governor does not track the type.
+ * Gear that reports Tc and channels both lights one side at a time. When the side in force is known
+ * it alone counts: the whites as one channel, or the channels' sum. When it is not known, as on
+ * hardware, the gear counts as the brighter of its two sides.
  */
-export function mixSum(facts: ColourFacts, ch: readonly number[]): number {
+export function mixSum(facts: ColourFacts, ch: readonly number[], side?: Side): number {
   if (!facts.tc && facts.channels <= 0) return 1;
   let channels = 0;
   for (let i = 0; i < facts.channels; i++)
     channels += Math.min(254, Math.max(0, ch[i] ?? 254)) / 254;
   if (!facts.tc) return channels;
-  if (facts.channels > 0 && facts.together !== true) return Math.max(1, channels);
+  if (facts.channels > 0 && facts.together !== true) {
+    if (side === 'tc') return 1;
+    if (side === 'rgbwaf') return channels;
+    return Math.max(1, channels);
+  }
   return 1 + channels;
 }
 
-export function measure(arcFraction: number, facts: ColourFacts, ch: readonly number[]): number {
-  return arcFraction * mixSum(facts, ch);
+export function measure(
+  arcFraction: number,
+  facts: ColourFacts,
+  ch: readonly number[],
+  side?: Side,
+): number {
+  return arcFraction * mixSum(facts, ch, side);
 }
 
 /** The highest arc level whose measure stays at or under the ceiling for a given mix sum. */

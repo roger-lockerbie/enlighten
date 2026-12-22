@@ -77,7 +77,7 @@ Choose Both and the simulator follows every frame and predicts each answer. Wher
 A divergence is not a fault. It is the simulator being wrong about something, which is the most useful thing the first day can find. Each one points at a setting under "Simulator settings" on the Devices page: change the setting to what the driver did, and the simulator is right from then on.
 
 > [!WARNING] Untried on hardware (HW-05)
-> The simulator's DA5-L comes from documents, not from a driver. Expect divergences, in fades above all. The first day found that the driver in C5 reports colour temperature beside three colour channels, and lights its whites or its colours, never both. On the bench `tc 1` drives the whites and `rgb 1` the colours. The simulated bench still shows tape B with five channels.
+> The simulator's DA5-L comes from documents, not from a driver. Expect divergences, in fades above all. The first day found that the driver in C5 reports colour temperature beside three colour channels, and lights its whites or its colours, never both. On the bench `tc 1` drives the whites and `rgb 1` the colours. The simulated bench now matches.
 
 ## The hardware check
 

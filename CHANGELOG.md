@@ -16,6 +16,10 @@ The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both 
 
 ### Changed
 
+- The simulated bench matches the bench: tape B's driver reports colour temperature beside three colour channels and lights its whites or its colours, and both drivers' colour temperature limits are 160 to 400 mirek.
+- The Playground gives tape B a "Whites" or "Colours" choice. Looks, scenes, sequences and effects take either kind of colour on it.
+- On the simulator the ceiling counts the side of tape B that is lit. On hardware it still counts the brighter side with every channel full.
+- `first-light` lights tape B's whites by colour temperature.
 - The spec and the manual state how long panic's OFF takes through the hasseb: about 180 ms when the bus is idle and about 490 ms with a send-twice frame in flight. They used to say 100 ms, which this hasseb cannot meet. The order stays TERMINATE then OFF.
 - The simulator's C5 driver presented as colour temperature beside RGB lights its whites or its colours, never both, as the real driver does. The simulated bench still presents tape B with five channels.
 - The ceiling counts a driver that reports colour temperature and channels both as its brighter side. On Hardware tape B is held to a third of the ceiling, not a quarter.

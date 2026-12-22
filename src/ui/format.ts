@@ -2,7 +2,7 @@
 import { percentText } from '../dali/curve.ts';
 import { mirekToKelvin } from '../dali/sequences.ts';
 import type { Connection, OutputTarget } from '../engine/engine.ts';
-import type { DriveMode } from '../engine/inventory.ts';
+import { takes, type DriveMode } from '../engine/inventory.ts';
 
 /** Output % for an arc level, as the top bar shows it. */
 export function percent(arc: number): string {
@@ -47,6 +47,13 @@ export function driveText(d: DriveMode | undefined): string {
     case undefined:
       return 'not read yet';
   }
+}
+
+/** How a driver is driven, from what it reports. Gear with Tc and channels both takes either. */
+export function drivenBy(facts: Parameters<typeof takes>[0] | undefined): string {
+  if (facts?.drive === 'tc' && takes(facts, 'rgbwaf'))
+    return 'Colour temperature or RGBWAF channels';
+  return driveText(facts?.drive);
 }
 
 export function num(x: number | undefined | null): string {

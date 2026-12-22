@@ -44,7 +44,7 @@ On every change to Hardware or Both, and on every reconnect, the app forgets wha
 In Both, each difference between what the simulator predicted and what the driver answered goes to the divergence log on the Bus monitor page.
 
 > [!WARNING] Untried on hardware (HW-05)
-> The simulator's DA5-L is built from documents, and its C5 driver presents five RGBWAF channels. The real driver in C5 reports colour temperature beside three colour channels (first day on hardware, ADR 0025). It lights its whites under a colour temperature and its colours under RGB, never both, and a white or amber channel value does nothing. The console drives it either way: `tc` for the whites, `rgb` for the colours. The Playground and the design pages drive it by colour temperature only, and the simulated bench has not been changed to match yet.
+> The simulator's DA5-L is built from documents. The real driver in C5 reports colour temperature beside three colour channels (first day on hardware, ADR 0025). It lights its whites under a colour temperature and its colours under RGB, never both, and a white or amber channel value does nothing. The console drives it either way: `tc` for the whites, `rgb` for the colours. The Playground gives it a "Whites" or "Colours" choice, and looks, sequences and effects take either kind of colour. The simulated bench has been changed to match.
 
 ## What keeps the lights safe if something stops
 

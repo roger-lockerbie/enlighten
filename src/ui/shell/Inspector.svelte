@@ -6,7 +6,7 @@
 <script lang="ts">
   import type { Page } from '../../store/schema.ts';
   import StatusChip from '../components/StatusChip.svelte';
-  import { assignedText, driveText, kelvin, num } from '../format.ts';
+  import { assignedText, drivenBy, kelvin, num } from '../format.ts';
   import type { AppState } from '../state.svelte.ts';
 
   let { app, page }: { app: AppState; page: Page } = $props();
@@ -58,7 +58,7 @@
     </div>
     <dl data-testid="inspector-values">
       <dt>Driven by</dt>
-      <dd>{driveText(f?.drive)}</dd>
+      <dd>{drivenBy(f)}</dd>
       <dt>Actual level</dt>
       <dd>{num(f?.level)}</dd>
       <dt>MAX LEVEL</dt>

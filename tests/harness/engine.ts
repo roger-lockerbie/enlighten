@@ -19,10 +19,19 @@ export interface SimEngine {
 }
 
 export function simEngine(
-  o: { extras?: readonly ExtraUnit[]; options?: Partial<EngineOptions>; start?: number } = {},
+  o: {
+    extras?: readonly ExtraUnit[];
+    options?: Partial<EngineOptions>;
+    start?: number;
+    /** Driver B with five RGBWAF channels and no Tc, as it was modelled before the bench (ADR 0025). */
+    channelsB?: boolean;
+  } = {},
 ): SimEngine {
   const clock = new VirtualClock(o.start ?? 1000);
-  const sim = Simulator.bench({ at: clock.now() });
+  const sim =
+    o.channelsB === true
+      ? Simulator.benchWithChannels({ at: clock.now() })
+      : Simulator.bench({ at: clock.now() });
   const extras = o.extras ?? [];
   for (const x of extras) sim.add(extraUnit(x, clock.now()));
   const simTransport = new SimTransport(sim, clock, withFloors({}), { keepLog: true });

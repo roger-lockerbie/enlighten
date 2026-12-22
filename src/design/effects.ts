@@ -232,7 +232,9 @@ const only = (
   drive: Driver['drive'],
   what: string,
 ): string | undefined => {
-  const other = drivers.find((d) => d.drive !== drive);
+  const other = drivers.find(
+    (d) => d.drive !== drive && !(drive === 'rgbwaf' && d.drive === 'tc' && d.channels === true),
+  );
   return other === undefined ? undefined : `A${String(other.address)} does not take ${what}.`;
 };
 

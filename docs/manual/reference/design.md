@@ -22,7 +22,7 @@ Three ways to keep a piece of lighting design. All are stored in this browser, t
 | Colour | None, a colour temperature, or RGBWAF channel levels |
 | Fade   | None, or one of the driver's fade values             |
 
-A look is not tied to one driver, but a look with a colour fits only drivers that take that kind of colour: writing a colour temperature look to an RGBWAF driver is refused. The editor's "Take what a driver shows now" copies a driver's level and colour into the look. The slot map says, for each driver, which look is in which of its 16 scene slots.
+A look is not tied to one driver, but a look with a colour fits only drivers that take that kind of colour: writing a channel levels look to a colour temperature driver is refused. A driver that reports both, as tape B's does, takes either. The editor's "Take what a driver shows now" copies a driver's level and colour into the look. The slot map says, for each driver, which look is in which of its 16 scene slots.
 
 | Action               | Does                                                                    | Sends                                                                |
 | -------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------- |

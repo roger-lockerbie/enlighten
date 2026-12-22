@@ -23,13 +23,13 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 
 **R14. Both tape types.**
 
-- R14.1 The simulator starts with two devices that match the bench: address 0 as a DA5-L in C2 with tape A, and address 1 as a DA5-L in C5 with tape B.
+- R14.1 The simulator starts with two devices that match the bench: address 0 as a DA5-L in C2 with tape A, and address 1 as a DA5-L in C5 with tape B. Driver B presents as the bench measured it: colour temperature beside three RGBWAF channels, lighting its whites or its colours (ADR 0025).
 - R14.2 The visualiser can have up to six mounts. Each mount chooses a tape type and binds to an address. Addresses beyond the bench's two exist in the simulator only, and are marked "simulated only" in Hardware and Both.
 
 **Inventory.**
 
 - D1 A scan finds addresses 0 to 63 with QUERY CONTROL GEAR PRESENT, asks the same of gear without a short address, then reads device types, colour type features, RGBWAF channel count and assigned colours, colour temperature limits, physical minimum, MIN, MAX, power-on and system-failure levels, fade time and rate, extended fade time, the dimming curve, gear features, all 16 scene levels and group membership.
-- D2 The app chooses how to drive each address from what it reports: colour temperature commands if the gear is Tc capable, RGBWAF channel control otherwise. It never assumes. Amended by ADR 0025: gear that reports Tc and RGBWAF channels both takes either from the console and the engine, and lights by the colour type last activated. Where the app has to pick one control for an address (the Playground and the design pages), it picks colour temperature.
+- D2 The app chooses how to drive each address from what it reports: colour temperature commands if the gear is Tc capable, RGBWAF channel control otherwise. It never assumes. Amended by ADR 0025: gear that reports Tc and RGBWAF channels both takes either from the console and the engine, and lights by the colour type last activated. The Playground shows such gear one control at a time, with a choice of whites or colours. A look, a sequence step and an effect each carry their own kind of colour, and such gear takes either.
 - D3 Commissioning (address assignment) is behind the `reset` unlock and a confirmation that names what will change.
 
 ## 2. The app and its security
@@ -59,7 +59,7 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 - R6.3 Raising needs a confirmation that states the old and new values. Scripts, sequences, effects, switches and imports cannot raise it.
 - R6.4 The top bar shows the ceiling and, for each address, whether the driver's MAX LEVEL matches it: verified, pending or mismatch.
 - R6.5 A ceiling below a driver's physical minimum is refused, with the lowest value that driver can hold.
-- R6.6 For RGBWAF gear, arc fraction times the sum of channel fractions is held to the ceiling. This part exists only in the app. Gear that reports Tc and RGBWAF channels both lights one colour type at a time, and counts as the brighter of its two sides (ADR 0025).
+- R6.6 For RGBWAF gear, arc fraction times the sum of channel fractions is held to the ceiling. This part exists only in the app. Gear that reports Tc and RGBWAF channels both lights one colour type at a time. Where the app knows the colour (the simulator), the side that is lit counts alone: the whites as one channel, or the sum of the channels. Where it does not (a hardware connection), the gear counts as the brighter of its two sides (ADR 0025).
 
 **S1. Gear safety profile.**
 

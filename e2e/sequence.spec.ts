@@ -13,15 +13,15 @@ test('a built-in sequence shows every change and frame, exports, and passes the 
   await goTo(page, 'Sequences');
   await page.getByTestId('preset-night').click();
   await expect(page.getByTestId('sequence-name')).toHaveValue('Night fade-in');
-  // Two drivers: 16 minutes and 9 minutes for each. Driver B's colour goes in first, while it is
-  // off. Driver A is at 2700 K already, from its safety profile.
-  await expect(page.getByTestId('plan-summary')).toContainText('5 changes');
+  // Two drivers: 16 minutes and 9 minutes for each. Each driver's colour goes in first, while it is
+  // off: both start at their warmest, 2500 K, and the sequence asks for 2700 K.
+  await expect(page.getByTestId('plan-summary')).toContainText('6 changes');
   await expect(page.getByTestId('plan-summary')).toContainText('ending at 25 min');
   const rows = page.getByTestId('plan-rows');
   await expect(rows).toContainText('16 min (extended fade 0x4F)');
   await expect(rows).toContainText('9 min (extended fade 0x48)');
   await expect(rows).toContainText('arc 195 (20.0%)');
-  await expect(rows).toContainText('arc 0 (off), R 0, G 0, B 0, W 254, A 0');
+  await expect(rows).toContainText('arc 0 (off), 2700 K');
   await page.getByTestId('plan-frames-toggle').click();
   await expect(page.getByTestId('plan-frames')).toContainText('SET EXTENDED FADE TIME A0');
   await expect(page.getByTestId('plan-frames')).toContainText('DAPC A1 195');
@@ -45,7 +45,7 @@ test('a built-in sequence shows every change and frame, exports, and passes the 
     rows: unknown[];
   };
   expect(parsed.format).toBe('enlighten-design');
-  expect(parsed.rows).toHaveLength(5);
+  expect(parsed.rows).toHaveLength(6);
 
   // The check runs the plan on a copy of the bench and sends nothing to the bench itself.
   await page.getByTestId('run-check').click();

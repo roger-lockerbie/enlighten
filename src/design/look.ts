@@ -49,9 +49,13 @@ const NO_CHANGE: Channels = [255, 255, 255, 255, 255, 255];
 /** A colour temperature of MASK: activating it changes nothing. */
 const TC_MASK = 0xffff;
 
-/** Why a look cannot go to a driver, or undefined when it can. */
-export function lookFits(look: Look, drive: Drive): string | undefined {
+/**
+ * Why a look cannot go to a driver, or undefined when it can. A driver driven by colour temperature
+ * may take RGBWAF channel levels as well, as the DA5-L in C5 does (ADR 0025): `channels` says so.
+ */
+export function lookFits(look: Look, drive: Drive, channels = false): string | undefined {
   if (look.colour.kind === 'none' || look.colour.kind === drive) return undefined;
+  if (look.colour.kind === 'rgbwaf' && drive === 'tc' && channels) return undefined;
   return look.colour.kind === 'tc'
     ? 'This look has a colour temperature, and the driver does not take one.'
     : 'This look has RGBWAF channel levels, and the driver does not take them.';

@@ -41,7 +41,10 @@ const reason = (v: Verdict): string => (v.kind === 'refuse' ? v.reason : '');
 const OK = { ok: true };
 const no = (r: string) => ({ ok: false, reason: r });
 
-function bare(target: 'simulator' | 'hardware' = 'simulator', shadow = Simulator.bench()) {
+function bare(
+  target: 'simulator' | 'hardware' = 'simulator',
+  shadow = Simulator.benchWithChannels(),
+) {
   return new Governor({ target, shadow, connectedAt: -10_000 });
 }
 
@@ -77,7 +80,7 @@ describe('replies to more than one address', () => {
 
 describe('the ceiling measure inside a fade', () => {
   it('finds a peak between breakpoints, where the level fades up as the colour mix fades down', async () => {
-    const b = makeBench();
+    const b = makeBench({ sim: Simulator.benchWithChannels() });
     await b.ready();
     await b.clock.advance(3000);
     const r = new Rig(b.sim, b.clock.now());
@@ -105,7 +108,7 @@ describe('the ceiling setting', () => {
   });
   it('a governor cannot start with a ceiling outside 1 to 254', () => {
     const make = (ceilingArc: number) => () =>
-      new Governor({ target: 'simulator', shadow: Simulator.bench(), ceilingArc });
+      new Governor({ target: 'simulator', shadow: Simulator.benchWithChannels(), ceilingArc });
     for (const bad of [0, 255, 1.5, Number.NaN]) {
       expect(make(bad)).toThrow('The ceiling must be an arc level from 1 to 254.');
     }
@@ -240,7 +243,7 @@ describe('verifying an address from its read-backs', () => {
 
 describe('rules, to the exact outcome', () => {
   it('a DAPC clamp carries one note, and other values above the ceiling are not touched', async () => {
-    const b = makeBench();
+    const b = makeBench({ sim: Simulator.benchWithChannels() });
     await b.ready();
     const v = b.governor.judge(tx([c('DAPC', A, 254)]), b.clock.now() + 5000);
     expect(v.kind === 'clamp' ? v.note : v.kind).toBe('DAPC 254 clamped to the ceiling, 220.');
@@ -315,7 +318,7 @@ describe('rules, to the exact outcome', () => {
     ).toMatch(/not every addressed gear reports RGBWAF\.$/);
   });
   it('colour commands to a group are allowed when every member supports them', async () => {
-    const real = Simulator.bench();
+    const real = Simulator.benchWithChannels();
     const r = new Rig(real);
     r.to('ADD_TO_GROUP', 0, 3);
     r.to('ADD_TO_GROUP', 1, 3);
@@ -512,6 +515,28 @@ describe('the ceiling measure', () => {
     );
     expect(reason(v)).toBe('');
   });
+  it('gear with Tc and RGB counts the side that is lit, when its colour is known (ADR 0025)', async () => {
+    // The measured bench: driver B lights its whites or its three colours, never both.
+    const b = makeBench();
+    await b.ready();
+    await b.clock.advance(3000);
+    // On its whites, the unlit colour channels do not count: the level goes to the ceiling.
+    await b.run(tx([...tcCommands(B, 300), c('DAPC', B, 220)]));
+    await b.clock.advance(3000);
+    expect(b.sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(220);
+    expect(b.governor.overCeiling(1, b.clock.now())).toBe(false);
+    // All three colours at full, at that level, would be three times the ceiling: refused.
+    const full = b.governor.judge(tx(rgbwafCommands(B, [254, 254, 254, 0, 0, 0])), b.clock.now());
+    expect(reason(full)).toBe('This would take the light above the ceiling.');
+    // One colour at full is one channel, as the whites are.
+    const red = b.governor.judge(tx(rgbwafCommands(B, [254, 0, 0, 0, 0, 0])), b.clock.now());
+    expect(red.kind).not.toBe('refuse');
+    // Once the level is low enough for three channels, all three at full are allowed.
+    await b.run(tx([c('DAPC', B, maxArcForMix(220, 3))]));
+    await b.clock.advance(3000);
+    const low = b.governor.judge(tx(rgbwafCommands(B, [254, 254, 254, 0, 0, 0])), b.clock.now());
+    expect(low.kind).not.toBe('refuse');
+  });
   it('gear that reported no device types is measured as every channel, gear without DT8 as one', () => {
     const g = bare();
     present(g, B);
@@ -521,7 +546,7 @@ describe('the ceiling measure', () => {
     expect(g.judge(tx([c('DAPC', B, 220)]), 0).kind).toBe('allow');
   });
   it('is over the ceiling only above it, not at it', () => {
-    const sim = Simulator.bench();
+    const sim = Simulator.benchWithChannels();
     const g = bare('simulator', sim);
     present(g, A);
     tell(g, c('QUERY_DEVICE_TYPE', A), reply(6));
@@ -533,7 +558,7 @@ describe('the ceiling measure', () => {
     expect(g.overCeiling(9, r.t + 1000)).toBe(false);
   });
   it('a DAPC of 255 is not changed when the gear is over, and a fitted DAPC carries its note', async () => {
-    const b = makeBench();
+    const b = makeBench({ sim: Simulator.benchWithChannels() });
     await b.ready();
     await b.run(tx(rgbwafCommands(B, [254, 254, 254, 254, 254, 255])));
     await b.clock.advance(3000);
@@ -583,9 +608,9 @@ describe('what the governor reports', () => {
     expect(g.addressInfo(0)?.levelKnown).toBe(true);
   });
   it('the fingerprint covers unlocks in any order, the facts and the shadow', () => {
-    const sim = Simulator.bench();
+    const sim = Simulator.benchWithChannels();
     const g = bare('simulator', sim);
-    const h = bare('simulator', Simulator.bench());
+    const h = bare('simulator', Simulator.benchWithChannels());
     g.unlock('rate', 'ui', true);
     g.unlock('expert', 'ui', true);
     h.unlock('expert', 'ui', true);

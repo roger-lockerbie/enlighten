@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { short } from '../../dali/address.ts';
 import type { Command } from '../../dali/codec.ts';
-import { framesForAll, rgbwafCommands } from '../../dali/sequences.ts';
+import { framesForAll, rgbwafCommands, tcCommands } from '../../dali/sequences.ts';
 import { makeBench, type Bench } from '../../../tests/harness/bench.ts';
 import type { Transaction, Verdict } from '../types.ts';
 import { scopeViolations, swingLimit, withExtra } from './guard.ts';
@@ -90,23 +90,31 @@ describe('rate guard', () => {
         { id: 'SET_FADE_TIME', address: B },
       ]),
     );
-    await b.run(tx([...rgbwafCommands(B, [0, 0, 0, 254, 0, 0]), dapc(B, 150)]));
+    await b.run(tx([...rgbwafCommands(B, [254, 0, 0, 0, 0, 0]), dapc(B, 150)]));
     await b.clock.advance(5000);
     const t0 = b.clock.now();
-    expect((await at(t0, rgbwafCommands(B, [0, 0, 0, 0, 254, 0]))).kind).toBe('done');
-    expect((await at(t0 + 300, rgbwafCommands(B, [0, 0, 0, 254, 0, 0]))).kind).toBe('done');
-    expect(reason(b.governor.judge(tx(rgbwafCommands(B, [0, 0, 0, 0, 254, 0])), t0 + 600))).toMatch(
+    expect((await at(t0, rgbwafCommands(B, [0, 254, 0, 0, 0, 0]))).kind).toBe('done');
+    expect((await at(t0 + 300, rgbwafCommands(B, [254, 0, 0, 0, 0, 0]))).kind).toBe('done');
+    expect(reason(b.governor.judge(tx(rgbwafCommands(B, [0, 254, 0, 0, 0, 0])), t0 + 600))).toMatch(
       /swing/,
     );
   });
   it('an instant swap between colours is a hard step', async () => {
-    await b.run(tx([...rgbwafCommands(B, [0, 0, 0, 254, 0, 0]), dapc(B, 150)]));
+    await b.run(tx([...rgbwafCommands(B, [254, 0, 0, 0, 0, 0]), dapc(B, 150)]));
     await b.clock.advance(5000);
     const t0 = b.clock.now();
-    expect((await at(t0, rgbwafCommands(B, [0, 0, 0, 0, 254, 0]))).kind).toBe('done');
-    expect(reason(b.governor.judge(tx(rgbwafCommands(B, [0, 0, 0, 254, 0, 0])), t0 + 300))).toMatch(
+    expect((await at(t0, rgbwafCommands(B, [0, 254, 0, 0, 0, 0]))).kind).toBe('done');
+    expect(reason(b.governor.judge(tx(rgbwafCommands(B, [254, 0, 0, 0, 0, 0])), t0 + 300))).toMatch(
       /hard step/,
     );
+  });
+  it('a swap between the whites and the colours of one driver is a hard step (ADR 0025)', async () => {
+    // Driver B lights its whites under Tc and its colours under RGBWAF, never both.
+    await b.run(tx([...tcCommands(B, 300), dapc(B, 150)]));
+    await b.clock.advance(5000);
+    const t0 = b.clock.now();
+    expect((await at(t0, rgbwafCommands(B, [254, 0, 0, 0, 0, 0]))).kind).toBe('done');
+    expect(reason(b.governor.judge(tx(tcCommands(B, 300)), t0 + 300))).toMatch(/hard step/);
   });
   it('a move to or from saturated red counts as a leg', async () => {
     // Level 203 is about 25%. Red at 254 is saturated while green stays at or under 10%: green at 102 is

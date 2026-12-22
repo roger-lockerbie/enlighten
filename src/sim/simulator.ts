@@ -7,7 +7,7 @@ import type { Frame } from '../dali/codec.ts';
 import type { BusReply } from '../dali/reply.ts';
 import type { TxFrame } from '../dali/sequences.ts';
 import { Da5l, type ChannelDrive, type Da5lOptions } from './gear.ts';
-import { benchA, benchB, type Da5lProfile } from './profile.ts';
+import { benchA, benchB, channelsB, type Da5lProfile } from './profile.ts';
 import { extraId, extraProfile, type ExtraUnit } from './settings.ts';
 
 /** From the start of the first copy of a send-twice pair to the start of the second: one frame and a priority 1 settle. */
@@ -33,6 +33,14 @@ export class Simulator {
       { id: 'A', gear: new Da5l(opts.a ?? benchA(), { shortAddress: 0, at }) },
       { id: 'B', gear: new Da5l(opts.b ?? benchB(), { shortAddress: 1, at, seed: 0x1234567 }) },
     ]);
+  }
+
+  /**
+   * The bench with driver B presenting five RGBWAF channels. The bench did not measure this (ADR
+   * 0025). It stays for the tests of the rules for gear with channels and no Tc.
+   */
+  static benchWithChannels(opts: { a?: Da5lProfile; at?: number } = {}): Simulator {
+    return Simulator.bench({ ...opts, b: channelsB() });
   }
 
   static of(profiles: { id: string; profile: Da5lProfile; opts?: Da5lOptions }[]): Simulator {

@@ -41,7 +41,7 @@ const reason = (v: { kind: string; reason?: string }) =>
   v.kind === 'refuse' ? (v.reason ?? '') : '';
 
 function bare(target: 'simulator' | 'hardware' = 'simulator') {
-  return new Governor({ target, shadow: Simulator.bench(), connectedAt: -10_000 });
+  return new Governor({ target, shadow: Simulator.benchWithChannels(), connectedAt: -10_000 });
 }
 
 function tell(g: Governor, cmd: Command, result: SendResult, at = 100) {
@@ -215,7 +215,7 @@ describe('rules on the edges', () => {
     );
   });
   it('colour commands to a group need every member to support them', async () => {
-    const b = makeBench();
+    const b = makeBench({ sim: Simulator.benchWithChannels() });
     await b.ready();
     expect(reason(b.governor.judge(tx(tcCommands(broadcast, 250, false)), b.clock.now()))).toMatch(
       /not every addressed gear reports Tc/,
@@ -265,7 +265,11 @@ describe('rules on the edges', () => {
     );
   });
   it('light changes wait 2 s after a hardware connect', () => {
-    const g = new Governor({ target: 'hardware', shadow: Simulator.bench(), connectedAt: 1000 });
+    const g = new Governor({
+      target: 'hardware',
+      shadow: Simulator.benchWithChannels(),
+      connectedAt: 1000,
+    });
     expect(g.judge(tx([c('OFF', A)]), 1500).kind).not.toBe('refuse');
     const v = g.judge(tx([c('DAPC', A, 100)]), 1500);
     expect(reason(v)).toMatch(/just after connecting/);
@@ -354,7 +358,9 @@ describe('lowering the ceiling under a colour mix', () => {
     const b = makeBench({ sim });
     await b.ready();
     await b.clock.advance(2100);
-    await b.run(tx([c('DAPC', B, 112)]));
+    // All three colours at full: three times the light of one, and no level low enough to fit it.
+    await b.run(tx([...rgbwafCommands(B, [254, 254, 254, 0, 0, 0]), c('DAPC', B, 112)]));
+    expect(sim.unit('B')?.gear.levelAt(b.clock.now() + 3000)).toBe(112);
     const wait = (ms: number) =>
       new Promise<void>((r) => {
         b.clock.at(b.clock.now() + ms, r);

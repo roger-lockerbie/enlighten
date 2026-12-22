@@ -11,7 +11,7 @@ test('the inventory shows each driver, and a simulator setting rebuilds its unit
   const w = await openApp(page);
   await goTo(page, 'Devices');
   await expect(page.getByTestId('device-0')).toContainText('Colour temperature');
-  await expect(page.getByTestId('device-1')).toContainText('RGBWAF channels');
+  await expect(page.getByTestId('device-1')).toContainText('Colour temperature or RGBWAF channels');
   await expect(page.getByTestId('device-0').getByTestId('profile-status')).toHaveText('verified');
 
   const sim = page.getByTestId('sim-settings');

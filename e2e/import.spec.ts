@@ -45,7 +45,7 @@ test('exports the workspace, and imports it back after listing the changes', asy
   expect(file['devices']).toContainEqual({
     address: 1,
     alias: 'Hall right',
-    presentation: 'rgbwaf',
+    presentation: 'tc',
     settings: {},
   });
 
@@ -56,7 +56,7 @@ test('exports the workspace, and imports it back after listing the changes', asy
     preferences: { playgroundMode: 'commit', reducedMotion: 'always' },
     devices: [
       { address: 0, alias: 'Hall left' },
-      { address: 1, alias: 'Hall right', presentation: 'tc', settings: {} },
+      { address: 1, alias: 'Hall right', presentation: 'rgbwaf', settings: {} },
     ],
   };
   await importText(page, JSON.stringify(changed));
@@ -67,14 +67,14 @@ test('exports the workspace, and imports it back after listing the changes', asy
   await expect(changes).toContainText('Playground mode: Commit.');
   await expect(changes).toContainText('Reduced motion: always on.');
   await expect(changes).toContainText('A0: name "Hall left".');
-  await expect(changes).toContainText('A1: name "Hall right", simulated as Tc');
+  await expect(changes).toContainText('A1: name "Hall right", simulated as RGBWAF');
   await dialog.getByRole('button', { name: 'Import' }).click();
   // Lowering the ceiling rewrites and reads back every driver's profile first.
   await expect(page.getByTestId('import-done')).toContainText('Imported.', { timeout: 30_000 });
   await expect(page.getByTestId('ceiling')).toContainText('arc 195');
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
   await goTo(page, 'Playground');
-  await expect(page.getByTestId('panel-1')).toContainText('Presents as colour temperature', {
+  await expect(page.getByTestId('panel-1')).toContainText('Presents as RGBWAF, 5 channels', {
     timeout: 60_000,
   });
   await expect(page.getByTestId('panel-0').getByRole('heading')).toHaveText('A0 Hall left');

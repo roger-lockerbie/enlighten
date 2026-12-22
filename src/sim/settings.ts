@@ -58,6 +58,7 @@ export const SETTING_EDIT: Readonly<Record<keyof Da5lSettings, SettingEdit>> = {
   c2Terminals: { kind: 'fixed' },
   c5Whites: choice('w-warm-a-cool', 'w-cool-a-warm'),
   maskedTcStored: choice('keeps-type', 'to-tc'),
+  colourTypeChange: choice('step', 'fade'),
   factoryPowerOnLevel: range(0, 255),
   factorySystemFailureLevel: range(0, 255),
   factoryMaxLevel: range(1, 254),
@@ -132,12 +133,15 @@ export function parseUnitSetup(input: unknown): UnitSetup | string {
   return { presentation, settings };
 }
 
-/** The bench's two units (SPEC R14.1): A is a DA5-L in C2, B a DA5-L in C5. */
+/**
+ * The bench's two units (SPEC R14.1): A is a DA5-L in C2, B a DA5-L in C5. B presents as the bench
+ * measured it: Tc beside three RGBWAF channels (ADR 0025).
+ */
 export type BenchUnit = 'A' | 'B';
 
 export const DEFAULT_SETUP: Readonly<Record<BenchUnit, UnitSetup>> = {
   A: { presentation: 'tc', settings: {} },
-  B: { presentation: 'rgbwaf', settings: {} },
+  B: { presentation: 'tc', settings: {} },
 };
 
 /**

@@ -186,9 +186,11 @@ describe('built-in scripts', () => {
     const r = parseScript(fl?.text ?? '', ctx);
     if (!r.ok) throw new Error('parse');
     const pauses = r.steps.filter((s) => s.command.cmd === 'pause');
-    // Steps 1 to 6, and five colours in step 7, as in the Python.
+    // Steps 1 to 6, then three colours and two whites in step 7, as in the Python.
     expect(pauses).toHaveLength(11);
-    expect(r.steps.map((s) => s.command.cmd).filter((c) => c === 'rgb')).toHaveLength(5);
+    expect(r.steps.map((s) => s.command.cmd).filter((c) => c === 'rgb')).toHaveLength(3);
+    // Two on tape A and two on tape B: its whites take a colour temperature (ADR 0025).
+    expect(r.steps.map((s) => s.command.cmd).filter((c) => c === 'tc')).toHaveLength(4);
     expect(r.steps[r.steps.length - 1]?.command).toEqual({
       cmd: 'echo',
       text: 'Done. Both tapes off.',

@@ -18,7 +18,9 @@ import found from './s9-p1.counterexample.json' with { type: 'json' };
 it.fails(
   'S9-P1: the trace of five allowed transactions keeps the swing rule in the room',
   async () => {
-    const b = simEngine();
+    // The trace was recorded with driver B modelled as five RGBWAF channels, so it is replayed on
+    // that bench. The gap is in the rate guard, not in the driver.
+    const b = simEngine({ channelsB: true });
     const live: { rec?: TraceRecorder } = {};
     const drive = async <T>(p: Promise<T>): Promise<T> => {
       const st: { done: boolean; value?: T } = { done: false };

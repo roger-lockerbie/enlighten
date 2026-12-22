@@ -118,10 +118,8 @@ describe('scene slots', () => {
       ok: false,
       reason: 'This look has RGBWAF channel levels, and the driver does not take them.',
     });
-    expect(await b.drive(b.engine.sceneWrite(1, 0, warm, 'ui'))).toEqual({
-      ok: false,
-      reason: 'This look has a colour temperature, and the driver does not take one.',
-    });
+    // Driver B takes a colour temperature and channel levels both (ADR 0025).
+    expect(await b.drive(b.engine.sceneWrite(1, 0, warm, 'ui'))).toEqual({ ok: true });
     expect(await b.drive(b.engine.sceneWrite(9, 0, warm, 'ui'))).toEqual({
       ok: false,
       reason: 'A9 has not been read yet. Scan first.',

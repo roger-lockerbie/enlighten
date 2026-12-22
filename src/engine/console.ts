@@ -962,7 +962,9 @@ export class ConsoleExec {
         f === undefined
           ? 'not read yet'
           : f.drive === 'tc'
-            ? 'colour temperature'
+            ? takes(f, 'rgbwaf')
+              ? 'colour temperature or RGB'
+              : 'colour temperature'
             : f.drive === 'rgbwaf'
               ? 'RGBWAF'
               : 'level only',

@@ -36,6 +36,7 @@ Alt 1. One panel for each driver, with the controls that driver reports it can t
 | Power                | Off, and back to the last level                                                                 | OFF, GO TO LAST ACTIVE LEVEL                |
 | -1, +1               | One arc level down or up                                                                        | STEP DOWN, STEP UP                          |
 | Dim down, Dim up     | Dims while held                                                                                 | DOWN, UP, repeated                          |
+| Whites, Colours      | For a driver that takes both: which of the two controls below the panel shows                   | Nothing until a colour is set               |
 | Colour temperature   | Kelvin and mirek, within the driver's limits                                                    | The Tc sequence, then ACTIVATE or the level |
 | Colour, Raw channels | A hue and saturation picker with white and amber sliders, or the channel levels as numbers      | The RGBWAF sequence                         |
 | Fade                 | The driver's fade, from the values it has. The line under it says which setting is used and why | SET FADE TIME or SET EXTENDED FADE TIME     |
