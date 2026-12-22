@@ -215,6 +215,7 @@ Since ADR 0022 the app refuses a faded level on colour gear, and both bench driv
 - [ ] DAPC 0 with a fade time.
 - [ ] A colour change with a 4 s fade. Watch, and poll the fade-running bit. The holding rules of ADR 0019 refuse this from the app: see part 8 for how it is run.
 - [ ] On driver B at a white, with a 4 s fade time, send an RGB colour: whether the change of side is a step or a fade (`colourTypeChange`). Run as the item above is.
+- [ ] How low the light goes (S12-E10): at arc levels 85, 43 and 1 on each tape, in a dim room, whether the tape is lit at 1 and whether each step looks dimmer. The manual says 1% (level 85) and the drivers report a physical minimum of 1.
 - [ ] Masked colours on driver B: with RGB lit, load a Tc of 65535 and send a level. With the whites lit, load RGB all 255 and ACTIVATE, then WAF alone and ACTIVATE. Whether the lit side changes in any of the three.
 - [ ] Switch driver B to the 5C light type at the buttons and run `tools/read_as_shipped.py`: whether the unit has it, the addresses it takes, and whether MAX LEVEL and POWER ON LEVEL survive the switch. Switch back to C5 and read again.
 - [ ] A colour temperature outside the limits.
