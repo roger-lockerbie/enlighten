@@ -164,3 +164,4 @@ Stage 1 asked for one check of the Stage 0 headers against MDN. Read on 14 Novem
 6. Two parts of the safety profile rest on behaviour not yet confirmed on hardware.
 7. A remote operator cannot see the room.
 8. If the page's main thread hangs, the Panic button and shortcut are unavailable until it recovers. Runners stop after 3 seconds if the page was visible. The rate guard and the server's stop do not depend on the page.
+9. The hasseb's firmware can lock up (seen once on hardware day, firmware 2.3, after send-twice frames written with no wait between them). It then takes frames and reports nothing until its USB is replugged, so panic and the server's stop may not reach the lights, and the stop is reported as not confirmed. The server sends one frame at a time and waits for each report, which did not lock it up. The drivers' mains supply is the stop that does not depend on it.

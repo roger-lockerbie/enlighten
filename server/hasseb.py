@@ -211,6 +211,8 @@ class Link:
         self.send_twice_ms = send_twice_ms
         self.hasseb: Hasseb | None = None
         self.firmware: tuple[int, int] = (0, 0)
+        # Set by close(): the server is stopping, and the device is not opened again.
+        self.closed = False
 
     @property
     def attached(self) -> bool:
@@ -218,6 +220,8 @@ class Link:
 
     def poll(self) -> bool:
         """Open the device if it is not open, or check it is still there. Returns whether it is attached."""
+        if self.closed:
+            return False
         if self.hasseb is not None:
             # Between frames only stale reports can be waiting, so a short read is safe. It fails once
             # the device has gone, which is how an idle session notices an unplug.
@@ -261,6 +265,11 @@ class Link:
                 pass
         self.hasseb = None
         self.firmware = (0, 0)
+
+    def close(self) -> None:
+        """Close the device for good, as the server stops. A late frame then gets a timeout."""
+        self.closed = True
+        self.drop()
 
 
 def open_real() -> HidDevice | None:

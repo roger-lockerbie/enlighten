@@ -151,8 +151,11 @@ class Hub:
             t, _ = await self._transmit(*frames.TERMINATE, False, False)
             o, _ = await self._transmit(*frames.BROADCAST_OFF, False, False)
             self.previous = None
-        t = p.SENT if t == p.NO_REPLY else t
-        o = p.SENT if o == p.NO_REPLY else o
+        # Any report but a timeout says the frame went out. Every frame asks for a report now, so bus
+        # noise in the reply window can come back as a reply or a framing error.
+        went_out = (p.NO_REPLY, p.REPLY, p.FRAMING_ERROR)
+        t = p.SENT if t in went_out else t
+        o = p.SENT if o in went_out else o
         self.stop_owed = o != p.SENT
         if self.stop_owed and self.closing:
             self.log(
@@ -263,5 +266,8 @@ class Hub:
             await self._refuse(ws, p.SERVER_STOPPING)
         # Close the device on the thread that used it. Left open, hidapi closed it while Python was
         # exiting and the process crashed on macOS after the stop had been sent (hardware day).
-        await self._run(self.link.drop)
+        # Under the bus lock, so no frame is part way through, and for good, so a stop that was
+        # waiting for the lock cannot open it again.
+        async with self.bus:
+            await self._run(self.link.close)
         self.executor.shutdown(wait=True)

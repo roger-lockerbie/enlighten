@@ -561,9 +561,18 @@ export function rateEvents(rec: TraceRecorder): Map<string, Events> {
 export function measureOf(g: Da5l, t: number): number {
   const m = g.model;
   const c = g.colourAt(t);
-  let sum = m.tc ? 1 : 0;
-  for (let i = 0; i < m.channels; i++) sum += Math.max(0, Math.min(254, c.ch[i] ?? 0)) / 254;
-  if (!m.tc && m.channels === 0) sum = 1;
+  let channels = 0;
+  for (let i = 0; i < m.channels; i++) channels += Math.max(0, Math.min(254, c.ch[i] ?? 0)) / 254;
+  // Gear with Tc and channels both lights one colour type at a time (ADR 0025): the side in force
+  // is what it puts out. This is the gear's own state, not the governor's worse-of-two rule.
+  const sum =
+    !m.tc && m.channels === 0
+      ? 1
+      : m.tc && m.channels > 0
+        ? c.active === 'rgbwaf'
+          ? channels
+          : 1
+        : (m.tc ? 1 : 0) + channels;
   return g.arcFractionAt(t) * sum;
 }
 

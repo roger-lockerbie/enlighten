@@ -10,7 +10,8 @@ from dali.gear.general import EnableDeviceType
 
 from server import frames
 from server import protocol as p
-from server.hasseb import TIMEOUT_S, Hasseb, next_sequence, outcome, send_report, version_request
+from server import fake
+from server.hasseb import TIMEOUT_S, Hasseb, Link, next_sequence, outcome, send_report, version_request
 
 from .conftest import REPO
 
@@ -292,3 +293,19 @@ def test_a_single_frame_ends_at_its_first_report() -> None:
     t0 = _time.monotonic()
     assert Hasseb(device, gap_s=0).transmit(0x01, 0x90, True, False) == (p.REPLY, 0xA4)
     assert _time.monotonic() - t0 < 0.2
+
+
+def test_a_closed_link_does_not_open_the_device_again() -> None:
+    opened = []
+
+    def opener():
+        opened.append(1)
+        return fake.FakeHasseb(fake.FakeBus(fake.bench()))
+
+    link = Link(opener)
+    assert link.poll()
+    link.close()
+    assert not link.attached
+    assert not link.poll()
+    assert link.transmit(0xFF, 0x00, False, False) == (p.HASSEB_TIMEOUT, 0)
+    assert len(opened) == 1

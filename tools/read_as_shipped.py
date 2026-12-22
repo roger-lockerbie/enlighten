@@ -36,6 +36,22 @@ STATUS = {p.REPLY: "reply", p.NO_REPLY: "none", p.FRAMING_ERROR: "framing", p.HA
 
 # What a script that only reads may send. Anything else is a fault in this file, and it stops.
 ALLOWED_NON_QUERIES = (g.DTR0, g.DTR1, g.EnableDeviceType)
+# Memory bank 0, locations 11 to 18: the identification number, which is the unit's serial number.
+SERIAL_LOCATIONS = range(11, 19)
+HIDDEN = "hidden"
+
+
+def allowed(cmd: Command) -> bool:
+    """True for what this script may send: a QUERY, READ MEMORY LOCATION, a DTR load, ENABLE DEVICE TYPE.
+
+    python-dali's `is_query` is not enough. It is also true for WRITE MEMORY LOCATION and COMPARE.
+    """
+    if cmd.sendtwice:
+        return False
+    if isinstance(cmd, ALLOWED_NON_QUERIES):
+        return True
+    name = type(cmd).__name__
+    return bool(cmd.is_query) and (name.startswith("Query") or name == "ReadMemoryLocation")
 
 # QUERY COLOUR VALUE selectors (docs/research/dali.md, DT8 queries).
 COLOUR_SELECTORS = {
@@ -75,10 +91,8 @@ class Reader:
 
     def send(self, cmd: Command) -> int | str:
         """Send one command. Returns the answer byte, or the name of what came in its place."""
-        if not cmd.is_query and not isinstance(cmd, ALLOWED_NON_QUERIES):
+        if not allowed(cmd):
             raise SystemExit(f"refusing to send {cmd!r}: this script only reads")
-        if cmd.sendtwice:
-            raise SystemExit(f"refusing to send {cmd!r}: a send-twice command stores something")
         a, b = cmd.frame.as_byte_sequence
         status, data = self.bus.transmit(a, b, bool(cmd.is_query), False)
         self.frames += 1
@@ -101,7 +115,7 @@ class Reader:
         return out
 
 
-def read_driver(r: Reader, n: int) -> dict[str, object]:
+def read_driver(r: Reader, n: int, identifiers: bool = False) -> dict[str, object]:
     a = GearShort(n)
     out: dict[str, object] = {}
 
@@ -133,10 +147,12 @@ def read_driver(r: Reader, n: int) -> dict[str, object]:
     put("groups_0_7", r.send(g.QueryGroupsZeroToSeven(a)))
     put("groups_8_15", r.send(g.QueryGroupsEightToFifteen(a)))
     put("scenes", [r.send(g.QuerySceneLevel(a, s)) for s in range(16)])
-    put(
-        "random_address",
-        [r.send(q(a)) for q in (g.QueryRandomAddressH, g.QueryRandomAddressM, g.QueryRandomAddressL)],
-    )
+    random = [
+        r.send(q(a)) for q in (g.QueryRandomAddressH, g.QueryRandomAddressM, g.QueryRandomAddressL)
+    ]
+    # The random address and the serial number name one unit. They are read, and kept out of the
+    # output unless asked for, so a saved file can be shared.
+    put("random_address", random if identifiers else HIDDEN)
 
     # Part 207, LED gear.
     put("dt6_gear_type", r.dt(6, led.QueryGearType(a)))
@@ -168,13 +184,21 @@ def read_driver(r: Reader, n: int) -> dict[str, object]:
     # Memory bank 0, locations 0 to 26. Each read moves DTR0 on by one.
     r.send(g.DTR1(0))
     r.send(g.DTR0(0))
-    put("memory_bank_0", [r.send(g.ReadMemoryLocation(a)) for _ in range(27)])
+    bank = [r.send(g.ReadMemoryLocation(a)) for _ in range(27)]
+    if not identifiers:
+        bank = [HIDDEN if i in SERIAL_LOCATIONS else v for i, v in enumerate(bank)]
+    put("memory_bank_0", bank)
     return out
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--json", help="also write the answers to this file")
+    ap.add_argument(
+        "--identifiers",
+        action="store_true",
+        help="include each unit's serial number and random address. Keep such output out of the repo",
+    )
     ap.add_argument("--trace", action="store_true", help="print every hasseb report but idle ones")
     args = ap.parse_args()
 
@@ -205,7 +229,7 @@ def main() -> int:
 
         for n in present:
             print(f"driver at address {n}")
-            result["drivers"][str(n)] = read_driver(r, n)  # type: ignore[index]
+            result["drivers"][str(n)] = read_driver(r, n, args.identifiers)  # type: ignore[index]
 
         elapsed = time.monotonic() - r.started
         result["frames"] = r.frames

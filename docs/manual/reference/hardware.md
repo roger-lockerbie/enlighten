@@ -48,13 +48,14 @@ In Both, each difference between what the simulator predicted and what the drive
 
 ## What keeps the lights safe if something stops
 
-| If                                              | Then                                                                                                                                                                                      |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The page is closed or reloaded                  | The server sends TERMINATE and OFF                                                                                                                                                        |
-| The connection falls silent for 3 seconds       | The same, and the connection closes. A page that is stuck but still connected is not silent: close its tab                                                                                |
-| The server is stopped, with Ctrl-C              | The same                                                                                                                                                                                  |
-| The connection drops                            | The app shows "Hardware: disconnected", stops running work, and sends nothing to the simulator in its place                                                                               |
-| The bus loses power, or the hasseb is unplugged | Nothing can be sent. Each driver goes to its stored SYSTEM FAILURE LEVEL, which the profile sets to "no change", so a lit tape stays lit. The drivers' mains supply is then the only stop |
+| If                                              | Then                                                                                                                                                                                                                    |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The page is closed or reloaded                  | The server sends TERMINATE and OFF                                                                                                                                                                                      |
+| The connection falls silent for 3 seconds       | The same, and the connection closes. A page that is stuck but still connected is not silent: close its tab                                                                                                              |
+| The server is stopped, with Ctrl-C              | The same                                                                                                                                                                                                                |
+| The connection drops                            | The app shows "Hardware: disconnected", stops running work, and sends nothing to the simulator in its place                                                                                                             |
+| The bus loses power, or the hasseb is unplugged | Nothing can be sent. Each driver goes to its stored SYSTEM FAILURE LEVEL, which the profile sets to "no change", so a lit tape stays lit. The drivers' mains supply is then the only stop                               |
+| The hasseb stops answering                      | Seen once, on the first day on hardware: the hasseb took frames and reported nothing until its USB was replugged. A stop is then reported as not confirmed. Switch the drivers off at the mains, then replug the hasseb |
 
 Keep two things within reach of the bench: the server's terminal, where Ctrl-C turns the lights off, and the drivers' mains supply, which needs no software.
 
