@@ -260,7 +260,7 @@ def test_closing_the_connection_turns_the_bus_off(dist: Path) -> None:
 
 def test_panic_with_a_full_queue_sends_nothing_queued_after_the_off(dist: Path) -> None:
     async def go() -> None:
-        # Each frame takes the full 250 ms timeout, so the queue fills.
+        # Each frame takes the full timeout, so the queue fills.
         async with server(dist, quirk="slow") as s:
             async with s.client() as ws:
                 await welcomed(ws)

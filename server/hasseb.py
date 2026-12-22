@@ -28,7 +28,12 @@ REPORT_IDLE = 0x00
 # is the whole gap between the frames is a hardware-day item (TEST_PLAN section 10, part 3).
 SEND_TWICE_DELAY_MS = 10
 
-TIMEOUT_S = 0.25
+# How long the hasseb has to report on a frame. Firmware 2.3 reports on a 160 ms cycle (five of its
+# 32 ms USB polls): a single frame's report came 121 to 173 ms after the write, and a send-twice
+# frame's a cycle later, 294 to 323 ms (measured on hardware day, docs/research/hasseb.md). The
+# limits leave about a cycle to spare.
+TIMEOUT_S = 0.4
+TIMEOUT_TWICE_S = 0.7
 
 # The least time from one frame's report to the next frame. python-dali sleeps 20 ms before every send,
 # with the comment that the gap "need[s] to be at lest 22*417 µs", and the vendor's fork 15 ms: the
@@ -111,8 +116,11 @@ class Hasseb:
         self.seq = next_sequence(self.seq)
         return self.seq
 
-    def _await(self, kind: int, seq: int, deadline: float) -> bytes | None:
-        """Read until the report for this sequence number arrives, or the deadline."""
+    def _await(self, kind: int, seq: int | None, deadline: float) -> bytes | None:
+        """Read until the report for this sequence number arrives, or the deadline.
+
+        With no sequence number, the first report of that kind is the answer.
+        """
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
@@ -125,13 +133,16 @@ class Hasseb:
                 continue
             if self.trace is not None:
                 self.trace("report " + " ".join(f"{x:02x}" for x in report[:10]))
-            if report[1] == kind and report[2] == seq:
+            if report[1] == kind and (seq is None or report[2] == seq):
                 return bytes(report[:10])
 
     def firmware_version(self) -> tuple[int, int] | None:
         seq = self._next()
         self.device.write(version_request(seq))
-        report = self._await(CMD_VERSION, seq, time.monotonic() + TIMEOUT_S)
+        # Firmware 2.3 answers the version request with a sequence number of 0, whatever was sent
+        # (measured on hardware day, docs/research/hasseb.md). Only one version request is ever
+        # outstanding, so the kind alone names the answer. Transmission reports do echo the number.
+        report = self._await(CMD_VERSION, None, time.monotonic() + TIMEOUT_S)
         return None if report is None else (report[3], report[4])
 
     def transmit(self, a: int, b: int, expect_reply: bool, send_twice: bool) -> tuple[int, int]:
@@ -143,18 +154,23 @@ class Hasseb:
         # The report is written as python-dali writes it: ten bytes starting 0xAA. How hidapi treats a
         # first byte that is not a report ID is a hardware-day item (docs/research/hasseb.md section 3).
         report_out = bytearray(send_report(seq, a, b, expect_reply, send_twice))
+        # Firmware 2.3 sends no report at all for a frame whose byte 4 is 0, so the server could not
+        # tell a command that went out from a hasseb that said nothing. Every frame asks for a report:
+        # a command then comes back with status 1, "no reply", about 130 to 160 ms after the write,
+        # the same as a query (measured on hardware day, docs/research/hasseb.md).
+        report_out[4] = 1
         if send_twice:
             report_out[6] = self.send_twice_ms
         try:
             self.device.write(bytes(report_out))
-            return self._answer(seq)
+            return self._answer(seq, TIMEOUT_TWICE_S if send_twice else TIMEOUT_S)
         finally:
             self.free_at = time.monotonic() + self.gap_s
 
-    def _answer(self, seq: int) -> tuple[int, int]:
+    def _answer(self, seq: int, timeout_s: float) -> tuple[int, int]:
         # One deadline for the whole frame: reports that are not answers do not extend it, so the bus
         # is never held past the timeout and the stop can always follow.
-        deadline = time.monotonic() + TIMEOUT_S
+        deadline = time.monotonic() + timeout_s
         while True:
             report = self._await(CMD_SEND, seq, deadline)
             if report is None:
