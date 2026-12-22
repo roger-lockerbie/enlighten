@@ -5,6 +5,7 @@
   source script. Import reads a .txt file within the script limits. Export is a data: URL.
 -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { aliasProblem } from '../../console/parse.ts';
   import { BUILTIN_SCRIPTS, builtin } from '../../script/builtin.ts';
   import {
@@ -105,6 +106,9 @@
     if (open === undefined) return;
     app.update({ drawerOpen: true });
     app.console.submit(`run "${open}"`);
+    // The keyboard goes to the console, so Enter answers the script's first pause. Left on the Run
+    // button, Enter ran the script again (hardware day).
+    void tick().then(() => document.getElementById('console-input')?.focus());
   }
 
   /** A script name from a file name. */

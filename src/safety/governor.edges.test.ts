@@ -15,6 +15,7 @@ import {
 } from '../dali/sequences.ts';
 import { asSubmit, makeBench } from '../../tests/harness/bench.ts';
 import { raiseCeiling } from './ceiling.ts';
+import { maxArcForMix } from './mix.ts';
 import { Rig } from '../sim/rig.ts';
 import { da5l } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
@@ -542,9 +543,28 @@ describe('the ceiling measure', () => {
     expect(b.governor.overCeiling(1, b.clock.now())).toBe(true);
     expect(b.governor.judge(tx([c('DAPC', B, 255)]), b.clock.now()).kind).toBe('allow');
     const v = b.governor.judge(tx([c('DAPC', B, 160)]), b.clock.now());
+    // The note carries the level that goes out, which is the one the frame carries.
+    const sent = v.kind === 'clamp' ? v.tx.frames.at(-1)?.frame.b : undefined;
+    expect(sent).toBeLessThan(160);
     expect(v.kind === 'clamp' ? v.note : v.kind).toBe(
-      'Level lowered so the colour mix stays under the ceiling.',
+      `Level lowered to ${String(sent)} so the colour mix stays under the ceiling.`,
     );
+  });
+  it('unknown-colour gear that reports Tc and three channels is held to a third, not a quarter', () => {
+    // The DA5-L in C5 on hardware: its whites or its three channels light, never both (ADR 0025).
+    const g = bare();
+    present(g, B);
+    tell(g, c('QUERY_DEVICE_TYPE', B), reply(8));
+    tell(g, c('DT8_QUERY_COLOUR_TYPE_FEATURES', B), reply(0x62));
+    const lowered = (level: number): number | undefined => {
+      const v = g.judge(tx([c('DAPC', B, level)]), 200);
+      return v.kind === 'clamp' ? v.tx.frames.at(-1)?.frame.b : v.kind === 'allow' ? level : -1;
+    };
+    const third = maxArcForMix(g.ceilingArc, 3);
+    expect(third).toBeGreaterThan(maxArcForMix(g.ceilingArc, 4));
+    expect(lowered(third)).toBe(third);
+    expect(lowered(third + 1)).toBe(third);
+    expect(lowered(254)).toBe(third);
   });
 });
 

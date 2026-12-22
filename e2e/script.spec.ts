@@ -83,3 +83,26 @@ test('an import is shown with its errors and never runs, and an oversized one is
   await expect(consoleLog(page)).not.toContainText('Running my script');
   await noProblems(w);
 });
+
+test('Run on the Scripts page puts the keyboard in the console, so Enter answers the pause', async ({
+  page,
+}) => {
+  const w = await openApp(page);
+  await goTo(page, 'Scripts');
+  await page.getByRole('button', { name: 'Run in the console' }).click();
+  await expect(consoleLog(page)).toContainText('Running first-light');
+  await expect(page.locator('#console-input')).toBeFocused();
+  await expect(page.getByTestId('console-status')).toContainText(
+    '1. Both DALI tapes should be on, at the ceiling.',
+    { timeout: 30_000 },
+  );
+  // Enter goes on to the next step. It does not run the script a second time.
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('console-status')).toContainText('2. Both should be off.', {
+    timeout: 30_000,
+  });
+  await expect(consoleLog(page)).not.toContainText('already running');
+  await page.keyboard.press('Control+c');
+  await expect(consoleLog(page)).toContainText('first-light stopped: Ctrl-C.');
+  await noProblems(w);
+});

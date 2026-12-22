@@ -357,6 +357,18 @@ interface Unknown extends Extra {
 }
 
 /** A frozen deep copy, so what was approved is what is sent. */
+/** What the mix rule did to a transaction's levels, with the level that goes out when there is one. */
+function loweredNote(asked: Transaction, sent: Transaction): string {
+  const levels = new Set<number>();
+  sent.frames.forEach((f, k) => {
+    if (f !== asked.frames[k]) levels.add(f.frame.b);
+  });
+  const [only] = levels;
+  return levels.size === 1 && only !== undefined
+    ? `Level lowered to ${String(only)} so the colour mix stays under the ceiling.`
+    : 'Level lowered so the colour mix stays under the ceiling.';
+}
+
 function freeze(tx: Transaction): Transaction {
   const frames = tx.frames.map((f) =>
     Object.freeze({ ...f, frame: Object.freeze({ ...f.frame }) }),
@@ -1045,11 +1057,7 @@ export class Governor {
         if (after > this.maxMeasure(this.shadow, u.id, from, to) + 1e-9) worse = true;
       }
       if (over.length === 0) {
-        return {
-          ok: true,
-          tx: current,
-          note: current === tx ? '' : 'Level lowered so the colour mix stays under the ceiling.',
-        };
+        return { ok: true, tx: current, note: current === tx ? '' : loweredNote(tx, current) };
       }
       // Lower each DAPC that reaches an over-ceiling unit to the level its mix allows.
       const frames = planned.map((p) => {
@@ -1486,7 +1494,7 @@ export class Governor {
           if (refaded.has(n))
             return `${only}, and this sets a fade setting with it: send that on its own first`;
           if (f.fadeTime === undefined || f.extendedFade === undefined || f.fastFade === undefined)
-            return `${only}, and its fade settings have not all been read back`;
+            return `${only}, and its fade settings have not all been read back: read them first (in the console, fade ${String(n)})`;
           if (f.fadeTime !== 0) return `${only}, so set its fade time to 0 first`;
           if (f.extendedFade !== 0) return `${only}, so set its extended fade time to 0 first`;
           // The app never writes the fast fade time (SPEC section 5), so it cannot clear it either.

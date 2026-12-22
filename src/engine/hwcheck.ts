@@ -361,7 +361,8 @@ const RUNS: Readonly<Record<string, NonNullable<CheckStep['run']>>> = {
       address: n,
       systemFailureLevel: physMin,
       fadeTimeWas: fade === undefined ? null : (fade >> 4) & 0x0f,
-      restore: 'Write the safety profile again, and set the fade time back.',
+      restore:
+        'Click "Write the safety profile again" at the top of the Devices page, then set the fade time back with `fade <address> 0s`.',
     };
   },
   'p4-max-below-level': async (ctx) => {
@@ -424,11 +425,21 @@ const RUNS: Readonly<Record<string, NonNullable<CheckStep['run']>>> = {
     await ctx.wait(5);
     await ctx.panic();
     const configuration = await sending;
+    // The frame had started when panic came, so it was in flight. The transaction also carries the
+    // read-back of the fade settings, which panic drops: on hardware day the frame went out whole
+    // and the transaction still ended as dropped.
+    const whole = configuration === 'sent';
     return {
       address: n,
       configuration,
-      inFlight: configuration === 'sent',
+      inFlight: true,
+      readBack: whole,
       latched: ctx.governor.isLatched,
+      ...(whole
+        ? {}
+        : {
+            restore: `Clear panic, then send \`fade ${String(n)}\` in the console. Panic dropped the read-back of the fade settings, and a colour change waits for it.`,
+          }),
     };
   },
 };

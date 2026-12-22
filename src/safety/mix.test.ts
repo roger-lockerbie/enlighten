@@ -9,9 +9,22 @@ import { panic, resume } from './panic.ts';
 
 describe('the mix measure', () => {
   it('assumes Tc and all six channels when the gear has not said', () => {
-    expect(WORST_FACTS).toEqual({ tc: true, channels: 6 });
+    expect(WORST_FACTS).toEqual({ tc: true, channels: 6, together: true });
     expect(mixSum(WORST_FACTS, [])).toBe(7);
     expect(measure(0.5, WORST_FACTS, [])).toBe(3.5);
+  });
+  it('gear that reports Tc and channels both counts as its brighter side, not both', () => {
+    // The DA5-L in C5: Tc beside three channels. Its whites or its colours light, never both.
+    const c5 = { tc: true, channels: 3 };
+    expect(mixSum(c5, [])).toBe(3);
+    expect(mixSum(c5, [254, 0, 0])).toBe(1);
+    expect(mixSum(c5, [0, 0, 0])).toBe(1);
+    expect(mixSum(c5, [254, 254, 0])).toBe(2);
+    expect(mixSum({ ...c5, together: true }, [])).toBe(4);
+    // One control alone is as before.
+    expect(mixSum({ tc: true, channels: 0 }, [])).toBe(1);
+    expect(mixSum({ tc: false, channels: 3 }, [254, 127, 0])).toBeCloseTo(1.5, 6);
+    expect(mixSum({ tc: false, channels: 0 }, [])).toBe(1);
   });
   it('a mix sum of one or less leaves the ceiling as it is', () => {
     for (const arc of [1, 85, 170, 220, 254]) {

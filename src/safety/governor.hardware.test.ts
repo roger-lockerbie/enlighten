@@ -1783,7 +1783,7 @@ describe('the colour rule, at the corners mutation testing found unpinned (Stage
       tell(g, cmd, undefined, 5000);
     });
     expect(judged(g, red, 9000)).toBe(
-      "Rate guard: A0's colour changes only with no fade, and its fade settings have not all been read back (a0).",
+      "Rate guard: A0's colour changes only with no fade, and its fade settings have not all been read back: read them first (in the console, fade 0) (a0).",
     );
     // Read back as still 1, then as 0.
     read(g, 0x17);
@@ -1801,7 +1801,7 @@ describe('the colour rule, at the corners mutation testing found unpinned (Stage
     tell(unread, ACT, undefined, 8000);
     // Long after the ACTIVATE, whose own range runs the longest fade DALI allows while unread.
     expect(judged(unread, [LVL], 8000 + 20 * 60_000)).toBe(
-      'Rate guard: A0 is colour gear, so its level changes only with no fade, and its fade settings have not all been read back (a0).',
+      'Rate guard: A0 is colour gear, so its level changes only with no fade, and its fade settings have not all been read back: read them first (in the console, fade 0) (a0).',
     );
     // Until a fade setting is read back, a level's range runs the longest fade DALI allows. Gear
     // with no colour, which takes a faded level.
