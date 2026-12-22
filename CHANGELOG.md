@@ -31,6 +31,7 @@ The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both 
 ### Added
 
 - `tools/read_as_shipped.py`, which reads the drivers with queries only, before the app writes its safety profile.
+- `tools/fade_bench.py`, which measures how the drivers fade. The app refuses those fades on hardware until they are measured, so the script sends them round it, under limits of its own: a short list of commands, the two bench addresses, no level above 10%, and 2 seconds between changes of light.
 
 ### Dependencies
 

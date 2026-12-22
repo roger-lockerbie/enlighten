@@ -1,6 +1,6 @@
 # Stage 12: the second bench session
 
-This is the walk-through for the second session at the bench. It takes about 90 minutes. Each part says what to do, what to expect and what to report. The parts are in order, and each can be stopped after any step.
+This is the walk-through for the second session at the bench. It takes about two hours. Each part says what to do, what to expect and what to report. The parts are in order, and each can be stopped after any step.
 
 The first session found how the drivers behave and led to a set of fixes. None of those fixes has met the real hardware. This session tries them, and answers the questions the first one left.
 
@@ -8,7 +8,7 @@ Every command line in parts 1 to 7 was rehearsed against a stand-in for the hass
 
 ## What this session does not cover
 
-- **Fades.** The app refuses a fade on these drivers when on hardware, by design, until the drivers' fade behaviour has been measured. Measuring it needs a small script that goes round the app, and that script is not written. So the fade items of the test plan (part 5's fade lines and all of part 8) wait for a third session.
+- **The rest of the fade and timing checks.** Part 9 measures the main fades with a script. The others in the test plan's part 8 (dim up and down, fade time 1, lost replies, a driver powered late) wait for a third session.
 - **Light measurements** with a lux meter (part 6), the 30 minute hidden-tab check, RESET and IDENTIFY DEVICE.
 
 ## Before you start
@@ -267,17 +267,56 @@ Press the **Panic** button. Clear the latch as the app asks. Light the tape agai
 
 **Report:** whether each put the tape out at once. If your phone has slow-motion video, one clip of the key press and the tape together would give a real figure for the delay. That is optional.
 
-## Part 9: the 5C trial (15 minutes)
+## Part 9: fades (25 minutes)
+
+On hardware the app refuses a fade on these drivers until their fade behaviour has been measured. So the fades that measure it cannot go through the app. `tools/fade_bench.py` sends them directly to the hasseb.
+
+It goes round the app, so the governor, the rate guard and Panic do not apply to it. Its stop is **Ctrl-C** in its own terminal, pressed once: it switches both tapes off and takes a few seconds to set the fades back. Its own limits: one slow change at a time, at least 2 seconds between any two changes of light, and no level above 10%. Nothing in it flashes.
+
+1. In the app's console: `off all`.
+2. Stop the server with Ctrl-C in its terminal. **Note what the terminal prints as it exits.** Last time it crashed with a "segmentation fault" after the lights were off. It should now exit cleanly.
+3. Run the script, with a new file name outside the repository, for example on your desktop. The script refuses a file that already exists, so an earlier run is never overwritten:
+
+   ```console
+   server/.venv/bin/python -m tools.fade_bench --json <a file outside the repository>
+   ```
+
+4. It has 12 steps. Each one says what it will do and what to watch for, and waits for Enter. Type `s` and Enter to skip a step, or `q` and Enter to stop.
+5. In each step the tape first comes on as a plain step: the script prints "Set up: this is the starting light". About two seconds later it prints ">>> NOW", and the change that follows is the one to watch. At the end it prints "Finished. Switching off".
+6. After each step it prints what the driver answered and asks "What did you see?". Type a few words and press Enter. Your words go into the file beside the driver's answers, and the file is saved after every step.
+
+| Step                 | Tape | What it does                                                   |
+| -------------------- | ---- | -------------------------------------------------------------- |
+| `level-up`           | A    | Fades from dim to 10% over 4 seconds                           |
+| `from-off`           | A    | From dark, asked for 10% with a 4 second fade                  |
+| `to-off`             | A    | From 10%, asked for level 0 with a 4 second fade               |
+| `new-level-mid-fade` | A    | Starts a fade up, and 2 seconds in is asked to fade back down  |
+| `off-mid-fade`       | A    | Starts a fade up, and 2 seconds in is switched off             |
+| `tc-step`            | A    | Warmest white to coolest with no fade                          |
+| `tc-fade`            | A    | Warmest white to coolest over 4 seconds                        |
+| `tc-fade-long`       | A    | The same over 16 seconds, so the colour can be read part way   |
+| `rgb-fade`           | B    | Red to blue over 16 seconds                                    |
+| `whites-to-colour`   | B    | Neutral white to red with a 4 second fade set                  |
+| `colour-to-whites`   | B    | Red to cool white with a 4 second fade set                     |
+| `settings-read-back` | A    | With the tape off, writes each fade setting 20 times. No light |
+
+What matters most is what you see, because the driver can only be asked about its level three times a second: whether each change is a smooth fade or a jump, about how long it takes, and for the two steps between white and colour, whether white and colour are ever lit together.
+
+To run one step again: add `--step` and its name, for example `--step tc-fade`, and give a second file name.
+
+**Report:** the file. If the script stops by itself it says why, switches the tapes off and sets the fades back. Tell me the line it printed.
+
+Leave the server stopped for part 10.
+
+## Part 10: the 5C trial (15 minutes)
 
 5C is a sixth light type in the newer manual. In it the driver takes five DALI addresses, one for each output. It is the only type that could light white and colour together. This trial finds out whether your units have it, and what switching does to the driver's settings. It only reads.
 
-**A warning first.** Changing the light type may put the driver back to its factory settings, and as shipped these drivers come on at full output. Tape B may come on at full brightness when the type changes, and stay on. That is a steady light, not a flashing one, but expect it. Cover tape B or look away from it, and be ready to switch the 24 V supply off.
+Changing the light type may put the driver back to its factory settings, and as shipped these drivers come on at full output. So tape B may come on at full when the type changes, and stay on until the 24 V supply is switched off or the app is connected again. That is a steady light, and no harm: cover the tape if you would rather not look at it.
 
-1. In the console: `off all`.
-2. Stop the server with Ctrl-C in its terminal. **Note what the terminal prints as it exits.** Last time it crashed with a "segmentation fault" after the lights were off. It should now exit cleanly.
-3. On driver B, hold both buttons for two seconds to enter the light type setting, and step through the types as the Skydance manual describes. **If 5C is not among them, that is the answer: stop here, leave the type at C5 and go to step 7.**
-4. If 5C is there, choose it. Note what the display shows, what address or addresses it shows, and what tape B does.
-5. Read the driver. Put the file somewhere outside the repository, for example on your desktop:
+1. On driver B, hold both buttons for two seconds to enter the light type setting, and step through the types as the Skydance manual describes. **If 5C is not among them, that is the answer: leave the type at C5 and go to step 5.**
+2. If 5C is there, choose it. Note what the display shows, what address or addresses it shows, and what tape B does.
+3. Read the driver, again with a file name outside the repository:
 
    ```console
    server/.venv/bin/python -m tools.read_as_shipped --json <a file outside the repository>
@@ -285,8 +324,8 @@ Press the **Panic** button. Clear the latch as the app asks. Light the tape agai
 
    It sends queries only and hides serial numbers.
 
-6. Switch driver B back to C5 and set its address back to 01. Run the same line again with a second file name.
-7. Start the server again with `pnpm server`, open the new address, choose Hardware and wait for 2/2 verified. The app writes its safety profile to the driver again. Then check tape B is as it was:
+4. Switch driver B back to C5 and set its address back to 01. Run the same line again with a second file name.
+5. Start the server again with `pnpm server`, open the new address, choose Hardware and wait for 2/2 verified. The app writes its safety profile to the driver again. Then check tape B is as it was:
 
    ```console
    tc 1 4000K 10%
@@ -295,7 +334,7 @@ Press the **Panic** button. Clear the latch as the app asks. Light the tape agai
 
 **Report:** whether 5C was offered, what the display showed, what tape B did at each change of type, and both files.
 
-## Part 10: finish
+## Part 11: finish
 
 ```console
 off all
