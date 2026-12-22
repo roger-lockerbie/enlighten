@@ -227,6 +227,30 @@ describe('4. power-on and system failure', () => {
     g.busUp(r.t);
     expect(level(r)).toBe(200);
   });
+  it('SYSTEM FAILURE LEVEL 255 keeps the level and still applies the failure colour', () => {
+    // Measured on the DA5-L on hardware day: 167 mirek went to the stored 400 when the bus went.
+    const r = rig();
+    r.run(tcCommands(short(0), 350, false));
+    r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 255);
+    r.run(tcCommands(short(0), 167));
+    r.to('DAPC', 0, 170);
+    const g = gearOf(r);
+    g.busDown(r.t);
+    expect(Math.round(g.colourAt(r.t + BUS_FAILURE_MS - 1).tc)).toBe(167);
+    expect(Math.round(g.colourAt(r.t + BUS_FAILURE_MS + 1).tc)).toBe(350);
+    expect(g.levelAt(r.t + BUS_FAILURE_MS + 1)).toBe(170);
+  });
+  it('65535 stored as the failure colour leaves the colour alone', () => {
+    const r = rig();
+    r.run(tcCommands(short(0), 0xffff, false));
+    r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 255);
+    r.run(tcCommands(short(0), 167));
+    r.to('DAPC', 0, 170);
+    const g = gearOf(r);
+    g.busDown(r.t);
+    expect(Math.round(g.colourAt(r.t + BUS_FAILURE_MS + 1000).tc)).toBe(167);
+    expect(g.levelAt(r.t + BUS_FAILURE_MS + 1000)).toBe(170);
+  });
   for (const ret of ['stays', 'power-on-level'] as const) {
     it(`when the bus returns, the level ${ret === 'stays' ? 'stays' : 'goes to POWER ON LEVEL'}`, () => {
       const r = rig({ busReturn: ret });

@@ -723,8 +723,22 @@ export class Da5l {
     const s = this.s;
     s.busUp = false;
     s.pendingTwice = undefined;
-    if (s.systemFailureLevel === MASK) return;
     const when = at + BUS_FAILURE_MS;
+    if (s.systemFailureLevel === MASK) {
+      // The level holds, but the stored failure colour still applies. Measured on the DA5-L on
+      // hardware day: with SYSTEM FAILURE LEVEL 255 the tape kept its level and went from 167 to
+      // 400 mirek when the bus went, and kept its colour once 65535 was stored as that colour
+      // (docs/research/da5-l.md).
+      const fc = s.systemFailureColour;
+      if (fc === null || !this.model.dt8) return;
+      const cur = this.colourAt(when);
+      const to: Colour =
+        fc.type === 'tc'
+          ? { tc: fc.tc === MASK16 ? cur.tc : this.tcClamped(fc.tc), ch: cur.ch }
+          : { tc: cur.tc, ch: cur.ch.map((v, i) => (fc.ch[i] === MASK ? v : (fc.ch[i] ?? v))) };
+      this.schedulePlan(when, { colour: { from: cur, to, start: when, end: when } });
+      return;
+    }
     const target =
       s.systemFailureLevel === 0 ? 0 : clamp(s.systemFailureLevel, s.minLevel, s.maxLevel);
     const from = levelAt(this.planAt(when).level, when);

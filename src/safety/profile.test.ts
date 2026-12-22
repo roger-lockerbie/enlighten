@@ -447,10 +447,19 @@ describe('the safety profile', () => {
       const labels = bus.log.map((l) => l.label);
       return { writes: colourWrites(bus.log), labelled: labels.includes('warm power-on colour') };
     };
+    // Tc gear: the warm power-on colour, then 65535 (no change) as the failure colour.
     expect(await writes(8, 0x02)).toEqual({
-      writes: [['DT8_SET_TEMPORARY_TC', 370 & 0xff, 370 >> 8, undefined]],
+      writes: [
+        ['DT8_SET_TEMPORARY_TC', 370 & 0xff, 370 >> 8, undefined],
+        ['DT8_SET_TEMPORARY_TC', 255, 255, undefined],
+      ],
       labelled: true,
     });
+    // Tc beside three channels, as the DA5-L in C5 reports: the same.
+    expect((await writes(8, 0x62)).writes).toEqual([
+      ['DT8_SET_TEMPORARY_TC', 370 & 0xff, 370 >> 8, undefined],
+      ['DT8_SET_TEMPORARY_TC', 255, 255, undefined],
+    ]);
     // Three channels: red. Four or more: white.
     expect(await writes(8, 0x60)).toEqual({
       writes: [

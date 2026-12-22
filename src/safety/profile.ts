@@ -182,11 +182,13 @@ export interface ProfileResult {
 
 /** Warm colour temperature for the stored power-on colour, in mirek (2700 K). */
 export const WARM_MIREK = 370;
+/** 65535 (MASK) as a stored colour temperature: the colour does not change. */
+export const NO_CHANGE_MIREK = 0xffff;
 
 /**
  * Write and read back the gear safety profile (SPEC S1.1): MIN LEVEL lowered if it is above the
  * ceiling, MAX LEVEL at the ceiling, POWER ON LEVEL 0 with a warm colour on DT8 gear, and SYSTEM
- * FAILURE LEVEL 255. Verified only when every read-back matches and the curve is standard.
+ * FAILURE LEVEL 255 with "no change" as its colour on Tc gear. Verified only when every read-back matches and the curve is standard.
  */
 export async function applySafetyProfile(
   n: number,
@@ -248,6 +250,12 @@ export async function applySafetyProfile(
       src,
       'POWER ON LEVEL',
     );
+    // A colour driver keeps a failure colour beside the failure level, and uses it when the bus
+    // goes even at level 255. 65535 as that colour means no change, which the DA5-L honours
+    // (hardware day). Gear with RGBWAF channels and no Tc is left as it is: nothing on the bench
+    // is of that kind, and the mix rule counts a masked channel as full.
+    if (types.includes(8) && colour?.tc === true)
+      await send(submit, tcCommands(a, NO_CHANGE_MIREK, false), src, 'failure colour: no change');
     await send(
       submit,
       [{ id: 'DTR0', value: 255 }, q('SET_SYSTEM_FAILURE_LEVEL', a)],
