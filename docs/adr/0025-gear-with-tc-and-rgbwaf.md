@@ -78,5 +78,5 @@ The 5C light type (five addresses, one for each output) is not built. It waits o
 
 - Done in amendment 1: the simulated bench still presents tape B with five RGBWAF channels, and the simulator's Tc limits are still the placeholder 154 to 370 mirek (the drivers report 160 to 400). Changing the defaults moves the Playground, the design pages, about 30 tests and the manual's pictures.
 - Done in amendment 1: the Playground and the design pages take one control for each address. Offering both on tape B is UI work.
-- Both wait on a question for the client: whether white and colour should mix on tape B. The DA5-L's 5C light type gives each of the five outputs its own address, which would allow it and would change how tape B is driven again.
+- White and colour lit together on tape B needs the DA5-L's 5C light type, which gives each of the five outputs its own address. It is not built (amendment 1).
 - Untried: a lost bus while RGB is active on driver B, and whether a store clears the temporary colour.

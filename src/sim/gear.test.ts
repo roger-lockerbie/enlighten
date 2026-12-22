@@ -84,6 +84,25 @@ describe('C5 as the DA5-L presents it: Tc beside three RGB channels', () => {
     r.run(tcCommands(short(0), 250));
     expect(lit(r)).toEqual([false, false, false, true, true]);
     expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
+    // From the whites, a load that sets none of its three channels changes nothing: the whites stay.
+    r.run(rgbwafCommands(short(0), [255, 255, 255, 254, 254, 255]));
+    expect(lit(r)).toEqual([false, false, false, true, true]);
+    r.run(rgbwafCommands(short(0), [255, 255, 255, 255, 255, 255]));
+    expect(lit(r)).toEqual([false, false, false, true, true]);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
+  });
+  it('a lost bus that changes side with a failure fade steps the colour, as any change of side', () => {
+    const r = rig({ systemFailure: 'fade' }, 'C5', 'tc');
+    r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255], false));
+    r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 150);
+    r.run(tcCommands(short(0), 250));
+    r.to('DAPC', 0, 150);
+    r.set('SET_FADE_TIME', 0, 7);
+    const g = gearOf(r);
+    g.busDown(r.t);
+    r.wait(BUS_FAILURE_MS + 100);
+    // Red alone: green and blue, which were never lit, do not flash on the way.
+    expect(lit(r)).toEqual([true, false, false, false, false]);
   });
   for (const mode of ['keeps-type', 'to-tc'] as const) {
     it(`a lost bus with "no change" stored while RGB is lit: ${mode}`, () => {

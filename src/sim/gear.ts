@@ -617,6 +617,11 @@ export class Da5l {
       return;
     }
     let to: Colour = cur;
+    const was: Colour = { ...cur, active: cur.active ?? this.typeAt(at) };
+    // A load with every channel the gear has at MASK changes nothing, the colour type included, as
+    // a Tc of 65535 does. The bench saw a WAF load change nothing on driver B.
+    const count = this.model.channels;
+    const masked = t.type === 'rgbwaf' && t.ch.slice(0, count).every((v) => v === MASK);
     if (t.type === 'tc' && t.tc !== MASK16) {
       let tc = t.tc;
       const out = tc < s.tcLimits.coolest || tc > s.tcLimits.warmest;
@@ -631,7 +636,7 @@ export class Da5l {
       } else s.tcOutOfRange = false;
       to = { tc, ch: cur.ch, active: 'tc' };
       s.activeType = 'tc';
-    } else if (t.type === 'rgbwaf') {
+    } else if (t.type === 'rgbwaf' && !masked) {
       to = {
         tc: cur.tc,
         ch: cur.ch.map((v, i) => (t.ch[i] === MASK ? v : (t.ch[i] ?? v))),
@@ -639,7 +644,7 @@ export class Da5l {
       };
       s.activeType = 'rgbwaf';
     }
-    const fade = this.colourFadeMs(cur, to, at, ms);
+    const fade = this.colourFadeMs(was, to, at, ms);
     this.pushPlan(at, { colour: { from: cur, to, start: at, end: at + fade } });
     if (this.profile.settings.temporaryClearedAfterActivate) this.clearTemp();
   }
@@ -797,7 +802,8 @@ export class Da5l {
         end: when + ms,
         offAtEnd: false,
       },
-      colour: { from: cur, to, start: when, end: when + ms },
+      // A change of side at a lost bus follows the same rule as any other (`colourTypeChange`).
+      colour: { from: cur, to, start: when, end: when + this.colourFadeMs(cur, to, when, ms) },
       identifyUntil: -Infinity,
     });
   }

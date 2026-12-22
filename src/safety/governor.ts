@@ -1026,6 +1026,9 @@ export class Governor {
     const facts = this.factsFor(u);
     const bps = [...new Set([from, to, ...u.gear.breakpoints(from, to)])].sort((a, b) => a - b);
     const times = new Set<number>(bps);
+    // Just after each breakpoint as well: a change of colour type takes hold as its fade starts, so
+    // the start itself still shows the side that was lit before.
+    for (const b of bps) if (b + 0.001 < to) times.add(b + 0.001);
     // A level fading up while the mix fades down can peak between breakpoints, so look inside too.
     let a: number | undefined;
     for (const b of bps) {

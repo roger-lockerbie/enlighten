@@ -182,9 +182,12 @@ export const EXTRA_MIN_ADDRESS = 2;
 /** The stable name of the extra unit at an address. */
 export const extraId = (address: number): string => `X${String(address)}`;
 
-/** The profile an extra unit is built from: C2 presents Tc and C5 presents RGBWAF, as the bench's do. */
+/**
+ * The profile an extra unit is built from, as the bench's are: C2 presents Tc, and C5 presents Tc
+ * beside three RGBWAF channels (ADR 0025).
+ */
 export function extraProfile(extra: ExtraUnit): Da5lProfile {
-  return da5l(extra.lightType, extra.lightType === 'C2' ? 'tc' : 'rgbwaf');
+  return da5l(extra.lightType, 'tc');
 }
 
 /** Check a list of extra units from anywhere. Returns them in address order, or a reason. */

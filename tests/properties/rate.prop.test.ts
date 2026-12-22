@@ -10,7 +10,7 @@ import { play, steps, type GenOptions, type Step, timeout } from '../harness/gen
 import type { Command } from '../../src/dali/codec.ts';
 import { broadcast, group, short } from '../../src/dali/address.ts';
 import { rgbwafCommands, tcCommands } from '../../src/dali/sequences.ts';
-import { da5l } from '../../src/sim/profile.ts';
+import { benchB, da5l } from '../../src/sim/profile.ts';
 import { Rig } from '../../src/sim/rig.ts';
 import { Simulator } from '../../src/sim/simulator.ts';
 import s5p1 from './s5-p1.counterexample.json' with { type: 'json' };
@@ -91,6 +91,30 @@ describe('P-rate through a transport like the hasseb (ADR 0026)', () => {
     },
     timeout(RUNS),
   );
+});
+
+describe('P-rate with a driver that fades between its whites and its colours (ADR 0025)', () => {
+  // What the DA5-L does when its side changes with a fade set is not known. The simulator's default
+  // is a step. Here the gear fades instead, from channel values that were never lit, on the
+  // simulator and on hardware, where the governor has no way to know.
+  for (const target of ['simulator', 'hardware'] as const)
+    it(
+      `holds on the ${target} target`,
+      async () => {
+        await fc.assert(
+          fc.asyncProperty(steps({ fades: true }), async (stream) => {
+            const sim = Simulator.bench({ b: benchB({ colourTypeChange: 'fade' }) });
+            const b = makeBench({ target, sim });
+            await b.ready();
+            const { rec } = await play(b, stream);
+            expect(rateProblems(rec, 1)).toEqual([]);
+            expect(b.sink.unapproved).toBe(false);
+          }),
+          { numRuns: RUNS },
+        );
+      },
+      timeout(RUNS),
+    );
 });
 
 /** Real gear set up by hand before the app connects: addresses, groups, scenes, limits and levels the governor does not know. */

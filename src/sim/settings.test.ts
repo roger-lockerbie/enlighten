@@ -125,7 +125,7 @@ describe('extra simulated drivers (R14.2)', () => {
 
   it('builds each as a DA5-L that presents as the bench units do', () => {
     expect(extraProfile({ address: 2, lightType: 'C2' }).presentation).toBe('tc');
-    expect(extraProfile({ address: 2, lightType: 'C5' }).presentation).toBe('rgbwaf');
+    expect(extraProfile({ address: 2, lightType: 'C5' }).presentation).toBe('tc');
     const u = extraUnit({ address: 9, lightType: 'C5' }, 50);
     expect(u.id).toBe(extraId(9));
     expect(u.gear.shortAddress).toBe(9);
