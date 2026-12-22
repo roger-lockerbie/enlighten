@@ -1738,6 +1738,9 @@ export class Governor {
     this.lastSent = f.frame;
     this.lastAt = sent.at;
     const fault = result.kind === 'fault';
+    // Whether gear deaf after a RESET could hear the frame is judged by the earliest it can have
+    // gone out. Everything else takes the latest (ADR 0026, Stage 12 security review L1).
+    const heardAt = sent.earliest ?? sent.at;
     // The shadow's own answer, before anything is learned from the hardware's (SPEC R1.5).
     const shadowReply = this.shadowFedByTransport
       ? undefined
@@ -1750,7 +1753,7 @@ export class Governor {
 
     // Registers.
     if (sp.sets !== undefined)
-      this.dtr[sp.sets] = fault || sent.at < this.deafUntil ? undefined : cmd.value;
+      this.dtr[sp.sets] = fault || heardAt < this.deafUntil ? undefined : cmd.value;
     for (const r of sp.gearWrites) this.dtr[r] = undefined;
 
     // Extra rate-guard events for unknown and phantom gear: the same ones judge counted.
@@ -1764,7 +1767,7 @@ export class Governor {
           ? undefined
           : list.findLast((x) => x.tx === sent.tx && x.scope === e.scope),
       sent.tx,
-      !fault,
+      !fault && heardAt >= this.deafUntil,
     );
     // Gear in an unknown state may move for as long as its longest fade (ADR 0016).
     for (const n of targets) {
@@ -1779,7 +1782,7 @@ export class Governor {
       }
     }
     const off = cmd.id === 'OFF';
-    if (off && !fault && sent.at >= this.deafUntil) {
+    if (off && !fault && heardAt >= this.deafUntil) {
       // A broadcast OFF, panic's among them, stops everything that may be moving.
       const reached = a?.kind === 'broadcast' ? [...this.unsureMoving.keys()] : targets;
       for (const n of reached) if (this.unsureMoving.has(n)) this.markOff(n, sent.at);
@@ -1791,7 +1794,7 @@ export class Governor {
     for (const e of this.unknownEvents(cmd, sent.at)) {
       const n = addressOfScope(e.scope);
       if (n === undefined) continue;
-      if (off && !fault && sent.at >= this.deafUntil) this.markOff(n, sent.at);
+      if (off && !fault && heardAt >= this.deafUntil) this.markOff(n, sent.at);
       else this.markMoving(n, sent.at, cmd.id);
     }
     this.synthetic = this.synthetic.filter((e) => e.hardUntil >= sent.at - HISTORY_MS - 1000);
@@ -1805,7 +1808,7 @@ export class Governor {
       cmd.id === 'OFF' &&
       this.resetOff !== undefined &&
       a?.kind === 'short' &&
-      sent.at >= this.deafUntil
+      heardAt >= this.deafUntil
     ) {
       // Only an OFF the gear could hear ends the follow-up. One sent while the gear is still deaf
       // after the RESET leaves it at full, and the follow-up OFF must still skip the guard
@@ -1924,7 +1927,7 @@ export class Governor {
           // not known, and it fades for as long as the gear's fade (ADR 0019 amendment 1).
           const sure = a === undefined ? [] : this.surelyReached(a);
           if (this.target !== 'hardware') break;
-          if (!fault && (sure === 'all' || sure.includes(n)) && sent.at >= this.deafUntil)
+          if (!fault && (sure === 'all' || sure.includes(n)) && heardAt >= this.deafUntil)
             this.tempClear.set(n, true);
           this.colourSettling.set(n, this.movingUntil(n, sent.at, cmd.id));
           break;

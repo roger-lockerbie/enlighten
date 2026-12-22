@@ -33,6 +33,7 @@ describe('a transport that takes its own time (ADR 0026)', () => {
   function slow(observeAtResult: boolean) {
     const b = makeBench();
     const seen: number[] = [];
+    const earliest: (number | undefined)[] = [];
     const starts: number[] = [];
     const scheduler = new Scheduler({
       clock: b.clock,
@@ -51,6 +52,7 @@ describe('a transport that takes its own time (ADR 0026)', () => {
         judge: (t, now) => b.governor.judge(t, now),
         observe: (sent, result) => {
           seen.push(sent.at);
+          earliest.push(sent.earliest);
           b.governor.observe(sent, result);
         },
         latch: () => {
@@ -60,18 +62,21 @@ describe('a transport that takes its own time (ADR 0026)', () => {
       timing: b.timing,
       observeAtResult,
     });
-    return { b, seen, starts, run: (t: Transaction) => b.drive(scheduler.submit(t)) };
+    return { b, seen, earliest, starts, run: (t: Transaction) => b.drive(scheduler.submit(t)) };
   }
   it('tells the gate a frame arrived when its result came back, never before', async () => {
-    const { seen, starts, run } = slow(true);
+    const { seen, earliest, starts, run } = slow(true);
     await run(tx([{ id: 'OFF', address: A }]));
     expect(seen).toHaveLength(1);
     expect(seen[0]).toBeGreaterThanOrEqual((starts[0] ?? 0) + 150);
+    // The earliest it can have gone out rides along, for the checks that need that side.
+    expect(earliest[0]).toBeCloseTo((starts[0] ?? 0) + 14.2, 6);
   });
   it('the simulated bus keeps the true time, one frame after the start', async () => {
-    const { seen, starts, run } = slow(false);
+    const { seen, earliest, starts, run } = slow(false);
     await run(tx([{ id: 'OFF', address: A }]));
     expect(seen[0]).toBeCloseTo((starts[0] ?? 0) + 14.2, 6);
+    expect(earliest[0]).toBeUndefined();
   });
 });
 

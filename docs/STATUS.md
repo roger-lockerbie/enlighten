@@ -508,7 +508,11 @@ Fixes made after that bench session, each with tests, not yet tried on the bench
 - **Small fixes:** Run on the Scripts page moves the keyboard to the console. The fade read-back refusal says how to clear it. The panic in flight step reports `inFlight: true` when the frame had started, and says how to read the fades back. The check's restore text names the Devices page button.
 - **Docs:** ADR 0025 and ADR 0026, the measured sections of `docs/research/hasseb.md` and `docs/research/da5-l.md`, SPEC D2, R6.6 and section 9, and the manual's lines on tape B and the ceiling.
 
+Reviews at the close of this work: `security-reviewer` passed it with follow-ups (no critical or high, two medium, five low). Fixed: the scheduler now holds to the pace the governor predicts with (M2), the "deaf after RESET" checks use the earliest time a frame can have gone out (L1), `tools/read_as_shipped.py` sends only what is on its list and hides serial numbers by default (L2, L3), the lock-up is in the threat model and the manual (L4), and the server's stop counts any report but a timeout as sent and closes the hasseb for good under the bus lock (L5). M1 is open, below.
+
 Left open, for the owner:
+
+- **Panic's OFF does not reach the bus within 100 ms through the hasseb** (SPEC S4.3, HW-01). The server waits for TERMINATE's report before it writes OFF: about 180 ms idle, about 490 ms with a send-twice frame in flight, by the measured delays. Sending OFF first would take about 170 ms off. That changes S4.3's order, so it waits on the owner. ADR 0026 has the figures.
 
 - **The simulated bench still shows tape B with five channels** and Tc limits of 154 to 370 mirek. The Playground and the design pages drive an address one way. Changing these waits on the client's answer about mixing white and colour on tape B (the 5C light type).
 - **The design pages do not warn** when a sequence or effect needs more than the 6 frames a second the hasseb carries.

@@ -93,6 +93,13 @@ export interface SchedulerOptions {
    * (ADR 0026). The simulated bus knows the true time and leaves this off.
    */
   readonly observeAtResult?: boolean;
+  /**
+   * The pace the gate predicts with (ADR 0026): the next approved frame starts no sooner than this
+   * long, and its settling time, after the last one started. A transport that answers sooner than
+   * it was measured to cannot bring a later frame of a transaction forward of where it was judged.
+   * Panic's frames do not wait for it.
+   */
+  readonly pace?: Pick<BusTiming, 'frameMinMs' | 'twiceMinMs'>;
   /** Called with each frame once it is done. */
   readonly onFrame?: (r: BusRecord) => void;
   /** Called as each approved frame is handed to the sink, before its result. */
@@ -105,6 +112,9 @@ export class Scheduler {
   private readonly gate: Gate;
   readonly timing: BusTiming;
   private readonly observeAtResult: boolean;
+  private readonly pace: Pick<BusTiming, 'frameMinMs' | 'twiceMinMs'>;
+  /** The earliest the pace lets the bus count as free for an approved frame. Panic ignores it. */
+  private paceUntil = -Infinity;
   private readonly onFrame: ((r: BusRecord) => void) | undefined;
   private readonly onStart: ((frame: TxFrame, source: Source) => void) | undefined;
   private readonly interactive: Queued[] = [];
@@ -130,6 +140,7 @@ export class Scheduler {
     this.gate = o.gate;
     this.timing = withFloors(o.timing ?? DEFAULT_TIMING);
     this.observeAtResult = o.observeAtResult === true;
+    this.pace = o.pace ?? {};
     this.onFrame = o.onFrame;
     this.onStart = o.onStart;
   }
@@ -219,7 +230,10 @@ export class Scheduler {
       if (f === undefined || at === undefined) break;
       // Never closer than the settle time to the end of the frame before, whatever the transport took.
       const go = await this.waitUntil(
-        Math.max(at.wireStart, this.freeAt + settleMs(f, k === 0, this.timing)),
+        Math.max(
+          at.wireStart,
+          Math.max(this.freeAt, this.paceUntil) + settleMs(f, k === 0, this.timing),
+        ),
       );
       if (!go || this.panics !== epoch || this.closed) {
         const reason = this.closed ? CLOSED_REASON : 'Panic dropped this transaction.';
@@ -227,6 +241,8 @@ export class Scheduler {
         return;
       }
       const wireStart = this.clock.now();
+      this.paceUntil =
+        wireStart + ((f.sendTwice ? this.pace.twiceMinMs : this.pace.frameMinMs) ?? 0);
       const sending = this.sink.send(f, verdict.approval);
       this.onStart?.(f, tx.source);
       this.inFlight = sending;
@@ -237,7 +253,10 @@ export class Scheduler {
       this.freeAt = end;
       this.record(wireStart - settle, end);
       const deliverAt = this.deliveredAt(wireStart);
-      this.gate.observe({ frame: f, at: deliverAt, source: tx.source, tx: txId }, result);
+      this.gate.observe(
+        { frame: f, at: deliverAt, ...this.earliest(wireStart), source: tx.source, tx: txId },
+        result,
+      );
       this.onFrame?.({ frame: f, source: tx.source, wireStart, deliverAt, end, settle, result });
       results.push(result);
       if (result.kind === 'fault' || result.kind === 'refused') {
@@ -315,7 +334,10 @@ export class Scheduler {
       this.freeAt = end;
       this.record(wireStart - settle, end);
       const deliverAt = this.deliveredAt(wireStart);
-      this.gate.observe({ frame: f, at: deliverAt, source: 'panic' }, result);
+      this.gate.observe(
+        { frame: f, at: deliverAt, ...this.earliest(wireStart), source: 'panic' },
+        result,
+      );
       this.onFrame?.({ frame: f, source: 'panic', wireStart, deliverAt, end, settle, result });
     }
   }
@@ -324,6 +346,11 @@ export class Scheduler {
   private deliveredAt(wireStart: number): number {
     const earliest = wireStart + FORWARD_FRAME_MS;
     return this.observeAtResult ? Math.max(earliest, this.clock.now()) : earliest;
+  }
+
+  /** With a late time for `at`, the earliest the frame can have reached the gear. */
+  private earliest(wireStart: number): { earliest?: number } {
+    return this.observeAtResult ? { earliest: wireStart + FORWARD_FRAME_MS } : {};
   }
 
   private waitFor(t: number): Promise<void> {

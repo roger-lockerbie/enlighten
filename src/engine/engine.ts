@@ -626,6 +626,7 @@ export class Engine {
       gate,
       timing: this.timing,
       observeAtResult: kind === 'hardware',
+      ...(kind === 'hardware' ? { pace: HASSEB_PACE } : {}),
       onFrame: (r) => {
         if (ref.conn !== undefined) this.onFrame(ref.conn, r);
       },

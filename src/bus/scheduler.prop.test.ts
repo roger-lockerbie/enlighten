@@ -19,6 +19,94 @@ const COMMANDS: readonly Command[] = [
   { id: 'QUERY_STATUS', address: A },
 ];
 
+describe('a transport that answers sooner than its pace', () => {
+  it('never starts an approved frame sooner than the pace the gate predicted with', async () => {
+    const pace = { frameMinMs: 120, twiceMinMs: 290 };
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.integer({ min: 0, max: 400 }), { minLength: 2, maxLength: 8 }),
+        fc.boolean(),
+        async (delays, oneTransaction) => {
+          const b = makeBench();
+          await b.ready();
+          const starts: { at: number; twice: boolean }[] = [];
+          let k = 0;
+          const scheduler = new Scheduler({
+            clock: b.clock,
+            sink: {
+              send: (f, a) => {
+                const delay = delays[k++ % delays.length] ?? 0;
+                starts.push({ at: b.clock.now(), twice: f.sendTwice });
+                // The simulated gear hears the frame at once. The result comes after the delay.
+                const sent = b.sink.send(f, a);
+                return new Promise((resolve) => {
+                  b.clock.at(b.clock.now() + delay, () => {
+                    void sent.then(resolve);
+                  });
+                });
+              },
+              sendPanic: (f) => b.sink.sendPanic(f),
+            },
+            gate: b.governor,
+            timing: b.timing,
+            pace,
+          });
+          // Queries, DTR loads and a send-twice write: none changes the light.
+          const cmds: Command[] = [
+            { id: 'DTR0', value: 200 },
+            { id: 'SET_SCENE', address: A, value: 3 },
+            { id: 'QUERY_ACTUAL_LEVEL', address: A },
+            { id: 'QUERY_STATUS', address: A },
+          ];
+          if (oneTransaction)
+            await b.drive(scheduler.submit({ frames: framesForAll(cmds), source: 'ui' }));
+          else
+            for (const c of [cmds.slice(0, 2), cmds.slice(2)])
+              await b.drive(scheduler.submit({ frames: framesForAll(c), source: 'ui' }));
+          expect(starts.length).toBeGreaterThanOrEqual(4);
+          for (let i = 1; i < starts.length; i++) {
+            const before = starts[i - 1];
+            const gap = (starts[i]?.at ?? 0) - (before?.at ?? 0);
+            const least = before?.twice === true ? pace.twiceMinMs : pace.frameMinMs;
+            expect(gap).toBeGreaterThanOrEqual(least + 13.5 - 1e-9);
+          }
+        },
+      ),
+      { numRuns: 60 },
+    );
+  });
+  it('does not hold panic back', async () => {
+    const b = makeBench();
+    await b.ready();
+    const panicAt: number[] = [];
+    const scheduler = new Scheduler({
+      clock: b.clock,
+      sink: {
+        send: (f, a) => b.sink.send(f, a),
+        sendPanic: (f) => {
+          panicAt.push(b.clock.now());
+          return b.sink.sendPanic(f);
+        },
+      },
+      gate: b.governor,
+      timing: b.timing,
+      pace: { frameMinMs: 5000, twiceMinMs: 5000 },
+    });
+    await b.drive(
+      scheduler.submit({
+        frames: framesForAll([{ id: 'QUERY_STATUS', address: A }]),
+        source: 'ui',
+      }),
+    );
+    const t = b.clock.now();
+    await b.drive(scheduler.panic());
+    expect(panicAt).toHaveLength(2);
+    // Settling times only: well under the 5 s pace.
+    expect((panicAt[0] ?? Infinity) - t).toBeLessThan(40);
+    expect((panicAt[1] ?? Infinity) - t).toBeLessThan(100);
+  });
+});
+
 describe('a slow transport and the time the gate is told', () => {
   it('is never before the result, and never before one frame time', async () => {
     await fc.assert(

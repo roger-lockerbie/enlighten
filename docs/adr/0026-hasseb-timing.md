@@ -35,17 +35,28 @@ With `observeAtResult`, set for the hardware connection, the scheduler tells the
 
 A judgement still predicts a new transaction's first frame at the earliest it could go. Earliest for the new change and latest for the last one is the safe pairing: the true gap is never less than the one the governor counted.
 
+One kind of check needs the other side. Gear is deaf for a time after a RESET, and whether it heard a frame is judged by the earliest the frame can have gone out. The scheduler passes that time too, and the governor uses it for those checks alone.
+
 The simulated bus knows the true time and is unchanged.
 
 ### The hardware governor predicts at the hasseb's pace
 
 `BusTiming` gains `frameMinMs` and `twiceMinMs`: the least time a transport takes over a frame and over a send-twice pair. `HASSEB_PACE` is 120 and 290 ms, a little under the least measured, so a prediction is never later than the bench. The engine gives it to the hardware governor only.
 
-The pace is used to predict when later frames of a transaction go out. It delays nothing: the hardware scheduler keeps DALI's settling times and waits for each result as before, and panic is not touched.
+The hardware scheduler holds to the same pace: an approved frame starts no sooner than the pace, and its settling time, after the last one started. On the unit measured this costs nothing, since its reports come later than that. It is there so that a hasseb that answers sooner (other firmware, or a fake one) cannot bring a later frame of a transaction forward of where the governor judged it. The security review found that without it a light change could come about 190 ms inside the 2 s the hard-step rule keeps.
+
+Panic's two frames do not wait for the pace.
+
+### Panic on the real hasseb
+
+SPEC S4.3 asks for panic's OFF on the bus within 100 ms when the bus is idle. Through the hasseb that is not met, and could not have been: the server sends TERMINATE, waits for its report (121 to 173 ms), waits its 20 ms gap, and then writes OFF. With the measured delays on a fake unit the OFF is written about 180 ms after the stop starts when the bus is idle, and about 490 ms after when a send-twice frame is in flight. On the bench all four stops put the tape out with no delay the owner could see.
+
+Sending OFF before TERMINATE would take about 170 ms off each case. That changes the order S4.3 states, so it is the owner's decision and is not made here.
 
 ## Consequences
 
 - On Hardware and Both the governor's times are no longer ahead of the bench.
+- The 100 ms in SPEC S4.3 and in the manual (HW-01) does not hold through the hasseb. Both need the measured figure once the order is decided.
 - The safety profile, about 12 frames a driver with four send-twice writes, takes about 3 s a driver.
 - The simulator in Simulator mode keeps DALI's timing, about 32 commands a second. A sequence or effect that needs more than about 6 frames a second will run slower on the bench than in the simulator. The design pages do not warn of this yet.
 

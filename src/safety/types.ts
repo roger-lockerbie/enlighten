@@ -64,6 +64,11 @@ export type SendResult =
 export interface SentFrame {
   readonly frame: TxFrame;
   readonly at: number;
+  /**
+   * The earliest the frame can have reached the gear, when `at` is the latest: a transport that
+   * takes its own time reports only when it is done. Absent when `at` is the true time.
+   */
+  readonly earliest?: number;
   readonly source: Source;
   /** Which transaction the frame belongs to, so events counted once per transaction stay so. */
   readonly tx?: number;

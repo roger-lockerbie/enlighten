@@ -311,6 +311,18 @@ describe('what observe remembers', () => {
     tell(s, c('DAPC', A, 100), undefined, 1000);
     expect(fp(s).synthetic).toEqual([]);
   });
+  it('a frame reported after the deaf time, which may have gone out inside it, was not heard', () => {
+    // On a slow transport `at` is when the result came back and `earliest` when the frame can first
+    // have gone out (ADR 0026, Stage 12 security review L1).
+    const g = hw();
+    tell(g, c('RESET', A), undefined, 1000);
+    const dtr = framesFor(c('DTR0', undefined, 5))[0];
+    if (dtr === undefined) throw new Error('no frame');
+    g.observe({ frame: dtr, at: 1400, earliest: 1260, source: 'internal' }, { kind: 'sent' });
+    expect(g.dtrView()[0]).toBeUndefined();
+    g.observe({ frame: dtr, at: 1500, earliest: 1360, source: 'internal' }, { kind: 'sent' });
+    expect(g.dtrView()[0]).toBe(5);
+  });
   it('a RESET or SAVE PERSISTENT VARIABLES makes the gear deaf to registers for 350 ms', () => {
     for (const id of ['RESET', 'SAVE_PERSISTENT_VARIABLES']) {
       const g = hw();
