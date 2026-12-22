@@ -536,6 +536,8 @@ None of these has shown a fault in the app. Each failed once or twice on a CI ru
 
 ## Next
 
+Limits that come from the bench hardware itself are kept in `docs/HARDWARE_LIMITS.md`, for the review of what to use in the house. Add to it after every bench session.
+
 - **Second bench session of Stage 12**, with the hasseb on the laptop. `docs/BENCH_SESSION_2.md` is its walk-through, with each line rehearsed against a stand-in. It tries the fixes on the real drivers, checks by eye how low the light goes (S12-E10), and has a trial of the 5C light type on driver B. Its part 9 runs `tools/fade_bench.py`, written at the owner's word on 2026-12-23: twelve fade measurements sent round the app, which refuses them on hardware, under the script's own limits (its list of commands, a 10% level cap, 2 seconds between changes of light, and the tapes off with no fade on any exit). Both reviewers passed it with follow-ups, all fixed (S12-F1 to F11), and `docs/THREAT_MODEL.md` section 3.6a records the exception. The rest of test plan part 8 waits for a third session.
 - **Then Stage 12 closes** with driver B as C5: walk the manual's hardware ledger, `pnpm verify`, push and PR when the owner asks.
 - **Decided by the owner on 2026-12-23:** the simulator takes the drivers' measured values after the second bench session (S12-E10), a stored power-on colour above the ceiling is accepted for this stage and fixed after it (S12-E5), and the Playground's side choice on hardware waits for the stage that relaxes the hardware rules (S12-E8). Still open: whether the `rate` unlock gets a control for the swing limit.
