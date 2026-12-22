@@ -144,6 +144,16 @@ off 1
 - Any flicker, shimmer or uneven LEDs at the lowest level.
 - What `query 0 level` said.
 
+**3d. The same at a lower PWM frequency (optional, 10 minutes more).** PWM frequency is how fast the driver switches its outputs. Both drivers should be at FA (16 kHz). Skydance says of a sister driver that a higher frequency gives a lower output current, so a tape that will not light at the bottom at FA may light at F2 (2 kHz). Do this if a tape was dark or uneven at level 1 or 43, or if you want the comparison anyway.
+
+1. Note what PWM setting driver A shows now.
+2. Type `off 0`, then change driver A to F2 with its buttons, as the Skydance manual describes. Note whether the tape does anything when the setting changes.
+3. Type `query 0 max`. If it says 254, the change put the driver back to its factory settings: stop the server, start it again and wait for 2/2 verified before going on.
+4. Run the lines of 3a again.
+5. Put driver A back to FA, and check `query 0 max` once more.
+
+Report the same five things as above for F2, and whether the light looked any different at 10% between the two settings.
+
 What the answer decides: if the three levels look different, the drivers do reach 0.1%, and the simulator's lowest level changes from 85 to 1. If they look the same, the driver holds its output at 1% whatever level it reports, and the simulator keeps 1% as its lowest output.
 
 ## Part 4: colour values that mean "no change" (10 minutes)
@@ -333,6 +343,8 @@ Changing the light type may put the driver back to its factory settings, and as 
    ```
 
 **Report:** whether 5C was offered, what the display showed, what tape B did at each change of type, and both files.
+
+This trial does not mix a colour in 5C. In that type the driver is five separate one-colour lights, with no colour temperature or colour commands, so a colour is five levels sent one after another, about a sixth of a second apart on this hasseb. Whether that shows as a colour shift during a change, and whether storing the mix as a scene on all five addresses removes it, is a test for the 5C stage if the units offer 5C. The app and the bench scripts only talk to addresses 0 and 1 today.
 
 ## Part 11: finish
 
