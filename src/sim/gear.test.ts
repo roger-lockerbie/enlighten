@@ -85,6 +85,28 @@ describe('C5 as the DA5-L presents it: Tc beside three RGB channels', () => {
     expect(lit(r)).toEqual([false, false, false, true, true]);
     expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
   });
+  for (const mode of ['keeps-type', 'to-tc'] as const) {
+    it(`a lost bus with "no change" stored while RGB is lit: ${mode}`, () => {
+      const r = rig({ maskedTcStored: mode }, 'C5', 'tc');
+      r.run(tcCommands(short(0), 0xffff, false));
+      r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 255);
+      r.run(rgbwafCommands(short(0), [0, 0, 254, 255, 255, 255]));
+      r.to('DAPC', 0, 100);
+      const g = gearOf(r);
+      g.busDown(r.t);
+      r.wait(BUS_FAILURE_MS + 100);
+      const blue = [false, false, true, false, false];
+      if (mode === 'keeps-type') expect(lit(r)).toEqual(blue);
+      else {
+        // The colours go out and a white lights, at the colour temperature it last had.
+        expect(lit(r).slice(0, 3)).toEqual([false, false, false]);
+        expect(lit(r).slice(3)).toContain(true);
+      }
+      // What the gear reports is what it shows.
+      g.busUp(r.t);
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(mode === 'keeps-type' ? 0x80 : 0x20);
+    });
+  }
   it('reports Tc and three channels', () => {
     const r = rig({}, 'C5', 'tc');
     expect(r.ask('DT8_QUERY_COLOUR_TYPE_FEATURES', 0)).toBe(98);

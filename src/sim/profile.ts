@@ -60,6 +60,8 @@ export interface Da5lSettings {
   rgbwafControl: number;
   c2Terminals: readonly Terminal[];
   c5Whites: 'w-warm-a-cool' | 'w-cool-a-warm';
+  /** A stored Tc of 65535 (no change) applied while the RGBWAF channels are lit. */
+  maskedTcStored: 'keeps-type' | 'to-tc';
   factoryPowerOnLevel: number;
   factorySystemFailureLevel: number;
   factoryMaxLevel: number;
@@ -113,6 +115,7 @@ export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
   rgbwafControl: 0,
   c2Terminals: ['WW', 'CW', 'WW', 'CW', 'unused'],
   c5Whites: 'w-warm-a-cool',
+  maskedTcStored: 'keeps-type',
   factoryPowerOnLevel: 254,
   factorySystemFailureLevel: 254,
   factoryMaxLevel: 254,
@@ -373,6 +376,14 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
     alternative: 'W cool, A warm',
     source: 'da5-l.md colour accounts and unknowns',
     hardwareDay: 'QUERY ASSIGNED COLOUR, then light each white in turn (part 2 and part 6)',
+  },
+  {
+    key: 'maskedTcStored',
+    unknown: 'A stored colour temperature of 65535 applied while RGB is lit (C5)',
+    default: 'no change: the colours stay lit, as ACTIVATE treats 65535',
+    alternative: 'the colour type goes to Tc, and the whites light at the last colour temperature',
+    source: 'da5-l.md, measured on hardware day: seen on tape A only, where the type cannot change',
+    hardwareDay: 'On driver B with RGB lit, pull the bus supply with the profile written (part 4)',
   },
   {
     key: 'factoryPowerOnLevel',

@@ -33,7 +33,9 @@ The project's rule is that the simulated bus is never faster than the real one. 
 
 With `observeAtResult`, set for the hardware connection, the scheduler tells the gate a frame arrived when its result came back, and never earlier than one frame time after it started. A result is the latest the frame can have gone out. What the governor holds after a light change is counted from that time, so a slow transport cannot shorten it. The shadow follows the same time, so it is never ahead of the tape.
 
-A judgement still predicts a new transaction's first frame at the earliest it could go. Earliest for the new change and latest for the last one is the safe pairing: the true gap is never less than the one the governor counted.
+A judgement still predicts a new transaction's first frame at the earliest it could go. Earliest for the new change and latest for the last one is the safe pairing between transactions: the true gap is never less than the one the governor counted.
+
+Inside one transaction it is not that tight. The pace bounds the time from one write to the next, and where a frame goes out between its write and its report is not known, so two frames of a transaction can be up to about 150 ms closer on the wire than predicted. The hard-step rule has room for that: each range runs 300 ms past the step. The one-second swing window and the unlocked 360 ms spacing have 40 ms of margin only. On Hardware the holding rules let one light change go at a time, which keeps this to theory. The write-to-wire delay is on the list to measure.
 
 One kind of check needs the other side. Gear is deaf for a time after a RESET, and whether it heard a frame is judged by the earliest the frame can have gone out. The scheduler passes that time too, and the governor uses it for those checks alone.
 

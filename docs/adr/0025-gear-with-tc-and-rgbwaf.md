@@ -49,7 +49,11 @@ A lowered level's note now gives the level that goes out.
 
 On gear that reports Tc, the profile sends SET TEMPORARY COLOUR TEMPERATURE 65535 before SET SYSTEM FAILURE LEVEL 255. A lost bus then changes neither level nor colour. The simulator applies a stored failure colour at failure level 255, as the driver does.
 
-Gear with RGBWAF channels and no Tc is left as it was. None is on the bench, and the mix rule counts a masked channel as full.
+The load and the store go in one transaction, so nothing can use the temporary colour up between them.
+
+Gear with RGBWAF channels and no Tc gets no such load. None is on the bench, and the mix rule counts a masked channel as full. If such a driver keeps its temporary colour through a store, the profile's warm power-on mix is stored as its failure colour too, and a lost bus would turn it to that mix. Whether a store clears the temporary colour is not known.
+
+The simulator has a setting for what a stored 65535 does while the RGBWAF channels are lit (`maskedTcStored`): by default the colours stay lit, as ACTIVATE treats 65535. It has not been tried on driver B.
 
 ## Consequences
 

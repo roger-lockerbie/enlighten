@@ -252,13 +252,17 @@ export async function applySafetyProfile(
     );
     // A colour driver keeps a failure colour beside the failure level, and uses it when the bus
     // goes even at level 255. 65535 as that colour means no change, which the DA5-L honours
-    // (hardware day). Gear with RGBWAF channels and no Tc is left as it is: nothing on the bench
-    // is of that kind, and the mix rule counts a masked channel as full.
-    if (types.includes(8) && colour?.tc === true)
-      await send(submit, tcCommands(a, NO_CHANGE_MIREK, false), src, 'failure colour: no change');
+    // (hardware day). It is loaded and stored in one transaction, so nothing can use the temporary
+    // colour up between the two (Stage 12 DALI review).
+    //
+    // Gear with RGBWAF channels and no Tc gets no such load: nothing on the bench is of that kind.
+    // If its driver keeps the temporary colour through a store, the warm power-on mix above is
+    // stored as its failure colour too. Whether a store clears the temporary colour is not known.
+    const noChange =
+      types.includes(8) && colour?.tc === true ? tcCommands(a, NO_CHANGE_MIREK, false) : [];
     await send(
       submit,
-      [{ id: 'DTR0', value: 255 }, q('SET_SYSTEM_FAILURE_LEVEL', a)],
+      [...noChange, { id: 'DTR0', value: 255 }, q('SET_SYSTEM_FAILURE_LEVEL', a)],
       src,
       'SYSTEM FAILURE LEVEL',
     );

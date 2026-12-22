@@ -57,6 +57,7 @@ export const SETTING_EDIT: Readonly<Record<keyof Da5lSettings, SettingEdit>> = {
   rgbwafControl: range(0, 255),
   c2Terminals: { kind: 'fixed' },
   c5Whites: choice('w-warm-a-cool', 'w-cool-a-warm'),
+  maskedTcStored: choice('keeps-type', 'to-tc'),
   factoryPowerOnLevel: range(0, 255),
   factorySystemFailureLevel: range(0, 255),
   factoryMaxLevel: range(1, 254),

@@ -68,6 +68,31 @@ describe('P-rate on the hardware target', () => {
   );
 });
 
+describe('P-rate through a transport like the hasseb (ADR 0026)', () => {
+  // The engine's hardware wiring: the governor predicts at the hasseb's pace, the scheduler keeps to
+  // it and reports each frame at its result, and a frame goes out at any point in 0 to 400 ms.
+  it(
+    'holds on the bus whatever the transport takes over each frame',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          steps({ reconnect: true, fades: true }),
+          fc.integer({ min: 1, max: 1_000_000 }),
+          async (stream, seed) => {
+            const b = makeBench({ target: 'hardware', hasseb: seed });
+            await b.ready();
+            const { rec } = await play(b, stream);
+            expect(rateProblems(rec, 1)).toEqual([]);
+            expect(b.sink.unapproved).toBe(false);
+          },
+        ),
+        { numRuns: RUNS },
+      );
+    },
+    timeout(RUNS),
+  );
+});
+
 /** Real gear set up by hand before the app connects: addresses, groups, scenes, limits and levels the governor does not know. */
 const realBench = fc.record({
   units: fc.uniqueArray(fc.integer({ min: 0, max: 3 }), { minLength: 1, maxLength: 3 }),

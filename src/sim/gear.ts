@@ -656,17 +656,33 @@ export class Da5l {
   private applyStoredColour(c: StoredColour | null, at: number, ms: number): void {
     if (c === null || !this.model.dt8) return;
     const cur = this.colourNow(at);
-    const to: Colour =
-      c.type === 'tc'
-        ? { tc: c.tc === MASK16 ? cur.tc : this.tcClamped(c.tc), ch: cur.ch, active: 'tc' }
-        : {
-            tc: cur.tc,
-            ch: cur.ch.map((v, i) => (c.ch[i] === MASK ? v : (c.ch[i] ?? v))),
-            active: 'rgbwaf',
-          };
-    this.s.activeType = c.type;
+    const to: Colour = this.storedOver(c, cur);
+    this.s.activeType = to.active ?? c.type;
     const fade = this.profile.settings.colourFade === 'fade-time' ? ms : 0;
     this.pushPlan(at, { colour: { from: cur, to, start: at, end: at + fade } });
+  }
+
+  /**
+   * The colour a stored colour gives, over the colour in force. A stored Tc of 65535 keeps the colour
+   * temperature. Whether it also keeps the colour type, on gear lit by its RGBWAF channels, is not
+   * known for the DA5-L: a profile setting, to try on the bench.
+   */
+  private storedOver(c: StoredColour, cur: Colour): Colour {
+    if (c.type === 'tc') {
+      if (c.tc !== MASK16) return { tc: this.tcClamped(c.tc), ch: cur.ch, active: 'tc' };
+      const keeps = this.profile.settings.maskedTcStored === 'keeps-type';
+      return { tc: cur.tc, ch: cur.ch, active: keeps ? (cur.active ?? 'tc') : 'tc' };
+    }
+    return {
+      tc: cur.tc,
+      ch: cur.ch.map((v, i) => (c.ch[i] === MASK ? v : (c.ch[i] ?? v))),
+      active: 'rgbwaf',
+    };
+  }
+
+  /** The colour type in force at a time: the one the light shows, which QUERY COLOUR STATUS reports. */
+  private typeAt(at: number): ColourType {
+    return this.colourAt(at).active ?? this.s.activeType;
   }
 
   /** What SET SCENE, SET POWER ON LEVEL and SET SYSTEM FAILURE LEVEL store as colour. */
@@ -676,7 +692,7 @@ export class Da5l {
     if (t.type !== 'none') return { type: t.type, tc: t.tc, ch: [...t.ch] };
     if (this.profile.settings.storedColour === 'temporary-or-actual') {
       const c = this.colourNow(at);
-      return { type: this.s.activeType, tc: Math.round(c.tc), ch: c.ch.map((v) => Math.round(v)) };
+      return { type: this.typeAt(at), tc: Math.round(c.tc), ch: c.ch.map((v) => Math.round(v)) };
     }
     return null;
   }
@@ -720,16 +736,7 @@ export class Da5l {
     const lvl = this.powerOnTarget();
     const cur = this.colourAt(at);
     const pc = s.powerOnColour;
-    const colour: Colour =
-      pc === null
-        ? cur
-        : pc.type === 'tc'
-          ? { tc: pc.tc === MASK16 ? cur.tc : this.tcClamped(pc.tc), ch: cur.ch, active: 'tc' }
-          : {
-              tc: cur.tc,
-              ch: cur.ch.map((v, i) => (pc.ch[i] === MASK ? v : (pc.ch[i] ?? v))),
-              active: 'rgbwaf',
-            };
+    const colour: Colour = pc === null ? cur : this.storedOver(pc, cur);
     this.schedulePlan(when, {
       level: { from: lvl, to: lvl, start: when, end: when, offAtEnd: false },
       colour: { from: colour, to: colour, start: when, end: when },
@@ -757,14 +764,7 @@ export class Da5l {
       const fc = s.systemFailureColour;
       if (fc === null || !this.model.dt8) return;
       const cur = this.colourAt(when);
-      const to: Colour =
-        fc.type === 'tc'
-          ? { tc: fc.tc === MASK16 ? cur.tc : this.tcClamped(fc.tc), ch: cur.ch, active: 'tc' }
-          : {
-              tc: cur.tc,
-              ch: cur.ch.map((v, i) => (fc.ch[i] === MASK ? v : (fc.ch[i] ?? v))),
-              active: 'rgbwaf',
-            };
+      const to: Colour = this.storedOver(fc, cur);
       this.schedulePlan(when, { colour: { from: cur, to, start: when, end: when } });
       return;
     }
@@ -775,16 +775,7 @@ export class Da5l {
     // The stored failure colour applies with the level, in the same way (dali.md sections 4 and 9).
     const cur = this.colourAt(when);
     const fc = s.systemFailureColour;
-    const to: Colour =
-      fc === null || !this.model.dt8
-        ? cur
-        : fc.type === 'tc'
-          ? { tc: fc.tc === MASK16 ? cur.tc : this.tcClamped(fc.tc), ch: cur.ch, active: 'tc' }
-          : {
-              tc: cur.tc,
-              ch: cur.ch.map((v, i) => (fc.ch[i] === MASK ? v : (fc.ch[i] ?? v))),
-              active: 'rgbwaf',
-            };
+    const to: Colour = fc === null || !this.model.dt8 ? cur : this.storedOver(fc, cur);
     this.schedulePlan(when, {
       level: {
         from: ms > 0 ? from : target,
@@ -1433,7 +1424,7 @@ export class Da5l {
         return undefined;
       case 'DT8_TC_STEP_COOLER':
       case 'DT8_TC_STEP_WARMER': {
-        if (!m.tc || s.activeType !== 'tc') return undefined;
+        if (!m.tc || this.typeAt(at) !== 'tc') return undefined;
         const cur = this.colourNow(at);
         const tc = this.tcClamped(Math.round(cur.tc) + (sp.id === 'DT8_TC_STEP_COOLER' ? -1 : 1));
         const to: Colour = { tc, ch: cur.ch, active: 'tc' };
@@ -1443,7 +1434,7 @@ export class Da5l {
       case 'DT8_COPY_REPORT_TO_TEMPORARY': {
         const c = this.colourNow(at);
         s.temp = {
-          type: s.activeType,
+          type: this.typeAt(at),
           tc: Math.round(c.tc),
           ch: c.ch.map((v) => Math.round(v)),
           control: s.temp.control,
@@ -1467,7 +1458,7 @@ export class Da5l {
       case 'DT8_QUERY_GEAR_FEATURES':
         return s.autoActivation ? 1 : 0;
       case 'DT8_QUERY_COLOUR_STATUS':
-        return (s.tcOutOfRange ? 2 : 0) | (s.activeType === 'tc' ? 0x20 : 0x80);
+        return (s.tcOutOfRange ? 2 : 0) | (this.typeAt(at) === 'tc' ? 0x20 : 0x80);
       case 'DT8_QUERY_COLOUR_TYPE_FEATURES':
         return encodeColourTypeFeatures({
           xy: false,
@@ -1521,7 +1512,7 @@ export class Da5l {
       return s.temp.type === 'rgbwaf' ? (s.temp.ch[sel - 201] ?? MASK) : MASK;
     if (sel === 207) return s.temp.control;
     if (sel === 208) return typeByte(s.temp.type);
-    if (sel === 240) return typeByte(s.activeType);
+    if (sel === 240) return typeByte(this.typeAt(at));
     // 16-bit values the DA5-L is not modelled to have (xy, primary N): MASK in both bytes.
     const unmodelled16 =
       (sel >= 3 && sel <= 8) ||
