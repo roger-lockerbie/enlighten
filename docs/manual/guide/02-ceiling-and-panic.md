@@ -72,7 +72,7 @@ Try it now, with the light on from the last step. Everything stops, every tape i
 While it is latched, nothing is sent: not from the playground, not from the console, not from a script. Choose Resume, or type `resume`, when you are ready. Resuming sends nothing. The tapes stay off until you ask for light again.
 
 > [!WARNING] Untried on hardware (HW-01)
-> On hardware the OFF is meant to reach the bus within 100 ms of the key press. That has been measured against a stand-in for the hasseb, not against the real one.
+> Through the hasseb the OFF goes out about 180 ms after panic when the bus is idle, and about 490 ms after when a frame that is sent twice is on its way. Those figures come from a stand-in set to the delays measured on the bench. On the bench the tapes went out with no delay to the eye, but the time has not been measured there.
 
 ## What to keep from this chapter
 

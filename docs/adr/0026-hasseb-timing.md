@@ -53,12 +53,12 @@ Panic's two frames do not wait for the pace.
 
 SPEC S4.3 asks for panic's OFF on the bus within 100 ms when the bus is idle. Through the hasseb that is not met, and could not have been: the server sends TERMINATE, waits for its report (121 to 173 ms), waits its 20 ms gap, and then writes OFF. With the measured delays on a fake unit the OFF is written about 180 ms after the stop starts when the bus is idle, and about 490 ms after when a send-twice frame is in flight. On the bench all four stops put the tape out with no delay the owner could see.
 
-Sending OFF before TERMINATE would take about 170 ms off each case. That changes the order S4.3 states, so it is the owner's decision and is not made here.
+Sending OFF before TERMINATE would take about 170 ms off each case. The owner chose to keep the order S4.3 states, TERMINATE then OFF (2026-12-22). S4.3 and the manual now give these figures in place of the 100 ms.
 
 ## Consequences
 
 - On Hardware and Both the governor's times are no longer ahead of the bench.
-- The 100 ms in SPEC S4.3 and in the manual (HW-01) does not hold through the hasseb. Both need the measured figure once the order is decided.
+- The 100 ms that SPEC S4.3 and the manual (HW-01) used to state does not hold through the hasseb. Both now state about 180 ms idle and about 490 ms with a send-twice frame in flight. Timing it on the bench is still on the hardware list.
 - The safety profile, about 12 frames a driver with four send-twice writes, takes about 3 s a driver.
 - The simulator in Simulator mode keeps DALI's timing, about 32 commands a second. A sequence or effect that needs more than about 6 frames a second will run slower on the bench than in the simulator. The design pages do not warn of this yet.
 

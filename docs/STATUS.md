@@ -512,7 +512,7 @@ Reviews at the close of this work: `security-reviewer` passed it with follow-ups
 
 Left open, for the owner:
 
-- **Panic's OFF does not reach the bus within 100 ms through the hasseb** (SPEC S4.3, HW-01). The server waits for TERMINATE's report before it writes OFF: about 180 ms idle, about 490 ms with a send-twice frame in flight, by the measured delays. Sending OFF first would take about 170 ms off. That changes S4.3's order, so it waits on the owner. ADR 0026 has the figures.
+- **Panic's OFF through the hasseb: the owner kept TERMINATE then OFF** (2026-12-22, S12-M1). SPEC S4.3, the manual (HW-01) and ADR 0026 state the figures in place of the 100 ms: about 180 ms idle, about 490 ms with a send-twice frame in flight, by the measured delays. Timing it on the bench is still to do.
 
 - **The simulated bench still shows tape B with five channels** and Tc limits of 154 to 370 mirek. The Playground and the design pages drive an address one way. Changing these waits on the client's answer about mixing white and colour on tape B (the 5C light type).
 - **The design pages do not warn** when a sequence or effect needs more than the 6 frames a second the hasseb carries.

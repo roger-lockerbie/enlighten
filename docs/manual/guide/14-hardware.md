@@ -93,7 +93,7 @@ The Devices page has a "Hardware check" section. It holds three parts of the fir
 | The page is slow or stuck | Close the tab, or Ctrl-C in the server's terminal. The server turns the lights off when the connection goes. A page that is stuck but still connected does not do that by itself |
 
 > [!WARNING] Untried on hardware (HW-01)
-> Panic's OFF is meant to reach the bus within 100 ms. That has been measured against a stand-in for the hasseb only, so on the first day keep the server's terminal in reach as well.
+> Panic's OFF goes out about 180 ms after the key press when the bus is idle, and about 490 ms after at worst. Those figures come from a stand-in set to the delays measured on the bench, not from the bench itself, so keep the server's terminal in reach as well.
 
 ## Afterwards
 

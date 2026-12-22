@@ -16,6 +16,7 @@ The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both 
 
 ### Changed
 
+- The spec and the manual state how long panic's OFF takes through the hasseb: about 180 ms when the bus is idle and about 490 ms with a send-twice frame in flight. They used to say 100 ms, which this hasseb cannot meet. The order stays TERMINATE then OFF.
 - The simulator's C5 driver presented as colour temperature beside RGB lights its whites or its colours, never both, as the real driver does. The simulated bench still presents tape B with five channels.
 - The ceiling counts a driver that reports colour temperature and channels both as its brighter side. On Hardware tape B is held to a third of the ceiling, not a quarter.
 - A lowered level's note gives the level that went out, and the refusal for fade settings not read back says how to read them.

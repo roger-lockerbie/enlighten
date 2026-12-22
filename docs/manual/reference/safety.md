@@ -27,7 +27,7 @@ Everything that reaches a simulated or real driver goes through one governor: th
 Panic empties the queue, stops every script, sequence and effect, and sends TERMINATE and then OFF to every address. The app is then latched: the top bar shows "Panic latched", a banner says so, and nothing is sent until you choose Resume or type `resume`. Resuming sends nothing.
 
 > [!WARNING] Untried on hardware (HW-01)
-> On hardware the OFF is meant to be on the bus within 100 ms of the key press when the bus is idle. That time has been measured against the fake hasseb only.
+> Through the hasseb the server waits for TERMINATE's report before it writes OFF. The OFF is written about 180 ms after the stop starts when the bus is idle, and about 490 ms after when a send-twice frame is in flight. Those figures come from the fake hasseb set to the delays measured on the bench.
 
 If the page hangs, the bus worker stops every script, sequence and effect after 3 seconds without a heartbeat from a visible page. That stops new changes. It does not turn lit tapes off. On hardware the server turns the lights off when the connection goes away or falls silent for 3 seconds, so for a stuck page close the tab, or press Ctrl-C at the server.
 
