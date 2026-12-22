@@ -479,7 +479,21 @@ Pass 1 so far, with no tapes. These are raw findings, not yet written into `docs
 - **The app on hardware.** After the fixes the owner connected in Chrome: the scan found A0 and A1, the safety profile was written and read back, and the top bar showed 2/2 verified. MAX LEVEL reads 219 on A0. A send-twice command stores on the DA5-L.
 - **POWER ON LEVEL 0 works.** The DA5-L accepts 0, keeps it through a power cycle of 10 s, and comes up at level 0.
 
-Pass 1 is done. Not done yet: pass 2 with the tapes (parts 4 to 8), the research docs, the simulator's profile and bus timing, the exit crash, and the stage close.
+Pass 2, with the tapes, so far:
+
+- **First power-up with tapes:** both stayed dark.
+- **Tape A (C2):** `tc` at 2700 K, 6000 K and 4000 K at 10% did as asked, and `off` was at once. Tape B stayed dark throughout.
+- **Tape B (C5) has two colour types that exclude each other.** Colour temperature drives the two whites. SET TEMPORARY RGB DIMLEVEL with ACTIVATE drives red, green and blue, each on its own channel in that order, and puts the whites out. Colour status then reads 128 (RGBWAF active). SET TEMPORARY WAF DIMLEVEL changes nothing. A `tc` puts the colours out and brings the whites back. So in C5 the whites and the colours cannot be lit together.
+- **The app drives an address one way only** (SPEC D2, `chooseDrive`): `rgb 1 ...` is refused with "A1 does not report RGBWAF channels", because the driver also reports Tc. The governor allows the DALI commands by name. To fix in this stage.
+- **A reply's note is wrong:** `tc 1 3000K 10%` says "clamped: Level lowered so the colour mix stays under the ceiling" and shows the level asked for, 170.
+- **Scripts page:** after Run, the keyboard focus stays on the Run button, so Enter at a pause tries to run the script again. Running a script should move the focus to the console (the owner's request).
+- **The four stops work on real light:** the Panic button, Escape twice, closing the tab and Ctrl-C on the server each put the tape out at once, and the reconnect after each worked.
+- **The app's hardware check ran on hardware:** every automatic step of parts 2 and 3 finished and agrees with `tools/read_as_shipped.py`. The app measures 6 commands and 6 queries a second. Unplugging the hasseb left the tape at its level, the app named the fault, and it found the hasseb again when replugged and asked the lights question again. A power cycle with tapes on showed no flash. Not run yet: `p2-store-tc-limit`, `p3-store-gear-features`, `p4-power-on-colour`, `p4-max-below-level`, `p4-panic-in-flight`.
+- **The check's wording misled the owner:** the restore text of `p4-system-failure-fade` says "Write the safety profile again", which reads as the check's own step of that name. It should name the button at the top of the Devices page.
+- **A lost bus changes the colour.** With SYSTEM FAILURE LEVEL 255 the level holds, but tape A went from 167 mirek to 400 mirek, its warmest, when the bus supply was pulled, and stayed there. The driver keeps a failure colour of its own, 400 mirek as shipped, and the profile never sets it.
+- **Storing 65535 as the failure colour fixes it.** SET TEMPORARY COLOUR TEMPERATURE with DTR0 and DTR1 at 255, then SET SYSTEM FAILURE LEVEL 255: after that the bus pull left tape A at 167 mirek and level 170. The profile should do this for colour gear. Done by hand on A0 only so far.
+
+Pass 1 is done. Not done yet: the rest of pass 2 (parts 4 to 8), the research docs, the simulator's profile and bus timing, the exit crash, and the stage close.
 
 ## Tests known to fail now and then in CI
 
