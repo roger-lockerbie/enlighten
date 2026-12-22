@@ -4,7 +4,28 @@ All notable changes to this project are recorded here. The format follows Keep a
 
 ## Unreleased
 
+The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both tapes. ADR 0025 and ADR 0026 record what was found.
+
+### Fixed
+
+- The hardware server works with the real hasseb, firmware 2.3. It asks for a report on every frame, matches the firmware version reply by its kind, waits 0.4 s for a frame and 0.7 s for a send-twice frame, waits for a send-twice frame's second report, and closes the device before it exits.
+- The safety profile stores "no change" as the failure colour on colour temperature gear. Before, a lost bus kept the level and moved the tape to the driver's own failure colour.
+- `rgb` works on a driver that reports colour temperature and RGBWAF channels both, as the DA5-L does in C5. It was refused.
+- Run on the Scripts page moves the keyboard to the console, so Enter answers a script's pause.
+- On Hardware and Both the governor is told a frame arrived when the hasseb reported it, not one frame time after it was handed over.
+
 ### Changed
+
+- The simulator's C5 driver presented as colour temperature beside RGB lights its whites or its colours, never both, as the real driver does. The simulated bench still presents tape B with five channels.
+- The ceiling counts a driver that reports colour temperature and channels both as its brighter side. On Hardware tape B is held to a third of the ceiling, not a quarter.
+- A lowered level's note gives the level that went out, and the refusal for fade settings not read back says how to read them.
+- The hardware check's "Panic while a send-twice frame is in flight" step records that the frame was in flight, and its restore texts name what to press.
+
+### Added
+
+- `tools/read_as_shipped.py`, which reads the drivers with queries only, before the app writes its safety profile.
+
+### Dependencies
 
 - fast-check 4.10.3, typescript-eslint 8.73.0 and prettier-plugin-svelte 4.2.0. The new formatter plugin lays out Svelte files differently, so 28 of them are re-laid with no change to what they draw.
 

@@ -271,6 +271,30 @@ In this order. Steps 1 to 3 decide whether the WebHID transport is usable, and c
 13. On Linux, test the udev rule above.
 14. Note whether the device has a serial number string.
 
+## 8. Measured on hardware day (2026-12-22)
+
+One unit, on macOS, read with `ioreg`, python-dali 0.16 and the hardware server. ADR 0026 has the decisions that follow.
+
+| What                              | Measured                                                                                                                                            |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IDs and strings                   | 04CC:0802, vendor string "hasseb", no product string, no serial string, device version 1.00, full speed                                             |
+| Report descriptor                 | `0600ff0901a101150026ff007508950a09018102950a09019102c0`: usage page 0xFF00, usage 1, no report ID, 10 bytes in and 10 out                          |
+| USB polling                       | Every 32 ms. About 28 to 31 idle reports a second, each `aa 00 00 00 03 00 ...`                                                                     |
+| Firmware                          | 2.3. The version reply does not carry the request's sequence number                                                                                 |
+| Transmission report               | Carries the frame's sequence number. A reply has status 2 and length 1 in byte 4. An empty address gives status 1                                   |
+| "No reply expected" (byte 4 is 0) | No report at all. The server therefore asks for a report on every frame                                                                             |
+| Time to a frame's report          | 121 to 173 ms after the write, on a 160 ms cycle, for a command, an answered query and an empty address alike                                       |
+| Send-twice                        | Two reports with one sequence number, one for each copy. The second comes 294 to 323 ms after the write                                             |
+| Throughput                        | 6.3 frames a second with every frame confirmed. A gap of 0 or 20 ms between frames makes no difference                                              |
+| Frames with no report asked       | Can follow one another at once. 1 of 175 was lost or late in one test. Not relied on                                                                |
+| A lock-up                         | Send-twice frames written back to back with no wait lost reports. The unit then took frames and reported nothing, version included, until replugged |
+| Unplug and replug                 | The server reports the fault, and finds the unit again when it is replugged                                                                         |
+| Cables                            | Two of three micro-USB cables carried power only. The three LEDs light on power alone, so they do not show that the unit is on the bus              |
+
+The descriptor has a vendor usage page and no report ID, so Chrome would likely have exposed its reports over WebHID. The question is closed another way: the owner dropped the WebHID transport, because a bench computer will run the server.
+
+Not measured: the gap between the two copies of a send-twice frame on the wire (checklist step 9), sniffing (step 10), and the bus supply current.
+
 ## Unknowns
 
 | Unknown                                                                 | Settled by                                  |

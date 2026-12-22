@@ -86,7 +86,7 @@ rgb 1 #204060 w 30
 
 A screen cannot show LED colours at full saturation. The real tape will look more vivid than the picker.
 
-The ceiling counts colour too. For this driver, the level times the sum of the channels is held to the ceiling, so five channels at full do not add up to five times the light.
+The ceiling counts colour too. For this driver, the level times the sum of the channels is held to the ceiling, so five channels at full do not add up to five times the light. A driver that reports colour temperature beside colour channels lights one side at a time, and counts as the brighter side.
 
 ## Colour first, then level
 

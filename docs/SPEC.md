@@ -29,7 +29,7 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 **Inventory.**
 
 - D1 A scan finds addresses 0 to 63 with QUERY CONTROL GEAR PRESENT, asks the same of gear without a short address, then reads device types, colour type features, RGBWAF channel count and assigned colours, colour temperature limits, physical minimum, MIN, MAX, power-on and system-failure levels, fade time and rate, extended fade time, the dimming curve, gear features, all 16 scene levels and group membership.
-- D2 The app chooses how to drive each address from what it reports: colour temperature commands if the gear is Tc capable, RGBWAF channel control otherwise. It never assumes.
+- D2 The app chooses how to drive each address from what it reports: colour temperature commands if the gear is Tc capable, RGBWAF channel control otherwise. It never assumes. Amended by ADR 0025: gear that reports Tc and RGBWAF channels both takes either from the console and the engine, and lights by the colour type last activated. Where the app has to pick one control for an address (the Playground and the design pages), it picks colour temperature.
 - D3 Commissioning (address assignment) is behind the `reset` unlock and a confirmation that names what will change.
 
 ## 2. The app and its security
@@ -59,7 +59,7 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 - R6.3 Raising needs a confirmation that states the old and new values. Scripts, sequences, effects, switches and imports cannot raise it.
 - R6.4 The top bar shows the ceiling and, for each address, whether the driver's MAX LEVEL matches it: verified, pending or mismatch.
 - R6.5 A ceiling below a driver's physical minimum is refused, with the lowest value that driver can hold.
-- R6.6 For RGBWAF gear, arc fraction times the sum of channel fractions is held to the ceiling. This part exists only in the app.
+- R6.6 For RGBWAF gear, arc fraction times the sum of channel fractions is held to the ceiling. This part exists only in the app. Gear that reports Tc and RGBWAF channels both lights one colour type at a time, and counts as the brighter of its two sides (ADR 0025).
 
 **S1. Gear safety profile.**
 
@@ -421,7 +421,7 @@ CLOSE reasons: 1 silence for 3 seconds, 2 protocol error (wrong length, unknown 
 
 RESULT status: 0 sent with no reply expected, 1 no reply from gear, 2 reply (data is the byte), 3 framing error, 4 the hasseb did not answer in time, 5 refused (flags did not match the server's own decoding, or the frame is not a known command), 6 dropped (queued when a stop happened, and not sent).
 
-The server sends one frame at a time and waits for its report or a timeout before the next. It accepts at most 8 queued SEND messages and refuses more. The hasseb timeout is 250 ms.
+The server sends one frame at a time and waits for its report or a timeout before the next. It accepts at most 8 queued SEND messages and refuses more. The hasseb timeout is 0.4 s for a frame and 0.7 s for a send-twice frame, and every frame asks the hasseb for a report (ADR 0026).
 
 The stop is the same in every case: drop the queue, answering each queued SEND with status 6, let the frame already on the hasseb finish (its report or the timeout) so frames stay in order, then send TERMINATE and broadcast OFF, then STOPPED. After a PANIC the session stays open. It happens on PANIC, on close, on 3 seconds without a message, and on exit (SIGINT, SIGTERM and SIGHUP). After a stop for silence the server sends CLOSE with the reason and closes. The app keeps sending PING while it is latched after panic.
 

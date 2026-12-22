@@ -116,7 +116,7 @@ Until real gear has been tried, the Hardware and Both targets hold to stricter r
 | Colour before level on colour gear                                          | A level alone is refused while the app does not know which colour the driver holds. `tc` and `rgb` send them in that order |
 | No fades on colour, or on a level to colour gear                            | Fade time and extended fade time must read back as 0                                                                       |
 | No UP, DOWN, CONTINUOUS UP, CONTINUOUS DOWN or DAPC sequence to colour gear |                                                                                                                            |
-| The ceiling counts colour gear as every channel full                        | A level on a driver with five channels is held to about a fifth of the ceiling                                             |
+| The ceiling counts colour gear as every channel full                        | A level on a driver with three channels is held to about a third of the ceiling, with five to about a fifth                |
 | A fade setting counts only as read back                                     |                                                                                                                            |
 
 > [!WARNING] Untried on hardware (HW-03)

@@ -170,6 +170,8 @@ A checklist, run in order with the bench powered and both tapes unrolled. The ap
 
 ### Part 2: read both drivers, before sending any level
 
+Stage 12 note: the app writes its safety profile when it connects, so the app cannot read the drivers as shipped. Run `server/.venv/bin/python -m tools.read_as_shipped` first, with the server stopped. It sends queries only.
+
 - [ ] Device types, including QUERY NEXT DEVICE TYPE if the answer is 255.
 - [ ] Colour type features: Tc capable, xy capable, RGBWAF channel count. This settles how C2 and C5 present colour.
 - [ ] Assigned colour for channels 0 to 5.

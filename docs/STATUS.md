@@ -485,7 +485,7 @@ Pass 2, with the tapes, so far:
 - **Tape A (C2):** `tc` at 2700 K, 6000 K and 4000 K at 10% did as asked, and `off` was at once. Tape B stayed dark throughout.
 - **Tape B (C5) has two colour types that exclude each other.** Colour temperature drives the two whites. SET TEMPORARY RGB DIMLEVEL with ACTIVATE drives red, green and blue, each on its own channel in that order, and puts the whites out. Colour status then reads 128 (RGBWAF active). SET TEMPORARY WAF DIMLEVEL changes nothing. A `tc` puts the colours out and brings the whites back. So in C5 the whites and the colours cannot be lit together.
 - **The app drives an address one way only** (SPEC D2, `chooseDrive`): `rgb 1 ...` is refused with "A1 does not report RGBWAF channels", because the driver also reports Tc. The governor allows the DALI commands by name. To fix in this stage.
-- **A reply's note is wrong:** `tc 1 3000K 10%` says "clamped: Level lowered so the colour mix stays under the ceiling" and shows the level asked for, 170.
+- **A reply's note looked wrong (it was not, see the fixes below):** `tc 1 3000K 10%` says "clamped: Level lowered so the colour mix stays under the ceiling" and shows the level asked for, 170.
 - **Scripts page:** after Run, the keyboard focus stays on the Run button, so Enter at a pause tries to run the script again. Running a script should move the focus to the console (the owner's request).
 - **The four stops work on real light:** the Panic button, Escape twice, closing the tab and Ctrl-C on the server each put the tape out at once, and the reconnect after each worked.
 - **The app's hardware check ran on hardware:** every automatic step of parts 2 and 3 finished and agrees with `tools/read_as_shipped.py`. The app measures 6 commands and 6 queries a second. Unplugging the hasseb left the tape at its level, the app named the fault, and it found the hasseb again when replugged and asked the lights question again. A power cycle with tapes on showed no flash. Not run yet: `p2-store-tc-limit`, `p3-store-gear-features`, `p4-power-on-colour`, `p4-max-below-level`, `p4-panic-in-flight`.
@@ -498,7 +498,23 @@ Pass 2, with the tapes, so far:
 - **After that check step the app refused a colour change on A0:** "its fade settings have not all been read back". Panic had dropped the read-back. `fade 0` cleared it. The check should read the fades again after itself, and the refusal should say how to clear it.
 - **The power-on colour is kept.** With tape A last at 167 mirek, a power cycle, ACTIVATE and a level brought it up at 370 mirek, the profile's warm colour. The light came on with the level, not the ACTIVATE.
 
-Part 4 is done but for the two `expert` steps. Pass 1 is done. Not done yet: the rest of pass 2 (parts 5 to 8), the research docs, the simulator's profile and bus timing, the exit crash, and the stage close.
+Fixes made after that bench session, each with tests, not yet tried on the bench:
+
+- **Server:** it waits for a send-twice frame's second report, and closes the hasseb before it exits (for the macOS crash).
+- **Safety profile:** it stores 65535, "no change", as the failure colour on gear that reports Tc. The simulator applies a stored failure colour at failure level 255, as the driver does.
+- **Tape B both ways (ADR 0025):** `takes()` lets an address take any colour control its gear reports, so `rgb 1` works from the console and the engine. The simulator's C5 as Tc beside RGB lights one side at a time. The mix rule counts such gear as its brighter side.
+- **The "wrong" note was right.** On Hardware the ceiling counts a colour driver as every channel full, so tape B's level was lowered, and the reply showed the level asked for. The note now gives the level sent. With the mix rule's change tape B is held to a third of the ceiling (arc 179, about 13%), not a quarter.
+- **Bus timing (ADR 0026):** on hardware the scheduler tells the governor a frame arrived when its result came back, and the hardware governor predicts later frames at the hasseb's pace. Nothing is delayed.
+- **Small fixes:** Run on the Scripts page moves the keyboard to the console. The fade read-back refusal says how to clear it. The panic in flight step reports `inFlight: true` when the frame had started, and says how to read the fades back. The check's restore text names the Devices page button.
+- **Docs:** ADR 0025 and ADR 0026, the measured sections of `docs/research/hasseb.md` and `docs/research/da5-l.md`, SPEC D2, R6.6 and section 9, and the manual's lines on tape B and the ceiling.
+
+Left open, for the owner:
+
+- **The simulated bench still shows tape B with five channels** and Tc limits of 154 to 370 mirek. The Playground and the design pages drive an address one way. Changing these waits on the client's answer about mixing white and colour on tape B (the 5C light type).
+- **The design pages do not warn** when a sequence or effect needs more than the 6 frames a second the hasseb carries.
+- **The manual's hardware ledger has not been walked.** That follows the second bench session.
+
+Still to do in this stage: `pnpm e2e` (the owner's server holds its port), a second bench session (the two `expert` steps, which white is which on tape A, parts 5, 7 and 8, the failure colour on driver B with RGB active, whether a store clears the temporary colour, the exit crash, the fast path with no reports), the walk of the ledger, and the stage close.
 
 ## Tests known to fail now and then in CI
 

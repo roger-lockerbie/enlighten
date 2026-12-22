@@ -32,14 +32,14 @@ Everything in this guide so far ran on the simulator. This chapter is about the 
 
 On the simulator the app knows how the driver behaves, because it wrote the driver. On hardware it knows only what the documents say, and a wrong guess about a fade or a colour could let through a change the rate guard exists to stop. So on Hardware and Both the governor assumes nothing, and holds to stricter rules until each has been checked.
 
-| On the simulator                            | On hardware, for now                                                                                                                                                      |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Changes as fast as the guard's usual limits | About one change of light every 2 seconds to a tape                                                                                                                       |
-| Levels and colours fade                     | No fades on colour, or on a level to a colour driver                                                                                                                      |
-| Groups and "all" work                       | A change of light goes to one tape at a time. `off all` still works                                                                                                       |
-| A level can come first                      | A colour driver takes its colour before its level                                                                                                                         |
-| Dim up and dim down                         | Refused on a colour driver                                                                                                                                                |
-| The ceiling counts the colour in use        | The ceiling counts a colour driver as if every channel were full. On tape B, with five channels, a level is held to about a fifth of the ceiling: about 8% at the default |
+| On the simulator                            | On hardware, for now                                                                                                                                                                                            |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Changes as fast as the guard's usual limits | About one change of light every 2 seconds to a tape                                                                                                                                                             |
+| Levels and colours fade                     | No fades on colour, or on a level to a colour driver                                                                                                                                                            |
+| Groups and "all" work                       | A change of light goes to one tape at a time. `off all` still works                                                                                                                                             |
+| A level can come first                      | A colour driver takes its colour before its level                                                                                                                                                               |
+| Dim up and dim down                         | Refused on a colour driver                                                                                                                                                                                      |
+| The ceiling counts the colour in use        | The ceiling counts a colour driver as if every channel were full. The real tape B reports three colour channels beside its whites, so a level is held to about a third of the ceiling: about 13% at the default |
 
 Both DA5-L drivers are colour drivers, so all of these apply to both tapes.
 
@@ -57,7 +57,7 @@ off 0
 
 Colour and level together first, then changes one at a time, with the fade at "No fade". If a line is held, the console says it is waiting and for how long. If one is refused, the refusal names the rule, and `help hardware` lists them all.
 
-A level on tape B will land lower than you asked, with the reply "Level lowered so the colour mix stays under the ceiling". That is the last row of the table above, not a fault.
+A level on tape B above that will land lower than you asked, with a reply such as "Level lowered to 179 so the colour mix stays under the ceiling". That is the last row of the table above, not a fault.
 
 `first-light` does not run on hardware yet. Its first step is a level to both tapes at once, and its later levels come before a colour, and the holding rules refuse both. Walk the same checks by hand, one tape at a time:
 
@@ -77,7 +77,7 @@ Choose Both and the simulator follows every frame and predicts each answer. Wher
 A divergence is not a fault. It is the simulator being wrong about something, which is the most useful thing the first day can find. Each one points at a setting under "Simulator settings" on the Devices page: change the setting to what the driver did, and the simulator is right from then on.
 
 > [!WARNING] Untried on hardware (HW-05)
-> The simulator's DA5-L comes from documents, not from a driver. Expect divergences, in fades and in how the C5 driver presents its two whites above all.
+> The simulator's DA5-L comes from documents, not from a driver. Expect divergences, in fades above all. The first day found that the driver in C5 reports colour temperature beside three colour channels, and lights its whites or its colours, never both. On the bench `tc 1` drives the whites and `rgb 1` the colours. The simulated bench still shows tape B with five channels.
 
 ## The hardware check
 

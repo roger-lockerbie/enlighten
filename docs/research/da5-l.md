@@ -133,6 +133,52 @@ Command names are python-dali's. DT8 queries need `EnableDeviceType(8)` first.
 | Behaviour of RESET                               | Whether it changes light type, PWM or address (it should not)                                                 | Send it once on the bench with the tapes covered or the supply current limited, then re-read everything. RESET is blocked by default in the app.                                             |
 | Time from power-up to light                      | Whether the driver flashes at full output before a power-on level of 0 applies                                | Power-cycle with POWER ON LEVEL set to 0 and watch. The DiiA listing does not tick "time to first light under 500 ms".                                                                       |
 
+## Measured on hardware day (2026-12-22)
+
+Two DA5-L drivers, read over the hasseb with queries only (`tools/read_as_shipped.py`) before the app wrote anything, then tried from the console with the tapes on. Driver A is at address 0 in C2 with tape A. Driver B is at address 1 in C5 with tape B. ADR 0025 has the decisions that follow.
+
+### As shipped, both drivers
+
+| What                       | Read                                                                |
+| -------------------------- | ------------------------------------------------------------------- |
+| Device types               | 6 and 8                                                             |
+| Part 102 version           | 2.0. Memory bank 0 gives firmware 2.1 and hardware 1.0              |
+| Status                     | 164: lamp on, reset state, power cycle seen                         |
+| Actual level               | 254                                                                 |
+| Physical minimum, MIN, MAX | 1, 1, 254                                                           |
+| POWER ON, SYSTEM FAILURE   | 254, 254                                                            |
+| Fade time, fade rate       | 0, 7. Extended fade time 0                                          |
+| Fast fade time             | 0, with a minimum of 1                                              |
+| Groups and scenes          | None. Every scene reads MASK                                        |
+| Dimming curve              | Standard (0)                                                        |
+| Gear features              | 1: automatic activation on                                          |
+| Tc limits                  | 160 to 400 mirek (6250 to 2500 K). The physical limits are the same |
+| Assigned colours           | None                                                                |
+
+### Colour types
+
+| Driver | Colour type features | Meaning                       | Colour as shipped                                         |
+| ------ | -------------------- | ----------------------------- | --------------------------------------------------------- |
+| A, C2  | 2                    | Tc only                       | 400 mirek                                                 |
+| B, C5  | 98                   | Tc, and three RGBWAF channels | 304 mirek. RGBWAF values all read 255, RGBWAF control 192 |
+
+This settles the three accounts above. C2 is Tc. C5 is Tc beside three channels, not five channels.
+
+### Behaviour seen
+
+- **C5 lights one colour type at a time.** A colour temperature lights the two whites. SET TEMPORARY RGB DIMLEVEL with ACTIVATE lights red, green and blue, on channels 0, 1 and 2 in that order, and puts the whites out. Colour status then reads 128. SET TEMPORARY WAF DIMLEVEL changes nothing. A colour temperature puts the colours out and brings the whites back.
+- **Tape A follows `tc`** at 2700 K, 6000 K and 4000 K at 10%, and OFF is at once.
+- **POWER ON LEVEL 0 is accepted** and kept through a power cycle of 10 s. The tape stays dark at power-up, with no flash.
+- **The power-on colour is kept.** With the profile's 370 mirek stored and the tape last at 167 mirek, a power cycle, ACTIVATE and a level brought it up at 370 mirek. The light came on with the level, not the ACTIVATE.
+- **A lost bus changes the colour, not the level.** With SYSTEM FAILURE LEVEL 255 the level held, and tape A went from 167 to 400 mirek when the bus supply was pulled, and stayed there. The driver keeps a failure colour of its own. With 65535 stored as that colour (SET TEMPORARY COLOUR TEMPERATURE 65535, then SET SYSTEM FAILURE LEVEL), the bus pull left it at 167 mirek.
+- **Lowering MAX LEVEL below the level pulls the output down at once,** as a step: level 200, MAX LEVEL 150, read 150 at once and after 2 s.
+- **Send-twice configuration commands store.**
+- **Unplugging the hasseb's USB** leaves the tape at its level. The bus supply stays up, so this is not a bus failure.
+
+### Still unknown
+
+The fades (colour fade, fade from off, the real duration of each setting), the Tc mixing law and channel scaling (lux meter), which of tape A's whites is which terminal, the limits when a Tc outside them is asked for, whether a store clears the temporary colour, a lost bus while RGB is active on driver B, what a driver does when the bus returns, RESET, and the display in each light type. The 5C light type, with an address for each of the five outputs, has not been tried.
+
 ## Simulator profile defaults until hardware day
 
 Each is a setting on the profile, not a constant in the code.

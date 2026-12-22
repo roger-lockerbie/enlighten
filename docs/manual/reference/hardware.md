@@ -44,7 +44,7 @@ On every change to Hardware or Both, and on every reconnect, the app forgets wha
 In Both, each difference between what the simulator predicted and what the driver answered goes to the divergence log on the Bus monitor page.
 
 > [!WARNING] Untried on hardware (HW-05)
-> The simulator's DA5-L is built from documents. A driver in C5 is assumed to present five RGBWAF channels. If it presents colour temperature beside RGB, the app drives it as it reports, and the simulator's setting is changed to match.
+> The simulator's DA5-L is built from documents, and its C5 driver presents five RGBWAF channels. The real driver in C5 reports colour temperature beside three colour channels (first day on hardware, ADR 0025). It lights its whites under a colour temperature and its colours under RGB, never both, and a white or amber channel value does nothing. The console drives it either way: `tc` for the whites, `rgb` for the colours. The Playground and the design pages drive it by colour temperature only, and the simulated bench has not been changed to match yet.
 
 ## What keeps the lights safe if something stops
 
@@ -59,7 +59,7 @@ In Both, each difference between what the simulator predicted and what the drive
 Keep two things within reach of the bench: the server's terminal, where Ctrl-C turns the lights off, and the drivers' mains supply, which needs no software.
 
 > [!WARNING] Untried on hardware (HW-06)
-> The server's OFF on silence and on exit has been tested against the fake hasseb. What the DA5-L does when the bus loses power, and when it returns, is not known.
+> The server's OFF on silence and on exit put real tapes out on the first day on hardware. When the bus loses power the DA5-L keeps its level, as SYSTEM FAILURE LEVEL 255 asks, and goes to a failure colour of its own unless that colour is stored as "no change". The safety profile now stores it so on colour temperature gear. What a driver in RGB does when the bus goes, and what any driver does when the bus returns, has not been tried.
 
 ## The holding rules
 
@@ -67,10 +67,10 @@ Until real gear has been tried, Hardware and Both hold to stricter rules than th
 
 Two things follow that the rules do not say outright.
 
-|                            |                                                                                                                                                                                                                                                                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The ceiling on colour gear | On Hardware and Both the app does not know which colour a driver holds, so the ceiling counts every channel as full. Tape B has five, so its level is held to about a fifth of the ceiling: arc 161, about 8%, at the default. The reply says "Level lowered so the colour mix stays under the ceiling" |
-| `first-light`              | Does not run on hardware yet. Its level to both tapes at once, and its levels before a colour, are refused. [The guide](../guide/14-hardware.md#a-first-few-lines) has the same checks by hand                                                                                                          |
+|                            |                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The ceiling on colour gear | On Hardware and Both the app does not know which colour a driver holds, so the ceiling counts every channel as full. The real tape B reports three beside its whites, and lights one side at a time, so its level is held to about a third of the ceiling: arc 179, about 13%, at the default. The reply says "Level lowered to 179 so the colour mix stays under the ceiling" |
+| `first-light`              | Does not run on hardware yet. Its level to both tapes at once, and its levels before a colour, are refused. [The guide](../guide/14-hardware.md#a-first-few-lines) has the same checks by hand                                                                                                                                                                                 |
 
 ## The hardware check
 
