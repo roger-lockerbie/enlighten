@@ -454,6 +454,33 @@ Not done, and why:
 - **Development tools updated** (PR 29, 2026-11-27): fast-check 4.10.3, typescript-eslint 8.73.0 and prettier-plugin-svelte 4.2.0, which re-laid 28 Svelte files with no change to what they draw. Not in a release: v0.3.0 was built before it.
 - **The spike branch is a tag.** `spike/stage-2-stack` was deleted, and its one commit, `9730a32`, is kept as the tag `archive/spike-stage-2` (ADR 0002 cites that commit).
 
+## Stage 12 (hardware day), in progress
+
+Branch `stage-12-hardware-day`, on Fable by the owner's choice (the plan said Opus). The owner runs it in two passes: first with no tapes connected, then with them. Started 2026-12-22.
+
+Decided by the owner before the stage: the WebHID transport is dropped, because a bench computer (a Raspberry Pi) will run the server. A stage after this one adds the Pi, LAN access and a bridge to an ENTTEC OCTO. Its ADR will replace the loopback-only and SSH parts of ADR 0003.
+
+Pass 1 so far, with no tapes. These are raw findings, not yet written into `docs/research`:
+
+- **The hasseb, part 1.** 04CC:0802, vendor string "hasseb", no product or serial string, device version 1.00, full speed. Report descriptor `0600ff0901a101150026ff007508950a09018102950a09019102c0`: usage page 0xFF00, usage 1, no report ID, 10 bytes in and 10 out, polled every 32 ms. Firmware 2.3. About 28 to 31 idle reports a second, each `aa 00 00 00 03 00 ...`.
+- **The version reply carries sequence number 0,** whatever the request carried. The server waited for its own number and so would never have attached. Fixed in `server/hasseb.py`, with the fake and a test changed to match.
+- **Transmission reports do echo the sequence number.** A reply has status 2 and length 1 in byte 4 (not 8). An empty address gives status 1.
+- **Connecting the app writes the safety profile** (MAX LEVEL, POWER ON LEVEL, SYSTEM FAILURE LEVEL) before part 2 can read them. `tools/read_as_shipped.py` reads the drivers first, with queries only.
+- **Both drivers, as shipped,** at addresses 0 and 1: device types 6 and 8, part 102 version 2.0, status 164 (lamp on, reset state, power cycle seen), actual level 254, physical minimum 1, MIN 1, MAX 254, POWER ON 254, SYSTEM FAILURE 254, fade time 0 and fade rate 7, extended fade 0, no groups, every scene MASK, standard dimming curve, fast fade 0 with a minimum of 1, automatic activation on, colour temperature limits 160 to 400 mirek with the physical limits the same, no assigned colours, firmware 2.1 and hardware 1.0 in memory bank 0.
+- **Driver A (C2)** reports colour type features 2: Tc only. Its colour is 400 mirek.
+- **Driver B (C5)** reports colour type features 98: Tc capable and three RGBWAF channels, not five. Its colour is 304 mirek, its RGBWAF values all read 255 (MASK), and RGBWAF control reads 192.
+- **Speed.** The script's 487 frames took 96.5 s: about 200 ms a frame, far slower than the simulator assumes. Part 3 has to find out why before anything is tuned.
+
+- **Part 3, timing.** The hasseb reports on a 160 ms cycle, five of its 32 ms USB polls. A single frame's report comes 121 to 173 ms after the write, whether a command, an answered query or an empty address. A send-twice frame's comes a cycle later, 294 to 323 ms. Throughput with every frame confirmed is 6.3 frames a second, and the server's 20 ms gap does not change it.
+- **No report for a frame marked "no reply expected".** The server waited for one on every frame, so every command would have timed out. Fixed: the server asks for a report on every frame, and the fake is silent as the real unit is. A command sent with no report can be followed at once, but 1 of 175 was lost or late in one test.
+- **The server's 250 ms limit was shorter than a send-twice report.** The safety profile stopped on A0 at its first run. Fixed: 0.4 s for a single frame and 0.7 s for a send-twice frame.
+- **The firmware can lock up.** Send-twice frames written back to back with no gap lost reports, and after that the hasseb took frames and reported nothing, the firmware version included, until its USB was replugged. The server waits for each report and then 20 ms, and those runs were clean.
+- **The server crashes as it exits on macOS** (segmentation fault, exit code 139), after the stop has been sent. Not fixed yet.
+- **The app on hardware.** After the fixes the owner connected in Chrome: the scan found A0 and A1, the safety profile was written and read back, and the top bar showed 2/2 verified. MAX LEVEL reads 219 on A0. A send-twice command stores on the DA5-L.
+- **POWER ON LEVEL 0 works.** The DA5-L accepts 0, keeps it through a power cycle of 10 s, and comes up at level 0.
+
+Pass 1 is done. Not done yet: pass 2 with the tapes (parts 4 to 8), the research docs, the simulator's profile and bus timing, the exit crash, and the stage close.
+
 ## Tests known to fail now and then in CI
 
 None of these has shown a fault in the app. Each failed once or twice on a CI runner, passed on a rerun with nothing changed, and passes locally.
