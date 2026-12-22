@@ -261,4 +261,7 @@ class Hub:
         if ws is not None:
             await self._send(ws, p.stopped(t, o))
             await self._refuse(ws, p.SERVER_STOPPING)
+        # Close the device on the thread that used it. Left open, hidapi closed it while Python was
+        # exiting and the process crashed on macOS after the stop had been sent (hardware day).
+        await self._run(self.link.drop)
         self.executor.shutdown(wait=True)

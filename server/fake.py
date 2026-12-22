@@ -23,7 +23,7 @@ from typing import Callable
 from dali.command import Command
 
 from . import frames
-from .hasseb import CMD_SEND, CMD_VERSION, PREAMBLE, TIMEOUT_TWICE_S
+from .hasseb import CMD_SEND, CMD_VERSION, PREAMBLE, TIMEOUT_TWICE_S, TWICE_DONE_S
 
 MASK = 0xFF
 YES = 0xFF
@@ -440,6 +440,7 @@ class FakeHasseb:
         if kind != CMD_SEND:
             return
         a, b = report[7], report[8]
+        report_twice = bool(report[6])
         count, answer = self.bus.deliver(a, b)
         if report[6]:
             count, answer = self.bus.deliver(a, b)
@@ -462,6 +463,9 @@ class FakeHasseb:
         if late:
             # The answer comes after the server's timeout, so the server must drop it.
             threading.Timer(TIMEOUT_TWICE_S + 0.05, self._push, (report,)).start()
+        elif report_twice:
+            # As the real unit: the report that ends a send-twice frame comes after its second copy.
+            threading.Timer(TWICE_DONE_S + 0.02, self._push, (report,)).start()
         else:
             self._push(report)
 

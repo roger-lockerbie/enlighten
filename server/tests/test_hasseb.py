@@ -238,3 +238,57 @@ def test_every_frame_asks_for_a_report() -> None:
     device = Device()
     assert Hasseb(device, gap_s=0).transmit(0xA3, 0x05, False, False) == (p.NO_REPLY, 0)
     assert device.written[-1][4] == 1
+
+
+def _twice_device(reports):
+    """A device that hands out (delay in seconds, report) pairs in order after a write."""
+    import time as _time
+
+    class Device:
+        def __init__(self):
+            self.written = []
+            self.pending = []
+
+        def write(self, r):
+            self.written.append(bytes(r))
+            now = _time.monotonic()
+            self.pending = [(now + d, bytes([0xAA, 0x07, r[2], *rest])) for d, rest in reports]
+
+        def read(self, timeout_ms):
+            if self.pending and _time.monotonic() >= self.pending[0][0]:
+                return self.pending.pop(0)[1]
+            _time.sleep(0.005)
+            return None
+
+        def close(self):
+            pass
+
+    return Device()
+
+
+def test_a_send_twice_frame_waits_for_its_second_report() -> None:
+    """Firmware 2.3 reports each copy. The early report does not end the wait."""
+    import time as _time
+
+    device = _twice_device([(0.03, [1, 1, 0, 0, 0, 0x2A, 0]), (0.28, [1, 1, 0, 0, 0, 0x2A, 0])])
+    t0 = _time.monotonic()
+    assert Hasseb(device, gap_s=0).transmit(0x01, 0x2A, False, True) == (p.NO_REPLY, 0)
+    assert _time.monotonic() - t0 >= 0.25
+
+
+def test_a_send_twice_frame_with_only_an_early_report_still_went_out() -> None:
+    import time as _time
+
+    device = _twice_device([(0.03, [1, 1, 0, 0, 0, 0x2A, 0])])
+    t0 = _time.monotonic()
+    assert Hasseb(device, gap_s=0).transmit(0x01, 0x2A, False, True) == (p.NO_REPLY, 0)
+    assert 0.6 <= _time.monotonic() - t0 < 0.9
+
+
+def test_a_single_frame_ends_at_its_first_report() -> None:
+    import time as _time
+
+    device = _twice_device([(0.03, [2, 1, 0xA4, 0, 0, 0x90, 0])])
+    t0 = _time.monotonic()
+    assert Hasseb(device, gap_s=0).transmit(0x01, 0x90, True, False) == (p.REPLY, 0xA4)
+    assert _time.monotonic() - t0 < 0.2

@@ -35,6 +35,13 @@ SEND_TWICE_DELAY_MS = 10
 TIMEOUT_S = 0.4
 TIMEOUT_TWICE_S = 0.7
 
+# The firmware reports a send-twice frame once for each copy, with one sequence number: the first
+# report can come a cycle early, 121 to 173 ms after the write, while the second copy is still going
+# out. Only a report this long after the write means the pair is done, so the server waits for it
+# before the next frame. Frames written during the pair are the pattern that locked firmware 2.3 up
+# on hardware day (docs/research/hasseb.md).
+TWICE_DONE_S = 0.25
+
 # The least time from one frame's report to the next frame. python-dali sleeps 20 ms before every send,
 # with the comment that the gap "need[s] to be at lest 22*417 µs", and the vendor's fork 15 ms: the
 # firmware may not keep the bus's settling time by itself. The app's scheduler keeps it for its own
@@ -163,21 +170,29 @@ class Hasseb:
             report_out[6] = self.send_twice_ms
         try:
             self.device.write(bytes(report_out))
-            return self._answer(seq, TIMEOUT_TWICE_S if send_twice else TIMEOUT_S)
+            if send_twice:
+                return self._answer(seq, TIMEOUT_TWICE_S, TWICE_DONE_S)
+            return self._answer(seq, TIMEOUT_S, 0.0)
         finally:
             self.free_at = time.monotonic() + self.gap_s
 
-    def _answer(self, seq: int, timeout_s: float) -> tuple[int, int]:
+    def _answer(self, seq: int, timeout_s: float, done_after_s: float) -> tuple[int, int]:
         # One deadline for the whole frame: reports that are not answers do not extend it, so the bus
         # is never held past the timeout and the stop can always follow.
-        deadline = time.monotonic() + timeout_s
+        start = time.monotonic()
+        deadline = start + timeout_s
+        early: tuple[int, int] | None = None
         while True:
             report = self._await(CMD_SEND, seq, deadline)
             if report is None:
-                return p.HASSEB_TIMEOUT, 0
+                # An early report and no later one: the frame went out, and the wait is over.
+                return early if early is not None else (p.HASSEB_TIMEOUT, 0)
             answer = outcome(report)
-            if answer is not None:
+            if answer is None:
+                continue
+            if time.monotonic() - start >= done_after_s:
                 return answer
+            early = answer
 
 
 class Link:
