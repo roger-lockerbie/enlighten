@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows Keep a
 
 The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both tapes. ADR 0025 and ADR 0026 record what was found.
 
+### Measured
+
+- The second bench session (2026-12-23): how low the drivers dim at 16 kHz and 2 kHz, what a masked colour load does, what a scene keeps, how level, colour temperature and RGB fades run, what a lost bus does to a lit colour, and what a driver reports in 5C. Recorded in `docs/research/da5-l.md`, with the limits for the house build in `docs/HARDWARE_LIMITS.md` and the faults it showed as S12-G1 to G13.
+
 ### Fixed
 
 - The hardware server works with the real hasseb, firmware 2.3. It asks for a report on every frame, matches the firmware version reply by its kind, waits 0.4 s for a frame and 0.7 s for a send-twice frame, waits for a send-twice frame's second report, and closes the device before it exits.
