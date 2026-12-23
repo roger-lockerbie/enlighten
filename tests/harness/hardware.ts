@@ -27,8 +27,10 @@ export class FakeHardware implements HardwareTransport {
   constructor(
     readonly sim: Simulator,
     clock: VirtualClock,
+    /** The pace of the frames: DALI's own unless given, or the hasseb's. */
+    pace: Parameters<typeof withFloors>[0] = {},
   ) {
-    this.inner = new SimTransport(sim, clock, withFloors({}), { keepLog: true });
+    this.inner = new SimTransport(sim, clock, withFloors(pace), { keepLog: true });
   }
   state(): TransportState {
     return this.st;

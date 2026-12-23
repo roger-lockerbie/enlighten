@@ -20,7 +20,7 @@ Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer sl
 ### Changed
 
 - **The rate guard is one flash limit:** no more than three full flashes a second from any light or the room. The holds, waits, forced steps, fade refusals and the `rate` unlock are gone (the owner's decision, ADR 0028). Fades, sliders and all ten effects run on the real tapes, and commands to a group or to all are allowed.
-- A colour goes out with its level in one transaction. In C5 that is eight frames through the hasseb, about 1.3 s, where it took 4.6 s.
+- A colour goes out with its level in one transaction. In C5 that is six frames through the hasseb, about 1 s, where it took 4.6 s. In 5C it is up to five, about 0.8 s.
 - Hue drift and accent tint work beside white in 5C. In C5 they are still refused on a driver lit by its whites.
 - Workspace files are version 6 and preferences version 5. Older ones load with tape B in C5.
 

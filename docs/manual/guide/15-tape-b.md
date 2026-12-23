@@ -120,7 +120,7 @@ On the driver, hold both buttons until the light type shows, then press both aga
 
 ## What it costs in 5C
 
-A colour in 5C is one frame for each output that changes, up to five. Through the hasseb that is about 0.8 s, and the outputs change one after another. A colour with its level in C5 takes longer to send, about 1.3 s, but there the tape changes once, when the last frame arrives. In 5C the app sends the outputs that get brighter first, so the light does not dip on the way.
+A colour in 5C is one frame for each output that changes, up to five. Through the hasseb that is about 0.8 s, and the outputs change one after another. A colour with its level in C5 takes a little longer to send, about 1 s, but there the tape changes once, when the last frame arrives. In 5C the app sends the outputs that get brighter first, so the light does not dip on the way.
 
 | To help with this                  | The app                                                                                                               |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
