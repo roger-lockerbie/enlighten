@@ -28,7 +28,7 @@ devices
 query 0
 ```
 
-"Scan again" (1) reads everything afresh. Use it after anything that changes addresses or groups.
+"Scan again" (1) reads everything afresh. Use it after anything that changes addresses, or after another tool has written to the drivers. The app follows the groups it sets itself.
 
 ## Add a driver that does not exist
 

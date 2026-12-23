@@ -44,7 +44,12 @@ At the top of the Playground:
 | Live   | A control sends as you move it | Exploring                                                                                  |
 | Commit | Nothing is sent until Apply    | You want level and colour to arrive together, or to set things up before any light changes |
 
-In Live mode the app sends the newest value as fast as the bus and the rate guard allow, in a way that makes the driver dim smoothly between values.
+In Live mode the app sends the newest value as fast as the bus allows, in a way that makes the driver dim smoothly between values. It works the same on every driver, colour drivers and real ones included. Through the hasseb the bus takes about six frames a second, so a real tape follows a moving slider in coarser steps than the simulator does.
+
+> [!WARNING] Untried on hardware (HW-08)
+> The smooth dimming between values uses a DAPC sequence, the standard's way to follow a moving control. The DA5-L has not been seen to take one.
+
+If you throw a slider up and down so fast that the light would flash more than three times in a second, the line under it says "Waiting", with the reason, and the newest value goes when it may.
 
 ## Colour temperature
 
@@ -66,7 +71,7 @@ The second line sets colour and level together.
 
 ## Colour
 
-Tape B has red, green and blue, and two whites. Its driver lights the whites or the colours, never both, so its panel has a choice: "Whites" shows a colour temperature slider, as on tape A, and "Colours" shows a colour picker. The tape changes side when you send a colour of the other kind. With the same level, that change is a step in the light, and the rate guard counts it as one.
+Tape B has red, green and blue, and two whites. Its driver lights the whites or the colours, never both, so its panel has a choice: "Whites" shows a colour temperature slider, as on tape A, and "Colours" shows a colour picker. The tape changes side when you send a colour of the other kind. That change is always a jump, whatever fade is set: the driver has no cross-fade between the two.
 
 ![Tape B's panel on its colours: 1 colour or raw channels, 2 hue, 3 whites or colours](../img/playground-colour.png)
 
@@ -88,7 +93,7 @@ tc 1 3000K
 
 A screen cannot show LED colours at full saturation. The real tape will look more vivid than the picker.
 
-The ceiling counts colour too. On the colours, the level times the sum of the channels is held to the ceiling, so three channels at full do not add up to three times the light. On the whites, the level alone is held. On the simulator the app knows which side is lit and counts that side. On hardware it does not, and counts the brighter side with every channel full.
+The ceiling counts colour too. On the colours, the level times the sum of the channels is held to the ceiling, so three channels at full do not add up to three times the light. On the whites, the level alone is held. The app counts the colour it knows the tape is showing. On the simulator it always knows. On hardware it knows a colour it has set since it last scanned. Until it has set one, a tape lit by its colours counts as every channel full, and its level is held to about a third of the ceiling. Send the colour again and that ends.
 
 ## Colour first, then level
 
@@ -111,5 +116,5 @@ It is an estimate. Its use is to see at a glance that the right tape did the rig
 ## What to keep from this chapter
 
 - Type a level as % or as an arc level. The two are not in step.
-- Commit mode makes several changes arrive as one.
+- Commit mode makes several changes arrive as one. In the console, `tc` with a level does the same.
 - The line under a control tells you what was sent, not what was asked for.

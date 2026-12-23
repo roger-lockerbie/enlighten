@@ -1,6 +1,6 @@
 # ADR 0019: Hard steps read on one grid, dated as a range and counted once
 
-Status: accepted (approved by the owner on 2026-11-20)
+Status: accepted (approved by the owner on 2026-11-20). Superseded by ADR 0028.
 
 Date: 2026-11-20
 

@@ -12,7 +12,7 @@ Include what you found, how to reproduce it, and what you think the impact is. E
 
 - Anything that gets script running outside the Content Security Policy, or that weakens the policy.
 - Any path that sends a command to a simulated or real driver without going through the safety governor in `src/safety`.
-- Any way past the rate guard, which limits how fast the light can swing. This is the safety control.
+- Any way past the flash limit: no light, and not the room, makes more than three full flashes in any one second. This is the safety control.
 - Any way to exceed the brightness ceiling, or to defeat panic.
 - Anything that lets another site, another machine or another local program drive the hardware server.
 - Unsafe handling of imported files, scripts or pasted text.

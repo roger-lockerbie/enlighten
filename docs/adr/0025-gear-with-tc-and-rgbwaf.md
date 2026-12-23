@@ -1,6 +1,6 @@
 # ADR 0025: gear that reports colour temperature and RGBWAF channels both
 
-Status: accepted
+Status: accepted. The rate guard's parts are superseded by ADR 0028.
 
 Date: 2026-12-22
 

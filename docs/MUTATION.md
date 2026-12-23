@@ -2,9 +2,11 @@
 
 `pnpm mutate` runs Stryker with the Vitest runner on `src/safety` and on the codec in `src/dali` (TEST_PLAN M-safety). The target is a score of 85% or more, with every surviving mutant in `src/safety` listed here with the reason it survives.
 
-## Stage 8b: the rate guard
+**What still holds.** ADR 0028 (2026-12-24) replaced the rate guard with one flash limit. `src/safety/rate/guard.ts`, `legs.ts` and `trace.ts` are deleted, and the governor's rules for colour, waits and fades on hardware went with them. The two results below are history: every line about those three files, and every governor line about those rules, describes code that is gone, and the line numbers no longer match. `src/safety/rate/flash.ts` and the governor as it is now have had no mutation run. One is owed before the stage that made the change closes.
 
-Line numbers are those of the source the run used. `src/safety/rate` has not changed since the run, so its result and reasons stand. `governor.ts` has: ADR 0019 amendments 1 and 2 rewrote the colour rule and the events for unknown gear after it, so the governor lines and survivors listed below describe code that is partly gone. The rewritten code has unit tests, fixed cases on the bench and an aimed property, and no mutation run. A run on it is left for hardware day, when those rules are next changed.
+## Stage 8b: the rate guard (history)
+
+Line numbers are those of the source the run used. `src/safety/rate` did not change between the run and ADR 0028. `governor.ts` did: ADR 0019 amendments 1 and 2 rewrote the colour rule and the events for unknown gear after it, so the governor lines and survivors listed below describe code that is partly gone. The rewritten code has unit tests, fixed cases on the bench and an aimed property, and no mutation run. A run on it was left for hardware day, and ADR 0028 removed those rules first.
 
 Stage 8b rewrote `src/safety/rate` and changed 404 lines of `src/safety/governor.ts` (ADR 0019). Its runs cover the three rate files in full, the governor lines the stage changed, and the lines of the 57 mutants Stage 5 left unanalysed. They do not cover the rest of `src/safety` or the codec, which the stage did not touch. A full run was not repeated: the first of these took 168 minutes on its own.
 
@@ -160,7 +162,7 @@ These are in the code that counts a RESET's jump to full and the OFF after it as
 
 - `src/safety/governor.ts` 1564:18 EqualityOperator, 1564:26 ArithmeticOperator, 1564:37 EqualityOperator, 1581:11 ConditionalExpression (no coverage), 1581:11 ConditionalExpression (no coverage), 1581:11 EqualityOperator (no coverage), 1581:40 MethodExpression (no coverage), 1581:49 ArithmeticOperator (no coverage), 1581:63 ArithmeticOperator (no coverage), 1583:15 ConditionalExpression, 1583:15 LogicalOperator, 1583:15 ConditionalExpression, 1583:15 EqualityOperator, 1583:15 EqualityOperator, 1583:23 ArithmeticOperator, 1583:53 ConditionalExpression, 1583:53 EqualityOperator, 1584:15 ConditionalExpression, 1584:15 LogicalOperator, 1584:15 ConditionalExpression, 1584:15 EqualityOperator, 1584:15 EqualityOperator, 1584:24 ConditionalExpression (no coverage), 1584:24 EqualityOperator (no coverage), 1584:24 EqualityOperator (no coverage).
 
-## Stage 5 result
+## Stage 5 result (history)
 
 Stage 5: one fresh `pnpm mutate` run, without `--incremental`, on the source at commit `76138cb`. **93.92%** in all and **93.61%** on `src/safety`, against the 85% target. 3,112 mutants: 2,886 killed, 36 timed out, 173 survived, 16 with no coverage and 1 runtime error.
 

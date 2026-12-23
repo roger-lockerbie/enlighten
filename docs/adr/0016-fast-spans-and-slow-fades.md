@@ -1,6 +1,6 @@
 # ADR 0016: Fast spans, slow fades by the time they ran, and gear in an unknown state
 
-Status: accepted
+Status: accepted. Superseded by ADR 0028.
 
 Date: 2026-11-18
 

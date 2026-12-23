@@ -52,7 +52,7 @@ A mismatch is not an error. It is the app telling you that the library and the d
 
 A look is not tied to one driver, but its colour has to be of a kind the driver takes: a look with a colour temperature fits either tape, and one with channel levels fits tape B only. Write a warm white look to slot 0 of both tapes, and "Recall on several drivers" brings both to it with one command. Each driver goes to what its own slot holds.
 
-"On" can be every driver or a group. A group is made in the console: `group 0 add 1` and `group 1 add 1` put both tapes in group 1, and `scan` then brings the app's inventory up to date.
+"On" can be every driver or a group. A group is made in the console: `group 0 add 1` and `group 1 add 1` put both tapes in group 1. The app follows the groups it sets, so there is no need to scan again.
 
 A driver whose slot is empty does not change. That is the standard's rule, and it is useful: a scene can leave some lights alone.
 

@@ -5,10 +5,10 @@ order: 14
 
 # The first session on hardware
 
-Everything in this guide so far ran on the simulator. This chapter is about the day the real tapes are on the bench. It is written before that day has happened, so read it as a plan, and expect to correct it.
+Everything in this guide so far ran on the simulator. This chapter is about the real tapes. They have been on the bench twice, on 2026-12-22 and 2026-12-23, and what those days showed is written in. What has not been tried is marked.
 
 > [!WARNING] Untried on hardware (HW-04)
-> No hasseb has been connected to this app, and it has never driven a real driver. The steps below are what the code does against a stand-in.
+> The start-up steps below worked on both days, with a hasseb at firmware 2.3. Other firmware has not been tried.
 
 ## Before any light
 
@@ -23,65 +23,57 @@ Everything in this guide so far ran on the simulator. This chapter is about the 
 
 1. `pnpm build`, then `pnpm server`. It prints an address.
 2. Open the address. Choose Hardware.
-3. The app asks whether you can see the lights. Answer truthfully: if you cannot, the app stays stricter for the session.
-4. Wait. The app scans the bus, then writes its safety profile to each driver and reads it back. The top bar counts the drivers as they verify.
+3. Wait. The app scans the bus, then writes its safety profile to each driver and reads it back. The top bar counts the drivers as they verify. A tape that was lit when the app connected is switched off.
 
 `pnpm server:demo` does all of this with a fake hasseb and a fake bench. Run it once beforehand to see the steps with nothing at stake.
 
-## It will feel different
+## What is the same, and what is not
 
-On the simulator the app knows how the driver behaves, because it wrote the driver. On hardware it knows only what the documents say, and a wrong guess about a fade or a colour could let through a change the rate guard exists to stop. So on Hardware and Both the governor assumes nothing, and holds to stricter rules until each has been checked.
+The app drives real drivers by the same rules as simulated ones. Everything in the earlier chapters works: fades on level and on colour, live sliders, groups and `all`, both tapes changing at once, looks, sequences, effects and scripts. A colour and its level go together, and no change waits for the one before it to settle.
 
-| On the simulator                            | On hardware, for now                                                                                                                                                                                            |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Changes as fast as the guard's usual limits | About one change of light every 2 seconds to a tape                                                                                                                                                             |
-| Levels and colours fade                     | No fades on colour, or on a level to a colour driver                                                                                                                                                            |
-| Groups and "all" work                       | A change of light goes to one tape at a time. `off all` still works                                                                                                                                             |
-| A level can come first                      | A colour driver takes its colour before its level                                                                                                                                                               |
-| Dim up and dim down                         | Refused on a colour driver                                                                                                                                                                                      |
-| The ceiling counts the colour in use        | The ceiling counts a colour driver as if every channel were full. The real tape B reports three colour channels beside its whites, so a level is held to about a third of the ceiling: about 13% at the default |
+There is one limit on how light may change, on every target: no light, and not the room, flashes more than three times in any one second. [Fades](05-fades.md#fades-and-the-flash-limit) has it.
 
-Both DA5-L drivers are colour drivers, so all of these apply to both tapes.
+| What differs                                    | Why                                                                                                                                                                                                                                                                                                           |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Everything is slower                            | The hasseb carries about six frames a second, against about thirty on the simulated bus. A colour temperature with its level is five or so frames, just under a second. A mix of colours is about twelve, two seconds                                                                                         |
+| Changes to several tapes come one after another | Each has its own frames. A group or `all` reaches every tape with one frame                                                                                                                                                                                                                                   |
+| A sequence or an effect is not checked ahead    | The check runs on a copy of the simulated bench. On hardware the governor judges each change as it is sent                                                                                                                                                                                                    |
+| The ceiling can hold tape B lower than you ask  | While tape B is lit by its colours and the app has not set one since it last scanned, it counts every channel as full. The level is then held to about a third of the ceiling, 13% at the default, and the reply says "Level lowered to 179 so the colour mix stays under the ceiling". Send the colour again |
 
-> [!WARNING] Untried on hardware (HW-03)
-> Each of these rules stands until the behaviour behind it is seen on the bench. Some will be relaxed that day. Some may stay.
+> [!WARNING] Untried on hardware (HW-11)
+> Both tapes changing at once has not been tried on the bench: a level or a colour to a group or to all, and a fade on each tape at the same time. Up to 2026-12-23 the app sent a change of light to one tape at a time.
 
 ## A first few lines
 
 ```console
 tc 0 2700K 20%
-level 0 30%
-tc 0 4000K
-off 0
+fade 0 4s
+tc 0 5000K 30%
+off all
 ```
 
-Colour and level together first, then changes one at a time, with the fade at "No fade". If a line is held, the console says it is waiting and for how long. If one is refused, the refusal names the rule, and `help hardware` lists them all.
-
-A level on tape B above that will land lower than you asked, with a reply such as "Level lowered to 179 so the colour mix stays under the ceiling". That is the last row of the table above, not a fault.
-
-`first-light` does not run on hardware yet. Its first step is a level to both tapes at once, and its later levels come before a colour, and the holding rules refuse both. Walk the same checks by hand, one tape at a time:
+The second colour and level fade together over 4 seconds. Then both tapes:
 
 ```console
-tc 0 2700K 20%
-tc 0 6500K
-off 0
-rgb 1 254 0 0
-level 1 20%
-off 1
+fade all 0s
+level all 10%
+off all
 ```
+
+`run first-light` walks the whole bench: both tapes, each alone, the two whites of tape A, and each colour and white of tape B. It stops at each step and tells you what you should see. Its levels ask for full and are sent as the ceiling.
 
 ## Both, and the divergence log
 
 Choose Both and the simulator follows every frame and predicts each answer. Where the real driver answers differently, the difference goes to the divergence log on the Bus monitor page.
 
-A divergence is not a fault. It is the simulator being wrong about something, which is the most useful thing the first day can find. Each one points at a setting under "Simulator settings" on the Devices page: change the setting to what the driver did, and the simulator is right from then on.
+A divergence is not a fault. It is the simulator being wrong about something, which is the most useful thing a day at the bench can find. Each one points at a setting under "Simulator settings" on the Devices page: change the setting to what the driver did, and the simulator is right from then on.
 
 > [!WARNING] Untried on hardware (HW-05)
-> The simulator's DA5-L comes from documents, not from a driver. Expect divergences, in fades above all. The first day found that the driver in C5 reports colour temperature beside three colour channels, and lights its whites or its colours, never both. On the bench `tc 1` drives the whites and `rgb 1` the colours. The simulated bench now matches.
+> On 2026-12-23 eight commands on both tapes gave no divergence, with no fades among them. Expect the first ones in fades, which Both has not followed yet. The driver in C5 reports colour temperature beside three colour channels, and lights its whites or its colours, never both. On the bench `tc 1` drives the whites and `rgb 1` the colours. The simulated bench matches.
 
 ## The hardware check
 
-The Devices page has a "Hardware check" section. It holds three parts of the first day's plan: reading both drivers, the transport, and the safety profile. Each step is run or recorded there, and "Show results", then "Save as a file", keeps the record. The other parts of the plan (the hasseb before the bench is wired, behaviour, light, Both, and what the rate guard rests on) are worked from `docs/TEST_PLAN.md` section 10. On the simulator the same steps run against the simulated bench, which is a way to rehearse them.
+The Devices page has a "Hardware check" section. It holds three parts of the first day's plan: reading both drivers, the transport, and the safety profile. Each step is run or recorded there, and "Show results", then "Save as a file", keeps the record. The other parts of the plan (the hasseb before the bench is wired, behaviour, light, Both, and what the bench sessions left over) are worked from `docs/TEST_PLAN.md` section 10. On the simulator the same steps run against the simulated bench, which is a way to rehearse them.
 
 ## If something goes wrong
 
@@ -97,10 +89,10 @@ The Devices page has a "Hardware check" section. It holds three parts of the fir
 
 ## Afterwards
 
-The first day ends with facts where there were assumptions. The simulator's settings are corrected, the holding rules are relaxed where the bench earned it, and this manual is corrected from [the hardware ledger](../hardware-ledger.md), which lists every statement in it that was written without a driver to check it against.
+Each day at the bench ends with facts where there were assumptions. The simulator's settings are corrected, and this manual is corrected from [the hardware ledger](../hardware-ledger.md), which lists every statement in it that was written without a driver to check it against.
 
 ## What to keep from this chapter
 
 - Keep the server's terminal within reach.
-- On hardware, for now: one tape at a time, colour before level, no fades on these drivers, about 2 seconds between changes, and a low ceiling on tape B.
+- On hardware everything works as it does on the simulator, about five times slower to send.
 - A divergence in Both is the simulator learning something.

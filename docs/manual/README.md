@@ -36,19 +36,19 @@ Read in order. Each chapter ends with what to keep from it.
 
 ## Reference
 
-| Page                                                | For                                                        |
-| --------------------------------------------------- | ---------------------------------------------------------- |
-| [Quick start](reference/quick-start.md)             | Running it, and the first minute                           |
-| [Safety](reference/safety.md)                       | Panic, the rate guard, verified gear, the ceiling, unlocks |
-| [Pages](reference/pages.md)                         | Every page and its controls                                |
-| [Console](reference/console.md)                     | Syntax, addresses, values, replies, editing                |
-| [Scripts](reference/scripts.md)                     | The format, its limits, running                            |
-| [Looks, sequences and effects](reference/design.md) | Fields, states, every effect's settings                    |
-| [Switches](reference/switches.md)                   | Events, timers, mapping                                    |
-| [Visualiser](reference/visualiser.md)               | Camera, view, mounts, hallway                              |
-| [Hardware](reference/hardware.md)                   | The server, the three targets, the holding rules           |
-| [Files and storage](reference/files.md)             | The workspace file, imports, exports                       |
-| [Refusals and messages](reference/messages.md)      | What the app says, and what to do                          |
+| Page                                                | For                                                         |
+| --------------------------------------------------- | ----------------------------------------------------------- |
+| [Quick start](reference/quick-start.md)             | Running it, and the first minute                            |
+| [Safety](reference/safety.md)                       | Panic, the flash limit, verified gear, the ceiling, unlocks |
+| [Pages](reference/pages.md)                         | Every page and its controls                                 |
+| [Console](reference/console.md)                     | Syntax, addresses, values, replies, editing                 |
+| [Scripts](reference/scripts.md)                     | The format, its limits, running                             |
+| [Looks, sequences and effects](reference/design.md) | Fields, states, every effect's settings                     |
+| [Switches](reference/switches.md)                   | Events, timers, mapping                                     |
+| [Visualiser](reference/visualiser.md)               | Camera, view, mounts, hallway                               |
+| [Hardware](reference/hardware.md)                   | The server, the three targets, what differs there           |
+| [Files and storage](reference/files.md)             | The workspace file, imports, exports                        |
+| [Refusals and messages](reference/messages.md)      | What the app says, and what to do                           |
 
 ## Tables
 
@@ -64,4 +64,4 @@ The same files are in the repository under `docs/manual/`, as plain Markdown. Th
 
 ## What has not been tried
 
-The hardware path has never driven a real driver. A statement that rests on how real gear behaves is marked "Untried on hardware" with a number, and [the hardware ledger](hardware-ledger.md) lists every one.
+The real tapes have been on the bench twice, on 2026-12-22 and 2026-12-23, and what those days showed is written in. A statement that still rests on how real gear behaves is marked "Untried on hardware" with a number, and [the hardware ledger](hardware-ledger.md) lists every one.

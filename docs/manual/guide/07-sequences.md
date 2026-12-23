@@ -32,7 +32,9 @@ The fades are the part to read. No driver can fade for 25 minutes, so the planne
 
 "Check" (3) runs the plan on a copy of the simulated bench, with the governor's own code, faster than real time. It reports what would be refused, in the governor's words, and changes nothing.
 
-"Run" (4) starts it. A plan the governor would refuse does not start at all. While it runs, the page shows where it is, and Stop ends it. Panic ends it too.
+"Run" (4) starts it. On the simulator, a plan the governor would refuse does not start at all. While it runs, the page shows where it is, and Stop ends it. Panic ends it too.
+
+On Hardware and Both a sequence runs the same way, but nothing is checked ahead: the governor judges each change as it is sent, and a change it refuses ends the run with the reason. Check it on the simulator first.
 
 ## Make one
 
@@ -43,9 +45,9 @@ The fades are the part to read. No driver can fade for 25 minutes, so the planne
 
 A step that changes nothing sends nothing. That is how to make a pause: a step to the same level, lasting as long as the pause.
 
-## What the rate guard will not let a sequence do
+## What the flash limit will not let a sequence do
 
-Try a sequence of steps that go up and down with no time between them, and Check says the governor would refuse it, with the rule. Steps in one direction pass. A sequence is held to the same limits as your hand on a slider. The planner tells you before the run, not during it.
+Try a sequence that sends one tape to 30% and back to 0 four times, each step with no time, and Check says the governor would refuse it. That is a fourth flash inside one second. Three pass, and so does the same sequence with half a second to each step. A sequence is held to the same limit as your hand on a slider, and nothing slower than strobing is held at all.
 
 ## Long runs and the browser
 
@@ -60,5 +62,5 @@ There is a limit to this. If the browser suspends the page, or the computer slee
 ## What to keep from this chapter
 
 - The preview is the whole truth of what will be sent.
-- Check before Run. A refused plan never starts.
+- Check before Run. On the simulator a refused plan never starts.
 - Long fades are the drivers' work. The app only starts them.

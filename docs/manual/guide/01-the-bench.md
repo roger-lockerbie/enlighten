@@ -39,7 +39,7 @@ Most of this guide uses the simulator. It behaves as the documents say a DA5-L b
 
 ## Everything goes through one gate
 
-Whatever you use (a slider, the console, a script, a switch plate), the command passes through one safety governor before it reaches a driver, simulated or real. It limits brightness, limits how fast light can change, and can stop everything at once. [The next chapter](02-ceiling-and-panic.md) puts its two main controls in your hands.
+Whatever you use (a slider, the console, a script, a switch plate), the command passes through one safety governor before it reaches a driver, simulated or real. It limits brightness, stops any light from flashing fast, and can stop everything at once. [The next chapter](02-ceiling-and-panic.md) puts its two main controls in your hands.
 
 ## Finding your way round
 

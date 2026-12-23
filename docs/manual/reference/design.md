@@ -95,7 +95,7 @@ An effect moves around the level a light is at, so a light that is off is turned
 | Hue drift, Accent tint               | RGBWAF channels. On a driver that lights whites or colours, its colours must be lit first |
 | Two-tone                             | An even number of drivers                                                                 |
 
-The ranges are narrow on purpose. They are the ranges inside which the rate guard allows the effect, so a setting the sliders offer is one that runs.
+The ranges are narrow to keep the effects calm. They are the research's starting points, to be tuned by eye on the real tapes. Every setting the sliders offer is far slower than the flash limit.
 
 | Control                           | Does                                                                      |
 | --------------------------------- | ------------------------------------------------------------------------- |
@@ -108,5 +108,9 @@ The ranges are narrow on purpose. They are the ranges inside which the rate guar
 
 ## On hardware
 
-> [!WARNING] Untried on hardware (HW-03)
-> On Hardware and Both nothing is checked ahead: the governor judges each change as it is sent. Under the holding rules it allows a recall to one driver with no fade, and it refuses most effects and any sequence that fades colour gear or changes a group.
+Looks, sequences and effects run on Hardware and Both as they do on the simulator, with the drivers' own fades, on colour drivers and on several drivers together. Nothing is checked ahead there: the governor judges each change as it is sent. A change it still refuses after half a second ends the run, with the reason.
+
+The bus cost is worked out for the DALI bus. The hasseb carries about six frames a second, about a fifth of that, so steps that send many frames at the same moment arrive one after another.
+
+> [!WARNING] Untried on hardware (HW-10)
+> The ten effects have not been run on the real tapes.

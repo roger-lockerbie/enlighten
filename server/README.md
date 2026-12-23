@@ -2,7 +2,7 @@
 
 A small Python program that lets the app reach a hasseb USB DALI Master. It serves the built app and one
 WebSocket, `/bus`, from `http://127.0.0.1:47821`, and relays frames to the hasseb one at a time. It has no
-governor, ceiling or rate guard of its own: those are in the app (ADR 0003). Its jobs are to check who is
+governor, ceiling or flash limit of its own: those are in the app (ADR 0003). Its jobs are to check who is
 talking to it, build every USB report itself from a frame it has decoded, keep one client, and turn the
 lights off (TERMINATE, then broadcast OFF) whenever that client goes away, falls silent for 3 seconds,
 asks for panic, or the server stops.
@@ -88,8 +88,8 @@ port at both ends, so the Host and Origin checks pass unchanged:
 ssh -L 127.0.0.1:47821:127.0.0.1:47821 bench
 ```
 
-The server cannot tell a forwarded client from a local one. The app asks on connect whether you can see
-the lights. If you cannot, the `rate` unlock is off for that session.
+The server cannot tell a forwarded client from a local one, and the app does not ask. If you cannot see
+the lights, have someone at the bench who can, with the server's terminal in reach.
 
 ## Linux
 

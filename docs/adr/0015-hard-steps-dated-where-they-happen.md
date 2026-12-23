@@ -1,6 +1,6 @@
 # ADR 0015: Hard steps dated where they happen
 
-Status: accepted
+Status: accepted. Superseded by ADR 0028.
 
 Date: 2026-11-18
 

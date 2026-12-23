@@ -1,6 +1,6 @@
 # ADR 0020: Looks, sequences, effects and extra simulated drivers
 
-Status: accepted
+Status: accepted. The rate guard's parts are superseded by ADR 0028.
 
 Date: 2026-11-22
 

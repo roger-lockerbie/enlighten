@@ -5,7 +5,7 @@ order: 9
 
 # Hardware
 
-The hardware path has never driven a real driver. It is built and tested against a stand-in for the hasseb. Everything on this page about real gear is marked.
+The app has driven the real bench on two days, 2026-12-22 and 2026-12-23, with both tapes. What was measured is stated as fact on this page. What has not been tried is marked.
 
 ## What is needed
 
@@ -23,13 +23,12 @@ The hardware path has never driven a real driver. It is built and tested against
 | 1    | `pnpm build`, then `pnpm server`                                                 |
 | 2    | Open the address it prints. It carries a token that works once                   |
 | 3    | Choose Hardware, or Both                                                         |
-| 4    | Answer whether you can see the lights from where you are                         |
-| 5    | Wait for the scan and the safety profile: the top bar shows the drivers verified |
+| 4    | Wait for the scan and the safety profile: the top bar shows the drivers verified |
 
 To reload the page, press Enter in the server's terminal for a fresh address. `pnpm server:demo` runs all of this with a fake hasseb and a fake bench.
 
 > [!WARNING] Untried on hardware (HW-04)
-> Whether the hasseb answers as python-dali expects, with the firmware this code was written against, is the first check of the first day. If it does not connect, the banner says "Hardware: no hasseb" or "Hardware: disconnected" with the reason.
+> These steps worked on both days with a hasseb at firmware 2.3. Other firmware has not been tried. If the hasseb does not connect, the banner says "Hardware: no hasseb" or "Hardware: disconnected" with the reason.
 
 ## Three targets
 
@@ -62,16 +61,18 @@ Keep two things within reach of the bench: the server's terminal, where Ctrl-C t
 > [!WARNING] Untried on hardware (HW-06)
 > The server's OFF on silence and on exit put real tapes out on both bench days. A bus loss of about two seconds was tried on 2026-12-23 with the safety profile written: tape A, and tape B on its whites, kept their level and colour, and nothing changed when the bus came back. Tape B lit red kept its level and turned white as the bus went, and stayed white when it came back. A longer loss, and a loss while a fade is running, have not been tried.
 
-## The holding rules
+## What differs from the simulator
 
-Until real gear has been tried, Hardware and Both hold to stricter rules than the simulator. [Safety](safety.md#on-hardware) lists them, and `help hardware` prints them.
+The Hardware and Both targets take the same commands by the same rules. [Safety](safety.md#on-hardware) lists what differs, and `help hardware` prints it.
 
-Two things follow that the rules do not say outright.
+|                            |                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Speed                      | The hasseb carries about 6 frames a second when each is confirmed. DALI itself carries about 30                                                                                                                                                                                    |
+| The ceiling on colour gear | After a scan, tape B lit by its colours counts as every channel full until the app has set its colour. Its level is then held to about a third of the ceiling: arc 179, about 13%, at the default. The reply says "Level lowered to 179 so the colour mix stays under the ceiling" |
+| `first-light`              | Runs as on the simulator. [The guide](../guide/14-hardware.md#a-first-few-lines) says what to expect                                                                                                                                                                               |
 
-|                            |                                                                                                                                                                                                                                                                                                                                                                                |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The ceiling on colour gear | On Hardware and Both the app does not know which colour a driver holds, so the ceiling counts every channel as full. The real tape B reports three beside its whites, and lights one side at a time, so its level is held to about a third of the ceiling: arc 179, about 13%, at the default. The reply says "Level lowered to 179 so the colour mix stays under the ceiling" |
-| `first-light`              | Does not run on hardware yet. Its level to both tapes at once, and its levels before a colour, are refused. [The guide](../guide/14-hardware.md#a-first-few-lines) has the same checks by hand                                                                                                                                                                                 |
+> [!WARNING] Untried on hardware (HW-11)
+> Two tapes changing at once, by a group, by `all` or by a fade on each, has not been tried on the bench.
 
 ## The hardware check
 
@@ -85,4 +86,4 @@ Run the server on the bench computer and forward the port from the other one:
 ssh -L 127.0.0.1:47821:127.0.0.1:47821 bench
 ```
 
-The server listens on 127.0.0.1 only, and has no option to listen anywhere else. If you cannot see the lights from where you are, say so when the app asks: the `rate` unlock then stays off for the session.
+The server listens on 127.0.0.1 only, and has no option to listen anywhere else. The app does not know where you are. If you cannot see the lights, have someone at the bench who can.

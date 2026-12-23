@@ -7,12 +7,12 @@ order: 2
 
 Everything that reaches a simulated or real driver goes through one governor: the playground, the console, raw frames, scripts, sequences, effects, switches and imports. It applies four things, in this order of weight.
 
-| Control            | What it is                                                                               | Can it be loosened                                                  |
-| ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Panic              | Stops everything and sends every light OFF                                               | No. Nothing delays or refuses it                                    |
-| Rate guard         | Limits how fast and how far light may swing, because flashing light can trigger seizures | Slightly, with the `rate` unlock. Never above three swings a second |
-| Verified gear      | Most commands go only to a driver whose stored safety values were written and read back  | No                                                                  |
-| Brightness ceiling | A comfort limit on level, held by the app and written to each driver                     | Yes, by a deliberate action                                         |
+| Control            | What it is                                                                                                                    | Can it be loosened               |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Panic              | Stops everything and sends every light OFF                                                                                    | No. Nothing delays or refuses it |
+| Flash limit        | No light, and not the room, makes more than three full flashes in any one second, because flashing light can trigger seizures | No. No unlock raises it          |
+| Verified gear      | Most commands go only to a driver whose stored safety values were written and read back                                       | No                               |
+| Brightness ceiling | A comfort limit on level, held by the app and written to each driver                                                          | Yes, by a deliberate action      |
 
 ![The top bar: 1 target, 2 ceiling, 3 verified drivers, 4 unlocks, 5 Panic](../img/topbar.png)
 
@@ -31,23 +31,27 @@ Panic empties the queue, stops every script, sequence and effect, and sends TERM
 
 If the page hangs, the bus worker stops every script, sequence and effect after 3 seconds without a heartbeat from a visible page. That stops new changes. It does not turn lit tapes off. On hardware the server turns the lights off when the connection goes away or falls silent for 3 seconds, so for a stuck page close the tab, or press Ctrl-C at the server.
 
-## Rate guard
+## Flash limit
 
-| Rule                 | Limit                                                               | Scope                      |
-| -------------------- | ------------------------------------------------------------------- | -------------------------- |
-| Swings               | One swing starts in any second, by default                          | Each address, and the room |
-| Hard steps           | One in any 2 seconds for an address, one in any second for the room | No unlock changes this     |
-| Small changes        | Three reversals a second                                            | Each address, and the room |
-| Repeating pattern    | Faster than one swing in 2 seconds stops after 5 seconds            |                            |
-| RESET, when unlocked | One in any 10 seconds                                               |                            |
+|                      |                                                                                                      |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| The limit            | Three full flashes in any one second, for each light and for the room                                |
+| A flash              | Two opposite turns: up and down again, or down and up                                                |
+| A turn               | A change that takes the light the other way by 10% or more of the brighter light                     |
+| Strong red           | Red that is 80% of a light's drive or more. Its coming and going is counted the same way, on its own |
+| Switching off        | Never held                                                                                           |
+| RESET, when unlocked | One in any 10 seconds                                                                                |
 
-A swing is two opposite legs. A leg is a run of light in one direction whose ends differ by a ratio of 1.10 or more, or that starts or ends at off. A hard step is a leg with a ratio above 2, or to or from off, made with no fade of 0.7 s or longer. Ordinary switching on and off is allowed. Hard flashing is held to one change every 2 seconds.
+This is the published threshold for flashing light (WCAG 2.3.1), and it is the only rule about how fast light may change. It is the same on every target. With no fade running, a change that comes 170 ms or more after the one before is never held, and small moves that add up to less than 10% are not counted.
 
-Two limits of the guard are known and open: one contrived set of commands on the simulator near 3% on which it and its independent checker disagree (S9-P1), and a long sequence in a suspended tab (S9-T1). `docs/SECURITY_FINDINGS.md` has both.
+One line is one change: a colour with its level counts once, however many frames it takes. A fade that a new level cuts short counts for the part that ran. The limit judges what the light is predicted to do, whatever kind of command causes it.
 
-The guard judges what the light is predicted to do, whatever kind of command causes it. It watches each colour channel and an estimate of luminance, so a swap between colours at a constant level counts. A move to or from saturated red counts as a leg.
+When a console line has to wait, the console prints `waiting`, the time and the reason, and sends the line when it may, up to 10 seconds. Ctrl-C ends the wait. On the simulator a sequence or effect that would pass the limit is refused when it is planned, with the reason.
 
-When the guard holds a console line it prints `waiting`, the time and the reason, and sends the line when the guard allows, up to 10 seconds. Ctrl-C ends the wait. A sequence or effect that would break a rule is refused when it is planned, with the rule.
+> [!CAUTION]
+> The limit allows a light to go on and off up to three times a second for as long as something runs. It does not stop fast swaps between colours of equal brightness, apart from strong red. If anyone in the room is sensitive to flashing light, keep fast sequences off the real tapes.
+
+One gap is known and open: a long sequence in a suspended tab (S9-T1, in `docs/SECURITY_FINDINGS.md`).
 
 ## Verified gear
 
@@ -96,30 +100,20 @@ An unlock lasts until the page reloads or you lock it. You type its name to conf
 
 | Unlock   | Allows                                                                                     | Still limited by                                                                                         |
 | -------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `rate`   | The swing limit to be 2 or 3 a second, with swing starts at least 360 ms apart             | Never more than 3. Hard steps are unchanged                                                              |
 | `reset`  | RESET, addressing and the search commands, from a person                                   | RESET goes to one short address, is followed by OFF and the profile, and is limited to one in 10 seconds |
 | `expert` | Commands that store colour limits, gear features or a dimming curve, each with a read-back | A person only                                                                                            |
 
 `unlock <name>` and `lock [<name>]` in the console, or the Devices page. "Lock all" in the top bar drops every unlock.
 
-> [!NOTE] Not yet in the app
-> The `rate` unlock is accepted, but version 0.3.0 has no control that then sets the swing limit to 2 or 3.
-
 ## On hardware
 
-Until real gear has been tried, the Hardware and Both targets hold to stricter rules.
+The Hardware and Both targets hold to the same rules as the simulator. Fades, colours, groups, broadcast, live sliders and several drivers at once all work there. What differs:
 
-| Rule                                                                        | Effect                                                                                                                     |
-| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| One change of light every 2 seconds to an address                           | OFF included                                                                                                               |
-| A change of light goes to one short address                                 | To a group or to all, only OFF is allowed                                                                                  |
-| Colour before level on colour gear                                          | A level alone is refused while the app does not know which colour the driver holds. `tc` and `rgb` send them in that order |
-| No fades on colour, or on a level to colour gear                            | Fade time and extended fade time must read back as 0                                                                       |
-| No UP, DOWN, CONTINUOUS UP, CONTINUOUS DOWN or DAPC sequence to colour gear |                                                                                                                            |
-| The ceiling counts colour gear as every channel full                        | A level on a driver with three channels is held to about a third of the ceiling, with five to about a fifth                |
-| A fade setting counts only as read back                                     |                                                                                                                            |
+| What                                     | Effect                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The ceiling on colour gear               | A driver lit by its colours counts as every channel full until the app has set its colour, so its level is held to about a third of the ceiling with three channels. Setting a colour ends that. A scan, a fault, a RESET or a new address brings it back. A driver that says it is lit by its whites has the whole ceiling |
+| A scene the app did not store since then | Counts the same way, and is refused if its level could be above the ceiling at the brightest mix                                                                                                                                                                                                                            |
+| Gear the scan could not read             | Counts as changing with every command that reaches it, for the flash limit                                                                                                                                                                                                                                                  |
+| Speed                                    | The hasseb carries about 6 frames a second                                                                                                                                                                                                                                                                                  |
 
-> [!WARNING] Untried on hardware (HW-03)
-> These rules exist because the DA5-L's fades, read-backs and colour changes have not been observed. Each is to be relaxed, or kept, by what the first day with hardware shows.
-
-The refusal always names the rule. `help hardware` prints this list in the console.
+`help hardware` prints a short form of this in the console.

@@ -107,7 +107,7 @@ With verify mode on, a line made this way is shown before it runs. [Keys](../gen
 
 ## When a line is turned away
 
-A refusal says why. [Refusals and messages](../reference/messages.md) lists the common ones with what to do. When the rate guard is only holding a line, the console says `waiting`, and sends it when it may.
+A refusal says why. [Refusals and messages](../reference/messages.md) lists the common ones with what to do. When a line only has to wait, for the flash limit or for a simulated driver that is being rebuilt, the console says `waiting` with the time and the reason, and sends it when it may.
 
 ## What to keep from this chapter
 

@@ -43,7 +43,7 @@ A script cannot unlock anything or raise the ceiling, so an imported script can 
 
 ## Built in
 
-`first-light` walks the bench through its first check: both tapes on and off, each alone, warm and cool white on tape A, each colour on tape B, then its warm and cool white. Every level in it is held to the ceiling. It runs on the simulator. On Hardware and Both its level to both tapes at once is refused by the holding rules, so it does not run there yet.
+`first-light` walks the bench through its first check: both tapes on and off, each alone, warm and cool white on tape A, each colour on tape B, then its warm and cool white. Every level in it is held to the ceiling. It runs on every target.
 
 ```console
 scripts

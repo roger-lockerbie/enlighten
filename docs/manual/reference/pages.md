@@ -44,7 +44,7 @@ Alt 1. One panel for each driver, with the controls that driver reports it can t
 
 Under a control, a line says what was sent, and why if it was clamped or refused. The bench preview at the foot draws both tapes on one scale. It is an estimate from placeholder tape data.
 
-In Live mode a moving level control sends the newest value as soon as the bus and the rate guard allow, as a DAPC sequence so the driver dims smoothly.
+In Live mode a moving level control sends the newest value as soon as the bus and the flash limit allow, as a DAPC sequence so the driver dims smoothly. It does this on every driver and every target.
 
 ## Devices
 
@@ -55,7 +55,7 @@ Alt 2.
 | Section            | Holds                                                                                                                                                                                                                                                |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Inventory          | What each driver reports: device types, physical minimum, MIN, MAX, power-on and system failure levels, fades, colour. A name you give it becomes an alias in the console. "Scan again" and "Write the safety profile again"                         |
-| Unlocks            | Choose `rate`, `reset` or `expert`, type its name, Unlock. "Lock all"                                                                                                                                                                                |
+| Unlocks            | Choose `reset` or `expert`, type its name, Unlock. "Lock all"                                                                                                                                                                                        |
 | Commissioning      | Gives each driver without a short address the lowest free one, then scans and writes the profile. Needs the `reset` unlock and the word typed                                                                                                        |
 | Simulated drivers  | Up to four more DA5-L drivers at addresses 2 to 63, as C2 (tunable white) or C5 (RGB and two whites). Simulator only                                                                                                                                 |
 | Simulator settings | Each behaviour of the DA5-L that is not known, as a setting with a sourced default and the hardware-day test that settles it. "Presents colour as" chooses how a simulated driver reports its colour, and "Back to the defaults" undoes every change |

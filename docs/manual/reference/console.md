@@ -30,7 +30,7 @@ A command name, then arguments separated by spaces. Double quotes group a string
 
 `use <addr>` sets a default address, after which it may be left out. `use` alone clears it.
 
-A group is made in the console, as no page has a control for it: `group <addr> add <n>` for each member, then `scan`, since a change of groups makes the inventory stale. `target [sim | hw | both]` changes the output target, and `clear` empties the console's output.
+A group is made in the console, as no page has a control for it: `group <addr> add <n>` for each member. The group can be used at once. `target [sim | hw | both]` changes the output target, and `clear` empties the console's output.
 
 ## Two kinds of command
 
@@ -58,16 +58,16 @@ Device type commands get ENABLE DEVICE TYPE added. Commands the standard sends t
 
 ## Replies
 
-| Line starts     | Means                                                                                            |
-| --------------- | ------------------------------------------------------------------------------------------------ |
-| `>`             | The line you typed                                                                               |
-| a decoded value | A reply, with its meaning and the raw byte: `actual level 170 (10.1%) [0xAA]`                    |
-| `no reply`      | Nothing answered                                                                                 |
-| `framing error` | More than one device answered                                                                    |
-| `refused:`      | The governor, or the console, turned it away, with the reason                                    |
-| `waiting`       | The rate guard is holding the line. It goes when allowed, up to 10 seconds. Ctrl-C ends the wait |
-| `fault:`        | The transport failed. Never shown as "no reply"                                                  |
-| `+`             | A script step                                                                                    |
+| Line starts     | Means                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| `>`             | The line you typed                                                                                              |
+| a decoded value | A reply, with its meaning and the raw byte: `actual level 170 (10.1%) [0xAA]`                                   |
+| `no reply`      | Nothing answered                                                                                                |
+| `framing error` | More than one device answered                                                                                   |
+| `refused:`      | The governor, or the console, turned it away, with the reason                                                   |
+| `waiting`       | The governor is holding the line, with the reason. It goes when allowed, up to 10 seconds. Ctrl-C ends the wait |
+| `fault:`        | The transport failed. Never shown as "no reply"                                                                 |
+| `+`             | A script step                                                                                                   |
 
 ## Editing and history
 
