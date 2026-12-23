@@ -153,6 +153,60 @@ describe('C5 as the DA5-L presents it: Tc beside three RGB channels', () => {
       expect(level(r)).toBe(170);
     });
   }
+  it('a WAF load reaches no channel of gear with three, from the whites or the colours', () => {
+    const r = rig({}, 'C5', 'tc');
+    r.run(tcCommands(short(0), 250));
+    r.to('DAPC', 0, 170);
+    const whites = gearOf(r).outputAt(r.t + 1).terminals;
+    for (const w of [254, 255]) {
+      r.dtr(0, w);
+      r.dtr(1, 255);
+      r.dtr(2, 255);
+      r.to('DT8_SET_TEMPORARY_WAF', 0);
+      r.to('DT8_ACTIVATE', 0);
+      expect(gearOf(r).outputAt(r.t + 1).terminals).toEqual(whites);
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
+    }
+    r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255]));
+    const red = gearOf(r).outputAt(r.t + 1).terminals;
+    r.dtr(0, 254);
+    r.to('DT8_SET_TEMPORARY_WAF', 0);
+    r.to('DT8_ACTIVATE', 0);
+    expect(gearOf(r).outputAt(r.t + 1).terminals).toEqual(red);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x80);
+  });
+  for (const mode of ['loaded', 'lit'] as const) {
+    it(`the colour status with a colour loaded and not activated names the side that is ${mode}`, () => {
+      const r = rig({ colourStatusNames: mode }, 'C5', 'tc');
+      r.run(tcCommands(short(0), 250));
+      r.to('DAPC', 0, 170);
+      r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255], false));
+      // Red is loaded and the whites are still lit.
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(mode === 'loaded' ? 0x80 : 0x20);
+      r.to('DT8_ACTIVATE', 0);
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x80);
+      r.run(tcCommands(short(0), 250, false));
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(mode === 'loaded' ? 0x20 : 0x80);
+    });
+  }
+  for (const mode of ['kept', 'cleared'] as const) {
+    it(`the temporary colour after a store is ${mode}`, () => {
+      for (const store of [
+        'SET_SCENE',
+        'SET_POWER_ON_LEVEL',
+        'SET_SYSTEM_FAILURE_LEVEL',
+      ] as const) {
+        const r = rig({ temporaryAfterStore: mode }, 'C2');
+        r.run(tcCommands(short(0), 250));
+        r.to('DAPC', 0, 170);
+        r.run(tcCommands(short(0), 370, false));
+        r.set(store, 0, 100, store === 'SET_SCENE' ? 2 : undefined);
+        // A level command brings a waiting colour in.
+        r.to('DAPC', 0, 150);
+        expect(gearOf(r).colourAt(r.t + 60_000).tc).toBe(mode === 'kept' ? 370 : 250);
+      }
+    });
+  }
   it('a load of "no change" on gear with one side changes nothing', () => {
     const r = rig({}, 'C2');
     r.run(tcCommands(short(0), 250));

@@ -61,6 +61,8 @@ export interface ConsoleHost {
    */
   compile(intent: Intent): Compiled | string;
   devices(): readonly DeviceView[];
+  /** True when a temporary colour may be loaded in the driver at this address and not activated. */
+  colourWaits(n: number): boolean;
   ceilingArc(): number;
   /** DTR0 to DTR2 as the governor knows them now, undefined where unknown. */
   dtr(): readonly (number | undefined)[];
@@ -172,6 +174,7 @@ export function dryHost(real: ConsoleHost): ConsoleHost {
     request: () => Promise.resolve({ ok: false, reason: EXPLAIN_SENDS_NOTHING, kind: 'refused' }),
     compile: (intent) => real.compile(intent),
     devices: () => real.devices(),
+    colourWaits: (n) => real.colourWaits(n),
     ceilingArc: () => real.ceilingArc(),
     dtr: () => real.dtr(),
     target: () => real.target(),
@@ -805,7 +808,24 @@ export class ConsoleExec {
     const f = this.facts(a)?.colour;
     if (f === undefined || (!f.tc && f.channels === 0)) return [];
     const what = `colour ${addressText(a)}`;
-    const status = await this.ask([{ id: 'DT8_QUERY_COLOUR_STATUS', address: a }], what, a, many);
+    // With a colour loaded and not activated, the DA5-L's colour status names the loaded side, not
+    // the lit one, so the lit colour cannot be read for sure (da5-l.md, second bench session).
+    if (!this.dry && a.kind === 'short' && this.host.colourWaits(a.n)) {
+      this.out(
+        'error',
+        `${p}A colour may be loaded in the driver and not activated, so the colour that is lit cannot be read. Send a colour first (tc or rgb), then store.`,
+      );
+      return undefined;
+    }
+    const status = await this.ask(
+      [
+        { id: 'QUERY_STATUS', address: a },
+        { id: 'DT8_QUERY_COLOUR_STATUS', address: a },
+      ],
+      what,
+      a,
+      many,
+    );
     if (status === undefined) return undefined;
     if (this.dry) {
       this.out(
@@ -814,14 +834,24 @@ export class ConsoleExec {
       );
       return [];
     }
-    const st = status[0];
-    if (typeof st !== 'number') {
+    const [gearStatus, st] = status;
+    if (typeof gearStatus !== 'number' || typeof st !== 'number') {
       this.out('error', `${p}The driver did not say which colour is lit, so nothing was stored.`);
+      return undefined;
+    }
+    // Bit 4 of the status is "fade running". Handing the colour over would stop a colour fade.
+    if ((gearStatus & 0x10) !== 0) {
+      this.out('error', `${p}A fade is running. Store the scene once it has finished.`);
       return undefined;
     }
     const unread = (): void => {
       this.out('error', `${p}The driver did not say its colour, so nothing was stored.`);
     };
+    // One side is lit, never both and never neither: any other answer is not one to act on.
+    if (((st & 0x20) !== 0) === ((st & 0x80) !== 0)) {
+      this.out('error', `${p}The driver did not say which colour is lit, so nothing was stored.`);
+      return undefined;
+    }
     if ((st & 0x20) !== 0 && f.tc) {
       const ans = await this.ask(queryColourValueCommands(a, 2), what, a, many);
       if (ans === undefined) return undefined;
@@ -842,6 +872,13 @@ export class ConsoleExec {
         const v = ans[1];
         if (typeof v !== 'number') {
           unread();
+          return undefined;
+        }
+        if (v === 255) {
+          this.out(
+            'error',
+            `${p}The driver reports no level for a colour channel, so the colour that is lit is not known and nothing was stored.`,
+          );
           return undefined;
         }
         mix[k] = v;

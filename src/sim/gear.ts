@@ -670,6 +670,11 @@ export class Da5l {
     return changes && this.profile.settings.colourTypeChange === 'step' ? 0 : ms;
   }
 
+  /** A store uses the temporary colour up, or leaves it waiting: a profile setting. */
+  private afterStore(): void {
+    if (this.model.dt8 && this.profile.settings.temporaryAfterStore === 'cleared') this.clearTemp();
+  }
+
   private clearTemp(): void {
     this.s.temp = {
       type: 'none',
@@ -710,6 +715,16 @@ export class Da5l {
   /** The colour type in force at a time: the one the light shows, which QUERY COLOUR STATUS reports. */
   private typeAt(at: number): ColourType {
     return this.colourAt(at).active ?? this.s.activeType;
+  }
+
+  /**
+   * The colour type QUERY COLOUR STATUS names. On the DA5-L it is the side of a temporary colour
+   * that is loaded and not yet activated, where there is one (da5-l.md, second bench session).
+   */
+  private statusType(at: number): ColourType {
+    const t = this.s.temp.type;
+    if (t !== 'none' && this.profile.settings.colourStatusNames === 'loaded') return t;
+    return this.typeAt(at);
   }
 
   /** What SET SCENE, SET POWER ON LEVEL and SET SYSTEM FAILURE LEVEL store as colour. */
@@ -1094,10 +1109,12 @@ export class Da5l {
       case 'SET_SYSTEM_FAILURE_LEVEL':
         s.systemFailureLevel = s.dtr[0];
         s.systemFailureColour = this.colourToStore(at);
+        this.afterStore();
         return undefined;
       case 'SET_POWER_ON_LEVEL':
         s.powerOnLevel = s.dtr[0];
         s.powerOnColour = this.colourToStore(at);
+        this.afterStore();
         return undefined;
       case 'SET_FADE_TIME':
         s.fadeTime = Math.min(15, s.dtr[0]);
@@ -1111,6 +1128,7 @@ export class Da5l {
       case 'SET_SCENE':
         s.scenes[v] = s.dtr[0];
         s.sceneColours[v] = this.colourToStore(at);
+        this.afterStore();
         return undefined;
       case 'REMOVE_FROM_SCENE':
         s.scenes[v] = MASK;
@@ -1435,6 +1453,9 @@ export class Da5l {
       case 'DT8_SET_TEMPORARY_RGB':
       case 'DT8_SET_TEMPORARY_WAF': {
         if (m.channels === 0) return undefined;
+        // Gear with no W, A or F channel takes no WAF load at all: on the DA5-L in C5 it changed
+        // nothing at either bench session (da5-l.md).
+        if (sp.id === 'DT8_SET_TEMPORARY_WAF' && m.channels <= 3) return undefined;
         const base = sp.id === 'DT8_SET_TEMPORARY_RGB' ? 0 : 3;
         for (let i = 0; i < 3; i++) s.temp.ch[base + i] = d[i as 0 | 1 | 2];
         s.temp.type = 'rgbwaf';
@@ -1486,7 +1507,7 @@ export class Da5l {
       case 'DT8_QUERY_GEAR_FEATURES':
         return s.autoActivation ? 1 : 0;
       case 'DT8_QUERY_COLOUR_STATUS':
-        return (s.tcOutOfRange ? 2 : 0) | (this.typeAt(at) === 'tc' ? 0x20 : 0x80);
+        return (s.tcOutOfRange ? 2 : 0) | (this.statusType(at) === 'tc' ? 0x20 : 0x80);
       case 'DT8_QUERY_COLOUR_TYPE_FEATURES':
         return encodeColourTypeFeatures({
           xy: false,

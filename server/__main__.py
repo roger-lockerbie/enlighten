@@ -14,6 +14,7 @@ import os
 import signal
 import sys
 import threading
+import traceback
 from pathlib import Path
 
 from . import fake
@@ -50,7 +51,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def say(text: str) -> None:
-    print(text, flush=True)
+    """Print a line. A terminal that has gone (closed, or a hang-up) must not stop the shutdown."""
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass
 
 
 def url(token: bytes) -> str:
@@ -110,20 +115,27 @@ def leave(code: int) -> None:
     on its own thread did not stop it. By this point nothing is left to do, so the teardown is skipped.
     Untried on hardware: docs/SECURITY_FINDINGS.md S12-G10.
     """
-    sys.stdout.flush()
-    sys.stderr.flush()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except OSError:
+            pass
     os._exit(code)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    code = 1
     try:
         code = asyncio.run(run(args))
     except OSError as e:
         say(f"enlighten: cannot listen on {HOST}:{PORT}: {e}")
-        return 1
-    if not args.demo:
-        leave(code)
+    except Exception:  # noqa: BLE001 - printed here, because leave() ends the process at once
+        traceback.print_exc()
+    finally:
+        # A real run leaves this way whatever ended it, an error included (Stage 12 review).
+        if not args.demo:
+            leave(code)
     return code
 
 

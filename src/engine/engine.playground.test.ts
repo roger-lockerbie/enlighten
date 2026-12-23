@@ -168,7 +168,8 @@ describe('colour intents', () => {
     await idle();
     const now = sim.unit('A')?.gear.colourAt(1e12);
     expect(now?.tc).toBe(300);
-    expect(sim.unit('B')?.gear.colourAt(1e12).ch.slice(0, 5)).toEqual([200, 100, 0, 50, 0]);
+    // B has three channels. A WAF load reaches no channel of it (da5-l.md).
+    expect(sim.unit('B')?.gear.colourAt(1e12).ch.slice(0, 3)).toEqual([200, 100, 0]);
     const s = engine.snapshot();
     expect(s.feedback.find((f) => f.key === 'tc:0')).toMatchObject({
       state: 'sent',

@@ -59,6 +59,8 @@ export const SETTING_EDIT: Readonly<Record<keyof Da5lSettings, SettingEdit>> = {
   c5Whites: choice('w-warm-a-cool', 'w-cool-a-warm'),
   maskedTcStored: choice('to-tc', 'keeps-type'),
   maskedLoad: choice('switches-type', 'no-change'),
+  temporaryAfterStore: choice('kept', 'cleared'),
+  colourStatusNames: choice('loaded', 'lit'),
   colourTypeChange: choice('step', 'fade'),
   factoryPowerOnLevel: range(0, 255),
   factorySystemFailureLevel: range(0, 255),

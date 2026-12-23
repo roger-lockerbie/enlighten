@@ -64,6 +64,10 @@ export interface Da5lSettings {
   maskedTcStored: 'keeps-type' | 'to-tc';
   /** A temporary colour of "no change" (Tc 65535, or every channel 255), then ACTIVATE, on gear with both. */
   maskedLoad: 'switches-type' | 'no-change';
+  /** The temporary colour after SET SCENE, SET POWER ON LEVEL or SET SYSTEM FAILURE LEVEL. */
+  temporaryAfterStore: 'cleared' | 'kept';
+  /** Which side QUERY COLOUR STATUS names while a temporary colour is loaded and not activated. */
+  colourStatusNames: 'loaded' | 'lit';
   /** A change of colour type (whites to colours or back) on gear with both, when a fade is set. */
   colourTypeChange: 'step' | 'fade';
   factoryPowerOnLevel: number;
@@ -121,6 +125,8 @@ export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
   c5Whites: 'w-warm-a-cool',
   maskedTcStored: 'to-tc',
   maskedLoad: 'switches-type',
+  temporaryAfterStore: 'kept',
+  colourStatusNames: 'loaded',
   colourTypeChange: 'step',
   factoryPowerOnLevel: 254,
   factorySystemFailureLevel: 254,
@@ -403,6 +409,26 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
       'da5-l.md, second bench session: a Tc of 65535 and ACTIVATE took tape B from red to its whites, and RGB levels of 255 and ACTIVATE took it back to red',
     hardwareDay:
       'Settled at the second bench session (part 4 of its walk-through). Not tried with a fade set',
+  },
+  {
+    key: 'temporaryAfterStore',
+    unknown: 'The temporary colour after SET SCENE, SET POWER ON LEVEL or SET SYSTEM FAILURE LEVEL',
+    default: 'it stays loaded, and the next ACTIVATE or level command brings it in',
+    alternative: 'the store uses it up, and nothing is left waiting',
+    source:
+      'IEC 62386-209 as read in dali.md section 11: only ACTIVATE and a level command use the temporary colour. The bench points the other way and has not settled it: on hardware day, with a colour loaded, POWER ON LEVEL stored and then SYSTEM FAILURE LEVEL stored, the failure colour stayed as shipped, as if the second store had no colour to take (S12-D2)',
+    hardwareDay:
+      'Load a colour, send SET SCENE, then a level, and see whether the colour comes in (TEST_PLAN part 9)',
+  },
+  {
+    key: 'colourStatusNames',
+    unknown: 'QUERY COLOUR STATUS while a temporary colour is loaded and not activated',
+    default: 'it names the side of the loaded colour, not the side that is lit',
+    alternative: 'it names the side that is lit',
+    source:
+      'da5-l.md, second bench session: with red loaded and the whites lit the status read 128, and the other way round it read 32',
+    hardwareDay:
+      'Settled at the second bench session (part 9 of its walk-through), for a change of side on driver B',
   },
   {
     key: 'colourTypeChange',

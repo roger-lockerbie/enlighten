@@ -228,6 +228,12 @@ export async function applySafetyProfile(
       );
     await send(submit, [{ id: 'DTR0', value: ceiling }, q('SET_MAX_LEVEL', a)], src, 'MAX LEVEL');
     const colour = info?.colour;
+    // Gear with whites and colours (the DA5-L in C5) is asked which side is lit before any colour is
+    // loaded: once one is, the status names the loaded side (da5-l.md, second bench session).
+    const both = types.includes(8) && colour?.tc === true && colour.channels > 0;
+    const side = both
+      ? await ask(submit, [q('DT8_QUERY_COLOUR_STATUS', a)], src, 'which side is lit')
+      : undefined;
     if (types.includes(8) && colour !== undefined) {
       if (colour.tc)
         await send(submit, tcCommands(a, WARM_MIREK, false), src, 'warm power-on colour');
@@ -266,6 +272,16 @@ export async function applySafetyProfile(
       src,
       'SYSTEM FAILURE LEVEL',
     );
+    // If that store leaves the "no change" of the whites loaded, the next level command would take
+    // lit colours to the whites. A "no change" of the colours is left in its place (Stage 12 DALI
+    // review). Where the side could not be read, nothing more is sent.
+    if (side !== undefined && (side & 0x80) !== 0 && (side & 0x20) === 0)
+      await send(
+        submit,
+        rgbwafCommands(a, [255, 255, 255, 255, 255, 255], false),
+        src,
+        'leave the colours as they are',
+      );
 
     const rb = {
       min: await ask(submit, [q('QUERY_MIN_LEVEL', a)], src, 'read back MIN'),

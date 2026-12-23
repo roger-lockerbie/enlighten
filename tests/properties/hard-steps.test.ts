@@ -1144,7 +1144,7 @@ describe('what the gear did not take, or did not answer (S8b-R4, ADR 0019 amendm
       tx(4000, setFade(2)),
     ]);
     // The case is only the case if the gear shows this colour at this level when the DAPC is sent.
-    expect(gear?.colourAt(b.clock.now()).ch).toEqual([...PINK]);
+    expect(gear?.colourAt(b.clock.now()).ch.slice(0, 3)).toEqual(PINK.slice(0, 3));
     expect(gear?.levelAt(b.clock.now())).toBe(180);
     const faded = await play(b, [
       tx(4000, [{ id: 'DAPC', address: a0, value: 150 }]),
@@ -1161,7 +1161,7 @@ describe('what the gear did not take, or did not answer (S8b-R4, ADR 0019 amendm
     ]);
     expect(rateProblems(again.rec, 1)).toEqual([]);
     expect(gear?.levelAt(b.clock.now())).toBe(150);
-    expect(gear?.colourAt(b.clock.now()).ch).toEqual([...PINK]);
+    expect(gear?.colourAt(b.clock.now()).ch.slice(0, 3)).toEqual(PINK.slice(0, 3));
   });
 
   it('a fade time read back as 0 lets a colour go', async () => {

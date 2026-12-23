@@ -638,6 +638,7 @@ describe('explain (ADR 0023)', () => {
     expect(r.ok).toBe(true);
     expect(rows(out)).toEqual([
       'query-actual-level 0',
+      'query-status 0',
       `${nameOf('DT8_QUERY_COLOUR_STATUS')} 0`,
       'dtr0 0',
       'set-scene 0 5',
@@ -650,6 +651,7 @@ describe('explain (ADR 0023)', () => {
     // With the level given, the colour is still read.
     const given = await t.type('explain scene 0 store 5 90');
     expect(rows(given.out)).toEqual([
+      'query-status 0',
       `${nameOf('DT8_QUERY_COLOUR_STATUS')} 0`,
       'dtr0 90',
       'set-scene 0 5',
@@ -695,6 +697,39 @@ describe('explain (ADR 0023)', () => {
     expect((await t.type('scene 1 recall 4')).r.ok).toBe(true);
     await t.clock.advance(5000);
     expect((await t.type('query-colour-status 1')).out).toEqual(['colour status 128 [0x80]']);
+  });
+
+  it('a scene store refuses where the lit colour cannot be read for sure (Stage 12 reviews)', async () => {
+    const t = setup();
+    await t.settle();
+    await t.type('tc 1 4000K 10%');
+    await t.clock.advance(5000);
+    // A colour loaded by hand and not activated: the status would name its side, not the lit one.
+    await t.type('dtr0 254');
+    await t.type('dtr1 0');
+    await t.type('dtr2 0');
+    await t.type('set-temporary-rgb-dim-level 1');
+    await t.clock.advance(5000);
+    const waits = await t.type('scene 1 store 4');
+    expect(waits.r.ok).toBe(false);
+    expect(waits.out).toEqual([
+      'A colour may be loaded in the driver and not activated, so the colour that is lit cannot be read. Send a colour first (tc or rgb), then store.',
+    ]);
+    expect(t.sim.unit('B')?.gear.snapshot().scenes[4]).toBe(255);
+    // The whites are still lit: the refused store moved nothing.
+    expect(t.sim.unit('B')?.gear.colourAt(t.clock.now()).active).toBe('tc');
+    // A fade that is running is not cut short by a store.
+    await t.type('tc 0 2700K 10%');
+    await t.clock.advance(5000);
+    await t.type('fade 0 8s');
+    await t.clock.advance(5000);
+    await t.type('tc 0 6000K');
+    await t.clock.advance(2000);
+    const fading = await t.type('scene 0 store 3');
+    expect(fading.r.ok).toBe(false);
+    expect(fading.out).toEqual(['A fade is running. Store the scene once it has finished.']);
+    await t.clock.advance(20_000);
+    expect((await t.type('query 0 tc')).out).toEqual(['colour temperature 167 mirek (5988K)']);
   });
 
   it('explains RESET without the reset unlock, and resets nothing', async () => {
@@ -864,6 +899,7 @@ function fakeHost(results: RequestResult[], devices: DeviceView[] = []) {
       intent.kind === 'commands'
         ? { commands: [...intent.commands], notes: [] }
         : 'not built by this fake',
+    colourWaits: () => false,
     devices: () => devices,
     ceilingArc: () => 200,
     dtr: () => [220, undefined, undefined],

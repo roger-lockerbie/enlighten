@@ -2071,6 +2071,11 @@ export class Governor {
     return this.maxMeasure(this.shadow, u.id, at, to) > arcToFraction(this.ceiling) + 1e-9;
   }
 
+  /** True when nothing waits in this gear: an ACTIVATE reached it and no colour was loaded since. */
+  temporaryClear(n: number): boolean {
+    return this.tempClear.get(n) === true;
+  }
+
   /** Gear facts as a person would see them: for the UI and the tests. */
   colourFacts(n: number): ColourFacts | undefined {
     return this.info.get(n)?.colour;

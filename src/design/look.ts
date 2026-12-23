@@ -46,8 +46,11 @@ export interface SlotEntry {
 export type Drive = 'tc' | 'rgbwaf' | 'level';
 
 const NO_CHANGE: Channels = [255, 255, 255, 255, 255, 255];
-/** A colour temperature of MASK: activating it changes nothing. */
+/** A colour temperature of MASK: the colour temperature itself does not change. */
 const TC_MASK = 0xffff;
+
+/** The side of gear with both whites and colours that is lit: its "no change" keeps that side. */
+export type Side = 'tc' | 'rgbwaf';
 
 /**
  * Why a look cannot go to a driver, or undefined when it can. A driver driven by colour temperature
@@ -61,10 +64,15 @@ export function lookFits(look: Look, drive: Drive, channels = false): string | u
     : 'This look has RGBWAF channel levels, and the driver does not take them.';
 }
 
-/** A temporary colour that changes nothing when it is activated or stored. */
-function noChange(address: Address, drive: Drive): Command[] {
-  if (drive === 'tc') return tcCommands(address, TC_MASK, false);
-  if (drive === 'rgbwaf') return rgbwafCommands(address, NO_CHANGE, false);
+/**
+ * A temporary colour that changes nothing when it is activated or stored. On gear with whites and
+ * colours (the DA5-L in C5) a "no change" of one side takes the gear to that side, so it has to be
+ * the side that is lit: `lit` says which (da5-l.md, second bench session).
+ */
+function noChange(address: Address, drive: Drive, lit?: Side): Command[] {
+  const side = drive === 'level' ? undefined : (lit ?? drive);
+  if (side === 'tc') return tcCommands(address, TC_MASK, false);
+  if (side === 'rgbwaf') return rgbwafCommands(address, NO_CHANGE, false);
   return [];
 }
 
@@ -75,19 +83,25 @@ function noChange(address: Address, drive: Drive): Command[] {
  * expects a reply. After it, in the same transaction, the temporary colour is set to "no change",
  * so no level command from anywhere can come between and bring the stored colour in.
  */
-export function storeCommands(address: Address, slot: number, look: Look, drive: Drive): Command[] {
+export function storeCommands(
+  address: Address,
+  slot: number,
+  look: Look,
+  drive: Drive,
+  lit?: Side,
+): Command[] {
   const colour =
     look.colour.kind === 'tc'
       ? tcCommands(address, look.colour.mirek, false)
       : look.colour.kind === 'rgbwaf'
         ? rgbwafCommands(address, look.colour.channels, false)
-        : noChange(address, drive);
+        : noChange(address, drive, lit);
   return [
     ...colour,
     { id: 'DTR0', value: look.arc },
     { id: 'SET_SCENE', address, value: slot },
     { id: 'QUERY_SCENE_LEVEL', address, value: slot },
-    ...noChange(address, drive),
+    ...noChange(address, drive, lit),
   ];
 }
 

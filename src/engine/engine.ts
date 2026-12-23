@@ -73,7 +73,7 @@ import {
 } from './console.ts';
 import { readFacts, takes, type DriverFacts } from './inventory.ts';
 import { Router } from './router.ts';
-import { send, StepError, toSubmitted, txOf } from './submit.ts';
+import { ask, send, StepError, toSubmitted, txOf } from './submit.ts';
 import { lookFits, type Edit, type Look } from '../design/look.ts';
 import { planSequence, rowCommands, type Plan, type PlanRow } from '../design/plan.ts';
 import { planEffect, type EffectDef } from '../design/effects.ts';
@@ -954,27 +954,36 @@ export class Engine {
       if (job.aborted) return;
       conn.profiles.set(n, await applySafetyProfile(n, conn.governor, submit));
       this.emit();
+      if (connecting) await this.offIfLit(n, submit);
     }
     for (const n of found) {
       if (job.aborted) return;
       conn.facts.set(n, await readFacts(n, conn.governor, submit));
       this.emit();
     }
-    if (!connecting) return;
-    // A driver found lit on a new hardware connection is switched off. The server leaves every
-    // driver off when a client goes, so one that is lit was lit by something else: power applied at
-    // factory settings, or a change of light type, which left tape B at full until the profile
-    // lowered it (second bench session, S12-G11). A comfort step, so a refusal is passed over. A
-    // scan asked for later never does this.
-    for (const n of found) {
-      if (job.aborted) return;
-      const level = conn.facts.get(n)?.level;
-      if (level === undefined || level === 0 || level === 255) continue;
-      try {
-        await send(submit, [{ id: 'OFF', address: short(n) }], 'profile', 'off: lit on connecting');
-      } catch (e) {
-        if (!(e instanceof StepError)) throw e;
-      }
+  }
+
+  /**
+   * A driver found lit on a new hardware connection is switched off, straight after its safety
+   * profile and before a person has had time to set it. A new connection starts from nothing: the
+   * app does not know what lit the driver. It may be power applied at factory settings, a change of
+   * light type, which left tape B at full (second bench session, S12-G11), or this app before a
+   * change of target. A comfort step, so a refusal or a silent driver is passed over. A scan asked
+   * for later never does this.
+   */
+  private async offIfLit(n: number, submit: Submit): Promise<void> {
+    const a = short(n);
+    try {
+      const level = await ask(
+        submit,
+        [{ id: 'QUERY_ACTUAL_LEVEL', address: a }],
+        'profile',
+        'level',
+      );
+      if (level === undefined || level === 0) return;
+      await send(submit, [{ id: 'OFF', address: a }], 'profile', 'off: lit on connecting');
+    } catch (e) {
+      if (!(e instanceof StepError)) throw e;
     }
   }
 
@@ -1812,6 +1821,13 @@ export class Engine {
   }
 
   /** The engine as the console's executor sees it, for one job. */
+  /** True when a temporary colour may be loaded in a driver and not yet activated. */
+  private colourWaits(n: number): boolean {
+    if (this.target !== 'simulator') return this.hwConn?.governor.temporaryClear(n) !== true;
+    const gear = this.sim.byShortAddress(n)?.gear;
+    return gear !== undefined && gear.snapshot().temp.type !== 'none';
+  }
+
   private consoleHost(job: Job): ConsoleHost {
     const stopped = () => job.aborted;
     return {
@@ -1821,6 +1837,7 @@ export class Engine {
       },
       compile: (intent) => this.compile(intent),
       devices: () => this.deviceViews(),
+      colourWaits: (n) => this.colourWaits(n),
       ceilingArc: () => this.ceiling,
       dtr: () => this.dtrView(),
       target: () => this.target,
@@ -2285,7 +2302,15 @@ export class Engine {
     const unfit = lookFits(look, drive, takes(facts, 'rgbwaf'));
     if (unfit !== undefined) return no(unfit);
     return this.sceneJob(`Look "${look.name}" to A${String(address)}`, (_conn, submit) =>
-      writeSlot(submit, source, address, slot, look, drive),
+      writeSlot(
+        submit,
+        source,
+        address,
+        slot,
+        look,
+        drive,
+        drive === 'tc' && takes(facts, 'rgbwaf'),
+      ),
     );
   }
 

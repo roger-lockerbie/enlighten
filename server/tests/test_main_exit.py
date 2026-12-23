@@ -25,6 +25,31 @@ def test_a_real_run_leaves_without_teardown(monkeypatch, tmp_path):
     assert codes == [2]
 
 
+def test_a_real_run_leaves_the_same_way_after_an_error(monkeypatch):
+    codes: list[int] = []
+
+    def fake_exit(code: int) -> None:
+        codes.append(code)
+        raise Left
+
+    async def broken(args):
+        raise RuntimeError("the run failed")
+
+    monkeypatch.setattr(entry.os, "_exit", fake_exit)
+    monkeypatch.setattr(entry, "run", broken)
+    with pytest.raises(Left):
+        entry.main([])
+    assert codes == [1]
+
+
+def test_a_line_to_a_terminal_that_has_gone_is_passed_over(monkeypatch):
+    def gone(*args, **kwargs):
+        raise OSError("the terminal has gone")
+
+    monkeypatch.setattr("builtins.print", gone)
+    entry.say("still stopping")
+
+
 def test_a_demo_run_returns_as_before(monkeypatch, tmp_path):
     def fake_exit(code: int) -> None:
         raise AssertionError("a demo run must not skip the teardown")
