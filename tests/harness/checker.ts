@@ -123,6 +123,8 @@ export class TraceRecorder {
   private began = 0;
   private readonly set = new Set<string>();
   private reloaded = false;
+  /** Units with a colour loaded that no level or ACTIVATE has brought in yet. */
+  private readonly loaded = new Set<string>();
   /** The lights the change under way has reached. */
   private readonly reached = new Set<string>();
   private readonly open = new Map<string, Open>();
@@ -164,6 +166,7 @@ export class TraceRecorder {
     const same = from?.tx !== undefined && from.tx === this.from?.tx && from.by === this.from.by;
     if (LOADS.test(cmd.id)) {
       if (same && units.some((u) => this.set.has(`colour ${u.id}`))) this.reloaded = true;
+      units.forEach((u) => this.loaded.add(u.id));
       return;
     }
     const parts = [
@@ -171,7 +174,11 @@ export class TraceRecorder {
       ...(COLOUR.has(cmd.id) ? ['colour'] : []),
     ];
     if (parts.length === 0 || units.length === 0) return;
-    const keys = units.flatMap((u) => parts.map((p) => `${p} ${u.id}`));
+    // A level brings a loaded colour in with it, so it sets both.
+    const keys = units.flatMap((u) => [
+      ...parts.map((p) => `${p} ${u.id}`),
+      ...(this.loaded.delete(u.id) ? [`colour ${u.id}`] : []),
+    ]);
     if (!same || this.reloaded || keys.some((k) => this.set.has(k))) {
       this.set.clear();
       this.reached.clear();

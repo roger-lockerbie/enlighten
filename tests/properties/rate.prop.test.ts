@@ -12,7 +12,7 @@ import { broadcast, group, short, type Address } from '../../src/dali/address.ts
 import type { Command } from '../../src/dali/codec.ts';
 import { framesForAll, rgbwafCommands, tcCommands } from '../../src/dali/sequences.ts';
 import type { Source, Target } from '../../src/safety/types.ts';
-import { benchB, da5l } from '../../src/sim/profile.ts';
+import { benchB, da5l, DEFAULT_OUTPUTS_5C } from '../../src/sim/profile.ts';
 import { Rig } from '../../src/sim/rig.ts';
 import { Simulator } from '../../src/sim/simulator.ts';
 import { makeBench, type Bench } from '../harness/bench.ts';
@@ -74,6 +74,12 @@ const other: fc.Arbitrary<Command[]> = fc.oneof(
   everyone.map((a) => [c('DAPC', a, 215), c('OFF', a), c('DAPC', a, 215)]),
   everyone.map((a) => [c('OFF', a), c('DAPC', a, 215)]),
   fc.constant<Command[]>([...red, ...blue, ...red]),
+  // A colour that comes in with a level, and another straight after it.
+  fc.constant<Command[]>([
+    ...rgbwafCommands(B, [0, 254, 0, 255, 255, 255], false),
+    c('DAPC', B, 215),
+    ...rgbwafCommands(B, [0, 0, 0, 255, 255, 255]),
+  ]),
   fc
     .tuple(everyone, fc.integer({ min: 0, max: 3 }))
     .map(([a, v]) => [c('DTR0', undefined, v), c('SET_FADE_TIME', a)]),
@@ -88,12 +94,18 @@ const other: fc.Arbitrary<Command[]> = fc.oneof(
 const flash = fc.oneof(up, down, other);
 const SOURCES: Source[] = ['ui', 'console', 'script', 'sequence', 'effect', 'switch', 'import'];
 /** Up and down in turn for the most part, close together, and often as fast as the bus goes. */
-const flashes = (gap: fc.Arbitrary<number>, max = 24): fc.Arbitrary<Step[]> =>
+const flashes = (
+  gap: fc.Arbitrary<number>,
+  max = 24,
+  ups = up,
+  downs = down,
+  others = other,
+): fc.Arbitrary<Step[]> =>
   fc
     .array(
       fc.oneof(
-        { weight: 3, arbitrary: fc.tuple(up, down) },
-        { weight: 1, arbitrary: fc.tuple(other) },
+        { weight: 3, arbitrary: fc.tuple(ups, downs) },
+        { weight: 1, arbitrary: fc.tuple(others) },
       ),
       { minLength: 6, maxLength: max },
     )
@@ -162,6 +174,79 @@ describe('P-rate: flashing as fast as the bus goes', () => {
         );
         // The streams do meet the limit. The slow transport hardly can.
         if (!hasseb) expect(refused).toBeGreaterThan(RUNS);
+      },
+      timeout(RUNS),
+    );
+});
+
+/** Tape B in 5C: five plain dimmers that are one light, in group 15, with scenes to flash between. */
+const FIVE = [1, 2, 3, 4, 5];
+function setUpFive(sim: Simulator): number {
+  const r = new Rig(sim, 0);
+  const scenes = [
+    [0, 0, 0, 0, 0],
+    [0, 0, 0, 215, 0],
+    [0, 0, 0, 0, 90],
+    [215, 0, 0, 0, 0],
+  ];
+  for (const [i, n] of FIVE.entries()) {
+    r.to('ADD_TO_GROUP', n, 15);
+    r.to('ADD_TO_GROUP', n, 0);
+    for (const [k, s] of scenes.entries()) r.set('SET_SCENE', n, s[i] ?? 0, k);
+  }
+  r.to('ADD_TO_GROUP', 0, 0);
+  for (const k of [0, 1, 2, 3]) r.set('SET_SCENE', 0, k === 0 ? 0 : 200, k);
+  return r.t + 100;
+}
+const output = fc.constantFrom(...FIVE);
+const mix = (levels: readonly number[]): Command[] =>
+  levels.map((v, i) => c('DAPC', short(1 + i), v));
+const wide = fc.constantFrom<Address>(group(15), group(15), group(0), broadcast);
+const fiveUp: fc.Arbitrary<Command[]> = fc.oneof(
+  output.map((n) => mix(FIVE.map((x) => (x === n ? 215 : 0)))),
+  output.map((n) => [c('DAPC', short(n), 215)]),
+  fc.tuple(wide, fc.integer({ min: 1, max: 3 })).map(([a, k]) => [c('GO_TO_SCENE', a, k)]),
+  wide.map((a) => [c('DAPC', a, 120)]),
+);
+const fiveDown: fc.Arbitrary<Command[]> = fc.oneof(
+  fc.constant(mix([0, 0, 0, 0, 0])),
+  output.map((n) => [c('OFF', short(n))]),
+  wide.map((a) => [c('GO_TO_SCENE', a, 0)]),
+  wide.map((a) => [c('OFF', a)]),
+);
+/** The same output twice in one transaction, and fades set on the way. */
+const fiveOther: fc.Arbitrary<Command[]> = fc.oneof(
+  output.map((n) => [c('DAPC', short(n), 215), c('OFF', short(n)), c('DAPC', short(n), 215)]),
+  fc
+    .integer({ min: 0, max: 3 })
+    .map((v) => [c('DTR0', undefined, v), c('SET_FADE_TIME', group(15))]),
+);
+
+describe('P-rate: tape B in 5C', () => {
+  for (const [name, target] of [
+    ['on the simulator', 'simulator'],
+    ['on hardware', 'hardware'],
+  ] as [string, Target][])
+    it(
+      `counts the five outputs as one light, and never passes three flashes a second ${name}`,
+      async () => {
+        let refused = 0;
+        await fc.assert(
+          fc.asyncProperty(flashes(soon, 24, fiveUp, fiveDown, fiveOther), async (stream) => {
+            const sim = Simulator.bench({ tapeB: '5C' });
+            const start = setUpFive(sim);
+            const b = makeBench({ sim, target, start });
+            b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+            await b.ready();
+            const n = counted(b);
+            const { rec } = await play(b, stream);
+            expect(rateProblems(rec)).toEqual([]);
+            expect(b.sink.unapproved).toBe(false);
+            refused += n.refused;
+          }),
+          { numRuns: RUNS },
+        );
+        expect(refused).toBeGreaterThan(RUNS / 2);
       },
       timeout(RUNS),
     );

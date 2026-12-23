@@ -196,6 +196,18 @@ describe('what counts as one change', () => {
     expect(got.get('B red')).toBe(2);
   });
 
+  it('a level brings in a colour that was loaded, so a colour after it is another change', () => {
+    const b = short(1);
+    const red = rgbwafCommands(b, [254, 0, 0, 0, 0, 255], false);
+    const blue = rgbwafCommands(b, [0, 0, 254, 0, 0, 255], true);
+    // Red comes in with the level and blue replaces it: red came and went.
+    expect(count([[...red, c('DAPC', b, 200), ...blue]]).get('B red')).toBe(2);
+    // Loaded in the transaction before, it comes in with the level all the same.
+    expect(count([red, [c('DAPC', b, 200), ...blue]]).get('B red')).toBe(2);
+    // With nothing loaded before the level, a level and then a colour is one change.
+    expect(count([[c('DAPC', b, 200), ...blue]]).get('B red')).toBe(0);
+  });
+
   it('each light a group or a broadcast reaches is counted, and the room once', () => {
     const got = count([[c('DAPC', broadcast, 200)], [c('OFF', broadcast)]]);
     expect(got.get('A brightness')).toBe(2);

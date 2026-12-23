@@ -199,6 +199,8 @@ export class FlashCount {
   private changeAt = 0;
   /** Another colour was loaded after one was shown, so the next command starts a new change. */
   private reloaded = false;
+  /** Gear that may have a colour loaded and not shown: its next level brings that in as well. */
+  private readonly waiting = new Set<string>();
 
   constructor(lightOf: (u: SimUnit) => string) {
     this.lightOf = lightOf;
@@ -213,6 +215,7 @@ export class FlashCount {
     for (const k of this.begun) c.begun.add(k);
     c.changeAt = this.changeAt;
     c.reloaded = this.reloaded;
+    for (const k of this.waiting) c.waiting.add(k);
     return c;
   }
 
@@ -224,6 +227,7 @@ export class FlashCount {
     const same = tx !== undefined && tx === this.tx;
     if (LOADS_TEMPORARY.has(cmd.id)) {
       if (same && r.units.some((u) => this.touched.has(`${u.id} colour`))) this.reloaded = true;
+      for (const u of r.units) this.waiting.add(u.id);
       return;
     }
     if (!LIGHT_CHANGING.has(cmd.id) || (r.units.length === 0 && r.unsure.length === 0)) return;
@@ -233,8 +237,9 @@ export class FlashCount {
         ? ['colour', 'level']
         : ['level'];
     const keys = [...r.units.map((u) => u.id), ...r.unsure].flatMap((x) =>
-      parts.map((p) => `${x} ${p}`),
+      [...parts, ...(this.waiting.has(x) ? ['colour'] : [])].map((p) => `${x} ${p}`),
     );
+    for (const u of r.units) this.waiting.delete(u.id);
     if (!same || this.reloaded || keys.some((k) => this.touched.has(k))) {
       this.touched.clear();
       this.reloaded = false;
