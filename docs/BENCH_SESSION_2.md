@@ -147,7 +147,7 @@ off 1
 **3d. The same at a lower PWM frequency (optional, 10 minutes more).** PWM frequency is how fast the driver switches its outputs. Both drivers should be at FA (16 kHz). Skydance says of a sister driver that a higher frequency gives a lower output current, so a tape that will not light at the bottom at FA may light at F2 (2 kHz). Do this if a tape was dark or uneven at level 1 or 43, or if you want the comparison anyway.
 
 1. Note what PWM setting driver A shows now.
-2. Type `off 0`, then change driver A to F2 with its buttons, as the Skydance manual describes. Note whether the tape does anything when the setting changes.
+2. Type `off 0`, then change driver A to F2 with its buttons: hold both for about two seconds (the display shows the light type, C2), press both again (it shows the frequency, FA), press up or down until it shows F2, then leave it alone until the display goes back to the address. Note whether the tape does anything when the setting changes.
 3. Type `query 0 max`. If it says 254, the change put the driver back to its factory settings: stop the server, start it again and wait for 2/2 verified before going on.
 4. Run the lines of 3a again.
 5. Put driver A back to FA, and check `query 0 max` once more.

@@ -39,7 +39,7 @@ The Linear Lux PDF is Skydance's own Ver 1.0.2 manual with no rebranding, and th
 
 ### Light types
 
-Set from the two buttons (hold both for 2 s). Nothing in either manual suggests the light type or the PWM frequency can be changed over DALI.
+Set from the two buttons (hold both for 2 s). On the bench units (owner, 2026-12-24): holding both buttons for about two seconds shows the light type, and up or down changes it. Pressing both again shows the PWM frequency, and up or down changes it. A single button press at rest enters the address setting. A change is stored by leaving the buttons alone until the display returns to the address. Changing the PWM frequency kept the stored DALI settings (MAX LEVEL read the same before and after). Nothing in either manual suggests the light type or the PWM frequency can be changed over DALI.
 
 | Code | Manual name            | Manual's DALI term | Addresses                                |
 | ---- | ---------------------- | ------------------ | ---------------------------------------- |
