@@ -163,7 +163,7 @@ describe('typed console lines', () => {
     await t.settle();
     await t.type('level 0 100');
     const s = await t.type('scene 0 store 3');
-    expect(s.out).toEqual(['A0 scene 3 holds 100 (1.5%), read back']);
+    expect(s.out).toEqual(['A0 scene 3 holds 100 (1.5%), read back, with the colour that is lit']);
     const l = await t.type('scene 0 list');
     expect(l.out).toHaveLength(16);
     expect(l.out[3]).toBe('scene  3: 100 (1.5%)');
@@ -572,7 +572,6 @@ describe('explain (ADR 0023)', () => {
       'fade 0 4s',
       'fade 0 rate 7',
       'fade 1',
-      'scene 0 store 3 90',
       'scene 0 recall 3',
       'scene 0 remove 3',
       'scene 1 list',
@@ -632,18 +631,70 @@ describe('explain (ADR 0023)', () => {
     expect(out[3]).toBe('2 commands, 2 frames on the bus. Nothing was sent.');
   });
 
-  it('says what it cannot know: the level a scene store would read', async () => {
+  it('says what it cannot know: the level and the colour a scene store would read', async () => {
     const t = setup();
     await t.settle();
     const { r, out } = await t.type('explain scene 0 store 5');
     expect(r.ok).toBe(true);
     expect(rows(out)).toEqual([
       'query-actual-level 0',
+      `${nameOf('DT8_QUERY_COLOUR_STATUS')} 0`,
       'dtr0 0',
       'set-scene 0 5',
       'query-scene-level 0 5',
     ]);
     expect(out).toContain('DTR0 then carries the level that was read. It is shown as 0 here.');
+    expect(out).toContain(
+      'The colour that is lit is then read and handed over before the store. It is not known here.',
+    );
+    // With the level given, the colour is still read.
+    const given = await t.type('explain scene 0 store 5 90');
+    expect(rows(given.out)).toEqual([
+      `${nameOf('DT8_QUERY_COLOUR_STATUS')} 0`,
+      'dtr0 90',
+      'set-scene 0 5',
+      'query-scene-level 0 5',
+    ]);
+  });
+
+  it('a scene stored from the console keeps the colour that is lit (S12-G4)', async () => {
+    const t = setup();
+    await t.settle();
+    // Tape A: colour temperature.
+    await t.type('tc 0 2700K 10%');
+    await t.clock.advance(5000);
+    const from = t.simTransport.log.length;
+    const a = await t.type('scene 0 store 3');
+    expect(a.out).toEqual(['A0 scene 3 holds 170 (10.1%), read back, with the colour that is lit']);
+    const ids = t.heard(from).map((c) => c.id);
+    // The colour is loaded directly before the store, and activated after it so nothing waits.
+    expect(ids.slice(ids.indexOf('DT8_SET_TEMPORARY_TC'))).toEqual([
+      'DT8_SET_TEMPORARY_TC',
+      'DTR0',
+      'SET_SCENE',
+      'QUERY_SCENE_LEVEL',
+      'ENABLE_DEVICE_TYPE',
+      'DT8_ACTIVATE',
+    ]);
+    await t.clock.advance(5000);
+    await t.type('tc 0 6000K');
+    await t.clock.advance(5000);
+    expect((await t.type('scene 0 recall 3')).r.ok).toBe(true);
+    await t.clock.advance(5000);
+    expect((await t.type('query 0 tc')).out).toEqual(['colour temperature 370 mirek (2703K)']);
+    // Tape B on its colours: the channel levels are read and handed over.
+    await t.type('tc 1 4000K 10%');
+    await t.clock.advance(5000);
+    await t.type('rgb 1 200 10 0');
+    await t.clock.advance(5000);
+    const b = await t.type('scene 1 store 4');
+    expect(b.out).toEqual(['A1 scene 4 holds 170 (10.1%), read back, with the colour that is lit']);
+    await t.clock.advance(5000);
+    await t.type('tc 1 4000K');
+    await t.clock.advance(5000);
+    expect((await t.type('scene 1 recall 4')).r.ok).toBe(true);
+    await t.clock.advance(5000);
+    expect((await t.type('query-colour-status 1')).out).toEqual(['colour status 128 [0x80]']);
   });
 
   it('explains RESET without the reset unlock, and resets nothing', async () => {

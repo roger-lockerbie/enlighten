@@ -855,6 +855,29 @@ describe('small changes and colour on hardware', () => {
     tell(h, c('DAPC', A, 102), undefined, 1000);
     expect(h.judge(tx([c('DAPC', A, 100)]), 1150).kind).toBe('refuse');
   });
+  it('counts a colour load of "no change" and its ACTIVATE as a hard step each time (S12-G2)', () => {
+    // On the bench a Tc of 65535 and ACTIVATE took driver B from red to its whites, and RGB levels
+    // of 255 and ACTIVATE took it back. So neither is "nothing": each is a change of light.
+    const masked = [
+      tcCommands(B, 0xffff),
+      rgbwafCommands(B, [255, 255, 255, 255, 255, 255]),
+    ] as const;
+    for (const first of masked)
+      for (const second of masked) {
+        const g = hw();
+        // Colour temperature beside three RGB channels, as the DA5-L reports in C5.
+        expect(scanInto(g, 1, { types: [6, 8], colour: 0x62, level: 170 }).ok).toBe(true);
+        g.markInventoryFresh(false);
+        const rb = { max: 220, min: 85, powerOn: 0, systemFailure: 255, linear: false };
+        expect(g.markVerified(1, rb).ok).toBe(true);
+        expect(reason(g.judge(tx(first), 1000))).toBe('');
+        for (const cmd of first) tell(g, cmd, undefined, 1000);
+        // Back again half a second later: refused, and still refused inside the 2 s of a hard step.
+        expect(g.judge(tx(second), 1500).kind).toBe('refuse');
+        expect(reason(g.judge(tx(second), 2600))).toMatch(/hard step in 2 s/);
+        expect(reason(g.judge(tx(second), 4000))).toBe('');
+      }
+  });
   it('reads an unknown colour as every channel full, with the facts the gear reported', () => {
     const g = hw();
     // Three RGBWAF channels and no Tc.

@@ -746,28 +746,34 @@ export class ConsoleExec {
       arc = 0;
     } else arc = c.arc ?? (await readLevel());
     if (arc === undefined) return false;
-    const storeIntent = (v: number): Intent => ({
+    let colour = await this.presentColour(a, p, many);
+    if (colour === undefined) return false;
+    // The colour goes in as the temporary colour, which SET SCENE stores with the level. The ACTIVATE
+    // at the end leaves nothing waiting in the gear: it is the colour already lit, so nothing moves.
+    const storeIntent = (v: number, col: readonly Command[]): Intent => ({
       kind: 'commands',
       commands: [
+        ...col,
         { id: 'DTR0', value: v },
         { id: 'SET_SCENE', address: a, value: c.n },
         { id: 'QUERY_SCENE_LEVEL', address: a, value: c.n },
+        ...(col.length > 0 ? [{ id: 'DT8_ACTIVATE', address: a }] : []),
       ],
       label: `scene store ${addressText(a)} ${String(c.n)}`,
     });
     // The present level is read again after a wait for the rate guard, so a level from before the
     // wait is never stored (DALI review S6-D9).
-    const r = await this.submit(
-      storeIntent(arc),
-      c.arc === undefined
-        ? async () => {
-            const v = await readLevel();
-            if (v === undefined) return undefined;
-            arc = v;
-            return storeIntent(v);
-          }
-        : undefined,
-    );
+    const given = c.arc;
+    const r = await this.submit(storeIntent(arc, colour), async () => {
+      // After a wait, the level and the colour are both read again.
+      const v = given ?? (await readLevel());
+      if (v === undefined) return undefined;
+      const col = await this.presentColour(a, p, many);
+      if (col === undefined) return undefined;
+      arc = v;
+      colour = col;
+      return storeIntent(v, col);
+    });
     if (!r.ok) return this.failed(r, p);
     if (this.dry) return true;
     const back = r.answers[0];
@@ -778,8 +784,66 @@ export class ConsoleExec {
       );
       return false;
     }
-    this.out('out', `${addressText(a)} scene ${String(c.n)} holds ${levelText(arc)}, read back`);
+    this.out(
+      'out',
+      `${addressText(a)} scene ${String(c.n)} holds ${levelText(arc)}, read back${colour.length > 0 ? ', with the colour that is lit' : ''}`,
+    );
     return true;
+  }
+
+  /**
+   * The colour that is lit, as a temporary colour load with no ACTIVATE, for SET SCENE to store. The
+   * DA5-L keeps a colour in a scene only when it is handed over this way, directly before the store
+   * (docs/research/da5-l.md, second bench session). Empty for gear with no colour, or where the gear
+   * reports no colour to keep. Undefined when the colour could not be read, with the reason said.
+   */
+  private async presentColour(
+    a: Address,
+    p: string,
+    many: boolean,
+  ): Promise<readonly Command[] | undefined> {
+    const f = this.facts(a)?.colour;
+    if (f === undefined || (!f.tc && f.channels === 0)) return [];
+    const what = `colour ${addressText(a)}`;
+    const status = await this.ask([{ id: 'DT8_QUERY_COLOUR_STATUS', address: a }], what, a, many);
+    if (status === undefined) return undefined;
+    if (this.dry) {
+      this.out(
+        'note',
+        `${p}The colour that is lit is then read and handed over before the store. It is not known here.`,
+      );
+      return [];
+    }
+    const st = status[0];
+    if (typeof st !== 'number') {
+      this.out('error', `${p}The driver did not say which colour is lit, so nothing was stored.`);
+      return undefined;
+    }
+    const unread = () => {
+      this.out('error', `${p}The driver did not say its colour, so nothing was stored.`);
+      return undefined;
+    };
+    if ((st & 0x20) !== 0 && f.tc) {
+      const ans = await this.ask(queryColourValueCommands(a, 2), what, a, many);
+      if (ans === undefined) return undefined;
+      const [, hi, lo] = ans;
+      if (typeof hi !== 'number' || typeof lo !== 'number') return unread();
+      const m = (hi << 8) | lo;
+      return m === 0xffff ? [] : tcCommands(a, m, false);
+    }
+    if ((st & 0x80) !== 0 && f.channels > 0) {
+      const mix: [number, number, number, number, number, number] = [255, 255, 255, 255, 255, 255];
+      for (let k = 0; k < Math.min(6, f.channels); k++) {
+        // Selectors 9 to 14 are the levels of channels R, G, B, W, A and F.
+        const ans = await this.ask(queryColourValueCommands(a, 9 + k), what, a, many);
+        if (ans === undefined) return undefined;
+        const v = ans[1];
+        if (typeof v !== 'number') return unread();
+        mix[k] = v;
+      }
+      return rgbwafCommands(a, mix, false);
+    }
+    return [];
   }
 
   private async query(a: Address, what: QueryWhat, many: boolean): Promise<boolean> {
