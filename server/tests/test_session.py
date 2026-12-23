@@ -208,7 +208,7 @@ def test_decodes_device_type_commands_after_enable_device_type(dist: Path) -> No
                 await ws.send(send(2, 0xC1, 0x08))
                 assert await recv(ws) == p.result(2, p.SENT)
                 await ws.send(send(3, 0x03, 0xF9, expect_reply=True))
-                assert await recv(ws) == p.result(3, p.REPLY, 5 << 5)
+                assert await recv(ws) == p.result(3, p.REPLY, 98)  # Colour temperature and three channels.
                 # The context is the frame just before: a second DT8 query needs its own ENABLE.
                 await ws.send(send(4, 0x03, 0xF9, expect_reply=True))
                 assert await recv(ws) == p.result(4, p.REFUSED)
@@ -509,5 +509,95 @@ def test_shutdown_closes_the_hasseb_for_good(dist: Path) -> None:
             assert s.hub.link.closed
             assert not s.hub.link.attached
             assert not s.hub.link.poll()
+
+    asyncio.run(go())
+
+
+def test_a_change_of_light_type_and_an_address_on_the_buttons_as_a_client_sees_them(dist: Path) -> None:
+    """Stage 12b: the frames the app's check of the light type rests on, before, during and after."""
+
+    async def go() -> None:
+        async with server(dist) as s, s.client() as ws:
+            await welcomed(ws)
+            seq = 0
+
+            async def tx(a: int, b: int, query: bool = False, twice: bool = False) -> int | str:
+                nonlocal seq
+                seq += 1
+                await ws.send(send(seq, a, b, query, twice))
+                got = await recv(ws)
+                assert got[:3] == bytes([p.RESULT, 0, seq])
+                names = {p.SENT: "sent", p.NO_REPLY: "none", p.FRAMING_ERROR: "framing"}
+                return got[4] if got[3] == p.REPLY else names[got[3]]
+
+            async def ask(a: int, b: int) -> int | str:
+                return await tx(a, b, query=True)
+
+            async def types(n: int) -> list[int | str]:
+                """As the app's scan reads them: 255 means several, read in turn up to 254."""
+                first = await ask(n << 1 | 1, 0x99)
+                if first != 255:
+                    return [first]
+                out = []
+                while (t := await ask(n << 1 | 1, 0xA7)) != 254:
+                    out.append(t)
+                return out
+
+            async def present() -> list[int]:
+                return [n for n in range(8) if await ask(n << 1 | 1, 0x91) == 255]
+
+            async def output(n: int) -> int | str:
+                """Memory bank 0, location 0x1A."""
+                await tx(0xC3, 0)
+                await tx(0xA3, 0x1A)
+                return await ask(n << 1 | 1, 0xC5)
+
+            missing = 0x96
+            assert await present() == [0, 1]
+            assert await types(0) == [6, 8]
+            assert await types(1) == [6, 8]
+            assert await ask(0xFF, missing) == "none"
+
+            # In 5C with no address: five gear answer at once, and nobody is at A1.
+            assert s.bus.buttons("light-type 5C") is not None
+            assert await present() == [0]
+            assert await ask(0xFF, missing) == "framing"
+
+            assert s.bus.buttons("address 1") is not None
+            assert await present() == [0, 1, 2, 3, 4, 5]
+            assert [await types(n) for n in range(1, 6)] == [[6]] * 5
+            assert [await output(n) for n in range(1, 6)] == [0, 1, 2, 3, 4]
+            assert await ask(0xFF, missing) == "none"
+            # Lit at full with no ceiling, until the app writes the profile again.
+            assert [await ask(n << 1 | 1, 0xA0) for n in range(1, 6)] == [254] * 5
+            assert [await ask(n << 1 | 1, 0xA1) for n in range(1, 6)] == [254] * 5
+            # Colour commands get no answer.
+            await tx(0xC1, 8)
+            assert await ask(0x03, 0xF9) == "none"
+
+            # Five outputs in a group: one frame sets them all, by level and by scene.
+            for n, level in zip(range(1, 6), (10, 20, 30, 40, 50)):
+                await tx(n << 1 | 1, 0x62, twice=True)  # ADD TO GROUP 2
+                await tx(0xA3, level)
+                await tx(n << 1 | 1, 0x43, twice=True)  # SET SCENE 3
+            await tx(0x84, 100)  # DAPC to group 2
+            assert [g.level for g in s.bus.gear] == [0, 100, 100, 100, 100, 100]
+            await tx(0x85, 0x13)  # GO TO SCENE 3 to group 2
+            assert [g.level for g in s.bus.gear] == [0, 10, 20, 30, 40, 50]
+            await tx(0x85, 0x00)  # OFF to group 2
+            assert [g.level for g in s.bus.gear] == [0] * 6
+
+            # Back to C5: one gear with no address, on its colours, with no trace of the group.
+            assert s.bus.buttons("light-type C5") is not None
+            assert await present() == [0]
+            assert await ask(0xFF, missing) == 255
+            assert s.bus.buttons("address 1") is not None
+            assert await present() == [0, 1]
+            assert await types(1) == [6, 8]
+            await tx(0xC1, 8)
+            assert await ask(0x03, 0xF8) == 0x80  # QUERY COLOUR STATUS: the channels are lit.
+            assert await ask(0x03, 0xC0) == 0
+
+        assert s.bus.gear[1].level == 0
 
     asyncio.run(go())
