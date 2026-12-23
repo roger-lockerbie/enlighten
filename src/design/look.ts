@@ -81,8 +81,10 @@ function noChange(address: Address, drive: Drive, lit?: Side, channels = 6): Com
  * SET SCENE stores with the level. A look with no colour stores "no change" on colour gear, so
  * nothing left over from before is stored by accident. QUERY SCENE LEVEL is the one frame that
  * expects a reply. After it, in the same transaction, the temporary colour is set to "no change",
- * so no level command from anywhere can come between and bring the stored colour in. `channels` is
- * how many RGBWAF channels the driver reports.
+ * so no level command from anywhere can come between and bring the stored colour in. On gear with
+ * whites and colours that is then activated, which clears it: left waiting, it would take the gear to
+ * its whites at the first level after a scene of a colour was recalled. `channels` is how many RGBWAF
+ * channels the driver reports.
  */
 export function storeCommands(
   address: Address,
@@ -104,6 +106,7 @@ export function storeCommands(
     { id: 'SET_SCENE', address, value: slot },
     { id: 'QUERY_SCENE_LEVEL', address, value: slot },
     ...noChange(address, drive, lit, channels),
+    ...(lit === undefined ? [] : [{ id: 'DT8_ACTIVATE' as const, address }]),
   ];
 }
 

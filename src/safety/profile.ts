@@ -270,16 +270,17 @@ export async function applySafetyProfile(
     // stored as its failure colour too. Whether a store clears the temporary colour is not known.
     const noChange =
       types.includes(8) && colour?.tc === true ? tcCommands(a, NO_CHANGE_MIREK, false) : [];
+    // If that store leaves the "no change" of the whites loaded, the next level command would take
+    // lit colours to the whites. A "no change" of the colours is left in its place (Stage 12 DALI
+    // review). Where the side could not be read, nothing more is sent.
+    const lit = side === undefined ? 0 : side & 0xa0;
     await send(
       submit,
       [...noChange, { id: 'DTR0', value: 255 }, q('SET_SYSTEM_FAILURE_LEVEL', a)],
       src,
       'SYSTEM FAILURE LEVEL',
     );
-    // If that store leaves the "no change" of the whites loaded, the next level command would take
-    // lit colours to the whites. A "no change" of the colours is left in its place (Stage 12 DALI
-    // review). Where the side could not be read, nothing more is sent.
-    if (side !== undefined && (side & 0x80) !== 0 && (side & 0x20) === 0)
+    if (lit === 0x80)
       await send(
         submit,
         rgbwafCommands(a, [255, 255, 255, 255, 255, 255], false, colour?.channels),
@@ -322,6 +323,15 @@ export async function applySafetyProfile(
     });
     if (!marked.ok)
       return { address: n, verified: false, reason: marked.reason, mismatches, unconfirmed };
+    // The "no change" is of the side that is lit, so activating it changes nothing and clears it. Left
+    // waiting, it would take the gear back to that side at the first level after a scene of the other
+    // was recalled. The profile stands whether or not it goes.
+    if (lit === 0x20 || lit === 0x80)
+      await submit({
+        frames: framesForAll([q('DT8_ACTIVATE', a)]),
+        source: src,
+        label: 'clear the waiting colour',
+      });
     return { address: n, verified: true, mismatches, unconfirmed };
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));

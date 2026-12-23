@@ -64,6 +64,42 @@ describe('scene slots', () => {
     expect(b.sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(150);
   });
 
+  it('a scene of a colour recalled over the whites keeps its colour at the next level', async () => {
+    const b = await ready();
+    const side = () => b.sim.unit('B')?.gear.colourAt(b.clock.now()).active;
+    const level = (arc: number) =>
+      b.drive(b.engine.request({ kind: 'level', address: 1, arc }, 'ui'));
+    const recall = async (slot: number) => {
+      expect(await b.drive(b.engine.sceneRecall(short(1), slot, undefined, 'ui'))).toEqual({
+        ok: true,
+      });
+      await b.clock.advance(3000);
+    };
+    const white = b.engine.request({ kind: 'apply', address: 1, arc: 150, mirek: 300 }, 'ui');
+    await b.drive(white);
+    // Written while the whites are lit, which left a "no change" of the whites behind.
+    await b.drive(b.engine.sceneWrite(1, 4, rose, 'ui'));
+    await recall(4);
+    expect(side()).toBe('rgbwaf');
+    await level(120);
+    await b.clock.advance(3000);
+    expect(side()).toBe('rgbwaf');
+    // The safety profile written on the whites leaves nothing waiting either.
+    await b.drive(b.engine.request({ kind: 'apply', address: 1, arc: 150, mirek: 300 }, 'ui'));
+    await b.drive(b.engine.reapplyProfile('ui'));
+    await b.clock.advance(3000);
+    await recall(4);
+    await level(120);
+    await b.clock.advance(3000);
+    expect(side()).toBe('rgbwaf');
+    // And the other way: a white scene recalled over the colours.
+    await b.drive(b.engine.sceneWrite(1, 5, warm, 'ui'));
+    await recall(5);
+    await level(110);
+    await b.clock.advance(3000);
+    expect(side()).toBe('tc');
+  });
+
   it('recalls a slot by address, and the stored colour comes with the level', async () => {
     const b = await ready();
     await b.drive(b.engine.sceneWrite(0, 2, warm, 'ui'));
