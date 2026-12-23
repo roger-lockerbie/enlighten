@@ -25,3 +25,4 @@ test-results-manual/
 as-shipped*.json
 fade-bench*.json
 pace-bench*.json
+bench-5c*.json

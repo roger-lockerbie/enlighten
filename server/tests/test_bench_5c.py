@@ -129,6 +129,31 @@ def test_no_level_passes_the_cap_and_changes_are_two_seconds_apart():
         last = t
 
 
+def test_the_outputs_that_rise_go_first_as_the_app_sends_them():
+    _, bus, tx = rig()
+    b = b5.Bench(tx, say=lambda _: None)
+    b.levels(b5.FIRST)
+    assert [a >> 1 for _, name, a, _ in bus.sent if name == "general.DAPC"] == [3, 5, 2]
+    bus.sent.clear()
+    b.levels(b5.SECOND)
+    # FIRST to SECOND: up 170, up 120, up 50, down 120, down 170.
+    assert [a >> 1 for _, name, a, _ in bus.sent if name == "general.DAPC"] == [1, 4, 2, 5, 3]
+
+
+def test_an_extended_fade_left_from_before_is_cleared():
+    _, bus, tx = rig()
+    for x in bus.gear:
+        x.extended_fade = 0x12
+    run(tx, NAMES[:1])
+    assert [x.extended_fade for x in bus.gear][1:] == [0] * 5
+
+
+def test_an_extended_fade_that_does_not_clear_ends_the_run():
+    _, bus, tx = rig(fail_on="general.QueryExtendedFadeTime")
+    with pytest.raises(fb.Stopped):
+        b5.prepare(tx, b5.Found(), say=lambda _: None)
+
+
 def test_it_stops_when_tape_b_is_in_c5():
     _, bus, tx = rig("C5")
     said: list[str] = []

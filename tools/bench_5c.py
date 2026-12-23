@@ -70,7 +70,7 @@ MIDDLE = (HALF, 0, HALF, 0, 0)
 Levels = tuple[int, int, int, int, int]
 Say = Callable[[str], None]
 TO_GROUP = (g.SetFadeTime, g.GoToScene)
-TO_OUTPUT = (g.SetFadeTime, g.SetScene, g.AddToGroup, g.RemoveFromGroup)
+TO_OUTPUT = (g.SetFadeTime, g.SetExtendedFadeTime, g.SetScene, g.AddToGroup, g.RemoveFromGroup)
 
 
 def _group(cmd: Command) -> int | None:
@@ -191,10 +191,11 @@ class Bench:
         began = self.tx.now()
         sent = 0
         try:
-            for n, was, to in zip(OUTPUTS, self.now, levels, strict=True):
-                if was != to:
-                    self.tx.send(g.DAPC(GearShort(n), to))
-                    sent += 1
+            # Outputs that rise go first, the largest rise before the rest, as the app sends them.
+            moves = [m for m in zip(OUTPUTS, self.now, levels, strict=True) if m[1] != m[2]]
+            for n, _, to in sorted(moves, key=lambda m: (m[1] - m[2], m[0])):
+                self.tx.send(g.DAPC(GearShort(n), to))
+                sent += 1
         finally:
             self.tx.one_change = False
         self.now = levels
@@ -307,6 +308,9 @@ def prepare(tx: Sender, found: Found, say: Say = print) -> None:
                          "Take it out in the app first")
     for n in OUTPUTS:
         a = GearShort(n)
+        left = _no_extended_fade(tx, n)
+        if left != 0 and _no_extended_fade(tx, n) != 0:
+            raise fb.Stopped(f"address {n}: an extended fade is set and did not clear, so no change would be instant")
         for slot in SLOTS:
             held = tx.send(g.QuerySceneLevel(a, slot))
             if not isinstance(held, int):
@@ -317,6 +321,13 @@ def prepare(tx: Sender, found: Found, say: Say = print) -> None:
             tx.send(g.AddToGroup(a, GROUP))
             if not _in_group(tx, n):
                 raise fb.Stopped(f"address {n} did not join group {GROUP}")
+
+
+def _no_extended_fade(tx: Sender, n: int) -> int | str:
+    """Clear the extended fade, which counts whenever the fade time is 0. Returns what it reads back."""
+    tx.send(g.DTR0(0))
+    tx.send(g.SetExtendedFadeTime(GearShort(n)))
+    return tx.send(g.QueryExtendedFadeTime(GearShort(n)))
 
 
 def _in_group(tx: Sender, n: int) -> bool:
@@ -345,7 +356,8 @@ def make_safe(tx: Sender, found: Found, say: Say = print) -> None:
             tx.send(g.DTR0(0))
             tx.send(g.SetFadeTime(a))
             fade = tx.send(g.QueryFadeTimeFadeRate(a))
-            if not (isinstance(fade, int) and fade >> 4 == 0):
+            left = _no_extended_fade(tx, n)
+            if not (isinstance(fade, int) and fade >> 4 == 0) or left != 0:
                 say(f"address {n}: A FADE IS STILL SET. Run this script again, or set it in the app.")
             for slot in SLOTS:
                 held = found.scenes.get((n, slot))
