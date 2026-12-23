@@ -295,6 +295,29 @@ The descriptor has a vendor usage page and no report ID, so Chrome would likely 
 
 Not measured: the gap between the two copies of a send-twice frame on the wire (checklist step 9), sniffing (step 10), and the bus supply current.
 
+## 9. The LEDs, from hasseb's manual and schematic
+
+Source: `instructions.pdf` (hasseb DALI Master Instructions Manual V2.4, 7 November 2019) and `schematics.pdf` (USB Dali Master, KiCad), both inside `dali2.zip` from https://hasseb.fi/dali/, read 2026-12-24.
+
+The manual lists four LEDs:
+
+| LED | Manual                          | Schematic                                                                          |
+| --- | ------------------------------- | ---------------------------------------------------------------------------------- |
+| PWR | On when the device is powered   | On the 5 V rail, which comes from USB. It does not show the 24 V supply or the bus |
+| ACT | Blinks at a one second interval | Driven by the microcontroller                                                      |
+| TX  | Shows transmitted data          | Driven by the microcontroller                                                      |
+| RX  | Shows received data             | Driven by the microcontroller                                                      |
+
+What follows from the two documents:
+
+- No LED shows the bus voltage or the 24 V supply directly. The bus supply is a separate regulator fed from the barrel jack, and the bus is isolated from the microcontroller by two optocouplers.
+- The microcontroller runs from USB. The manual says that without the external supply it is powered from USB and the bus is not powered. So switching or unplugging the 24 V supply does not restart the firmware. Only unplugging USB does.
+- ACT is a firmware blink, so it shows the firmware's timer is running. It does not show that the unit is answering.
+
+Seen on the bench, and not explained by the documents: in normal use three LEDs are lit, one of them blinking. On 2026-12-24 the unit stopped answering scans with one of the usual LEDs dark (PWR lit, ACT blinking). Switching the 24 V supply off and on did not help. Moving the USB plug to another port did. That fits the firmware lock-up in section 8, which also needed a replug, and it fits a fault in the USB port or dock. Which LED was dark (TX or RX) was not noted. Whether RX is lit steadily when the bus is powered and idle is a guess, not in the manual.
+
+Rule for the bench: if the hasseb stops answering, unplug and replug its USB first, then restart the server.
+
 ## Unknowns
 
 | Unknown                                                                 | Settled by                                  |
