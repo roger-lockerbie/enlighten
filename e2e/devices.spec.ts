@@ -49,6 +49,8 @@ test('a simulated driver is added at another address, kept across a reload, and 
 }) => {
   const w = await openApp(page);
   await goTo(page, 'Devices');
+  // Tape B takes 2 to 5 in 5C, so the first address offered is 6.
+  await expect(page.getByTestId('extra-address').locator('input')).toHaveValue('6');
   await enter(page, 'extra-address', '7');
   await page.getByTestId('extra-type').selectOption('C2');
   await page.getByTestId('extra-add').click();
@@ -58,6 +60,7 @@ test('a simulated driver is added at another address, kept across a reload, and 
     timeout: 60_000,
   });
   // The same address again is turned away on the page.
+  await enter(page, 'extra-address', '7');
   await page.getByTestId('extra-add').click();
   await expect(page.getByTestId('extras-message')).toHaveText(
     'A simulated driver is at address 7 already.',

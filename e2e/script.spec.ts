@@ -64,7 +64,7 @@ test('an import is shown with its errors and never runs, and an oversized one is
 }) => {
   const w = await openApp(page);
   await goTo(page, 'Scripts');
-  await importScript(page, 'level 0 50%\nunlock rate\nrepeat 2\noff 0');
+  await importScript(page, 'level 0 50%\nunlock expert\nrepeat 2\noff 0');
   await expect(page.getByTestId('script-message')).toContainText('Nothing has run.');
   await expect(page.getByTestId('script-name')).toHaveValue('my script');
   const parse = page.getByTestId('script-parse');

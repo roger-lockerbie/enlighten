@@ -32,8 +32,9 @@ test('exports the workspace, and imports it back after listing the changes', asy
   const file = await exported(page);
   expect(file).toMatchObject({
     format: 'enlighten-workspace',
-    version: 5,
+    version: 6,
     ceiling: 220,
+    tapeB: { lightType: 'C5', order: ['R', 'G', 'B', 'WW', 'CW'] },
     preferences: {
       playgroundMode: 'live',
       reducedMotion: 'system',
@@ -110,7 +111,7 @@ test('refuses oversized, malformed, foreign, newer and hostile files, and change
     ],
     ['{', 'not valid JSON'],
     ['{"format":"other"}', 'not an Enlighten workspace file'],
-    ['{"format":"enlighten-workspace","version":6}', 'newer version of the app'],
+    ['{"format":"enlighten-workspace","version":7}', 'newer version of the app'],
     ['{"format":"enlighten-workspace","version":1,"__proto__":{"ceiling":1}}', 'not allowed'],
     ['{"format":"enlighten-workspace","version":1,"bogus":[]}', 'unknown key "bogus"'],
     [

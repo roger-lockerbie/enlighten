@@ -45,9 +45,7 @@ test('breathe shows its cost, starts, runs and stops, and its settings are kept'
   const w = await openApp(page);
   // Levels first: an effect moves around where the light is.
   await enter(page, 'level-0-right', '150');
-  await page.waitForTimeout(2200);
   await enter(page, 'level-1-right', '150');
-  await page.waitForTimeout(2200);
   await goTo(page, 'Effects');
   await page.getByTestId('effect-breathe').click();
   await enter(page, 'param-depth', '10');
@@ -92,10 +90,8 @@ test('two-tone runs across a simulated driver beyond the bench', async ({ page }
   await expect(page.getByTestId('verified')).toHaveText('3/3 verified', { timeout: 60_000 });
   await goTo(page, 'Playground');
   await expect(page.getByTestId('panel-5')).toContainText('Presents as', { timeout: 60_000 });
-  await page.waitForTimeout(2500);
   for (const n of [0, 1, 5]) {
     await enter(page, `level-${String(n)}-right`, '150');
-    await page.waitForTimeout(2200);
   }
   await goTo(page, 'Effects');
   await page.getByTestId('effect-two-tone').click();

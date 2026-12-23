@@ -24,7 +24,9 @@ async function enter(page: Page, testid: string, value: string): Promise<void> {
 async function playground(page: Page): Promise<void> {
   await goTo(page, 'Playground');
   await expect(page.getByTestId('panel-0')).toContainText('Presents as colour temperature');
-  await expect(page.getByTestId('panel-1')).toContainText('Presents as RGBWAF');
+  await expect(page.getByTestId('panel-1')).toContainText(
+    'Presents as colour temperature (Tc) and as RGBWAF, 3 channels: red, green, blue',
+  );
 }
 
 test('in Hardware, level, colour temperature, colour and fade reach the bus', async ({ page }) => {
@@ -36,14 +38,13 @@ test('in Hardware, level, colour temperature, colour and fade reach the bus', as
   await playground(page);
   await expect(page.getByTestId('bench-preview')).toContainText('prediction');
 
-  // A colour driver takes a colour before it takes a level (ADR 0019).
+  // A level goes out at once, with no colour asked for first (ADR 0028).
   let from = s.lines.length;
   await enter(page, 'level-0-right', '160');
-  await expect(page.getByTestId('level-0-feedback')).toContainText(
-    'may hold a colour that is not activated, so set its colour before its level',
-    { timeout: 15_000 },
-  );
-  expect(s.bus(from)).not.toContain('general.DAPC');
+  await expect(page.getByTestId('level-0-feedback')).toContainText('Sent level 160.', {
+    timeout: 15_000,
+  });
+  await s.waitFor(() => s.bus(from).includes('general.DAPC'));
 
   from = s.lines.length;
   await enter(page, 'tc-0-left', '3000');
@@ -68,6 +69,7 @@ test('in Hardware, level, colour temperature, colour and fade reach the bus', as
   await s.waitFor(() => s.bus(from).includes('general.SetFadeTime'));
 
   from = s.lines.length;
+  await page.getByTestId('side-1').getByRole('button', { name: 'Colours' }).click();
   await page
     .getByTestId('colour-1')
     .getByRole('slider', { name: /Saturation/ })
@@ -88,7 +90,6 @@ test('in Both, lowering the ceiling turns lit gear down before the profile work'
   await page.goto(s.url);
   await connect(page, 'Both');
   await playground(page);
-  // The colour first, so the governor takes a level and the ceiling's hold (ADR 0019).
   await enter(page, 'tc-0-left', '3000');
   await expect(page.getByTestId('tc-0-feedback')).toContainText('Sent 333 mirek.', {
     timeout: 15_000,
@@ -97,7 +98,6 @@ test('in Both, lowering the ceiling turns lit gear down before the profile work'
   await expect(page.getByTestId('level-0-feedback')).toContainText('Sent level 200.', {
     timeout: 15_000,
   });
-  await page.waitForTimeout(2500);
 
   const from = s.lines.length;
   await page.getByTestId('ceiling').click();
@@ -121,7 +121,6 @@ test('a driver whose MAX LEVEL does not take is shown as a mismatch', async ({ p
   await page.goto(server.url);
   await page.getByRole('button', { name: 'Hardware', exact: true }).click();
   await expect(page.getByTestId('connection')).toHaveText(/Hardware: ready/);
-  await page.getByRole('button', { name: 'Yes, I can see them' }).click();
   await goTo(page, 'Devices');
   await expect(page.getByTestId('device-0').getByTestId('profile-status')).toHaveText('verified', {
     timeout: 60_000,
