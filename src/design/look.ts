@@ -84,7 +84,7 @@ function noChange(address: Address, drive: Drive, lit?: Side, channels = 6): Com
  * so no level command from anywhere can come between and bring the stored colour in. That is then
  * activated, which changes no light and clears it. Left waiting, it takes gear with whites and colours
  * back to the side that was lit at the first level after a scene of the other was recalled, and it is
- * the likely reason a stored look lost its colour on tape A (HW-09). `channels` is how many RGBWAF
+ * a possible reason a stored look lost its colour on tape A (HW-09). `channels` is how many RGBWAF
  * channels the driver reports.
  */
 export function storeCommands(

@@ -325,14 +325,18 @@ export async function applySafetyProfile(
       return { address: n, verified: false, reason: marked.reason, mismatches, unconfirmed };
     // The "no change" left waiting is of the side that is lit, or of the only side there is, so
     // activating it changes no light and clears it. Left waiting, it would take the gear back to that
-    // side at the first level after a scene of the other was recalled. The profile stands whether or
-    // not it goes.
-    if (lit === 0x20 || lit === 0x80 || (noChange.length > 0 && !both))
-      await submit({
-        frames: framesForAll([q('DT8_ACTIVATE', a)]),
-        source: src,
-        label: 'clear the waiting colour',
-      });
+    // side at the first level after a scene of the other was recalled. An ACTIVATE stops a colour fade,
+    // so it is left out while one runs. The profile stands whether or not it goes.
+    if (lit === 0x20 || lit === 0x80 || (noChange.length > 0 && !both)) {
+      const r = await submit(tx([q('QUERY_STATUS', a)], src, 'is a fade running'));
+      const said = r.kind === 'done' ? r.results.at(-1) : undefined;
+      if (said?.kind === 'reply' && (said.byte & 0x10) === 0)
+        await submit({
+          frames: framesForAll([q('DT8_ACTIVATE', a)]),
+          source: src,
+          label: 'clear the waiting colour',
+        });
+    }
     return { address: n, verified: true, mismatches, unconfirmed };
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));

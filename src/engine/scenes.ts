@@ -37,13 +37,28 @@ export async function writeSlot(
   drive: Drive,
   both = false,
   channels = 6,
+  waits = false,
 ): Promise<void> {
   const a = short(address);
   const label = `store ${where(address, slot)}`;
+  // The store ends by clearing the colour it loaded, and that would stop a colour fade part way. Bit 4
+  // of the status is "fade running".
+  if (drive !== 'level') {
+    const status = (await answers(submit, [{ id: 'QUERY_STATUS', address: a }], source, label)).at(
+      -1,
+    );
+    if (typeof status === 'number' && (status & 0x10) !== 0)
+      throw new StepError(`A${String(address)} is fading. Write the look once it has finished.`);
+  }
   // Gear with whites and colours is asked which side is lit, so the "no change" left behind is of
   // that side and the next level command does not change sides (Stage 12 DALI review).
   let lit: Side | undefined;
   if (both) {
+    // With a colour loaded the driver names that one's side, not the side that is lit.
+    if (waits)
+      throw new StepError(
+        `A${String(address)} may have a colour waiting, so which side is lit is not known. Set its colour again, then write the look.`,
+      );
     const st = (
       await answers(submit, [{ id: 'DT8_QUERY_COLOUR_STATUS', address: a }], source, label)
     ).at(-1);
@@ -51,7 +66,7 @@ export async function writeSlot(
       throw new StepError(`${where(address, slot)}: the driver did not say which side is lit.`);
     lit = (st & 0x80) !== 0 ? 'rgbwaf' : 'tc';
   }
-  // One transaction: the store, the read-back, and the temporary colour left as "no change".
+  // One transaction: the store, the read-back, and the temporary colour set to "no change" and cleared.
   const back = (
     await answers(submit, storeCommands(a, slot, look, drive, lit, channels), source, label)
   ).at(-1);
