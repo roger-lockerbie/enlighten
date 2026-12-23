@@ -4,6 +4,7 @@
 import { VirtualClock, flushMicrotasks } from '../../src/bus/clock.ts';
 import { withFloors } from '../../src/bus/timing.ts';
 import { Engine, type EngineOptions } from '../../src/engine/engine.ts';
+import type { HardwareTransport } from '../../src/engine/transport.ts';
 import { benchA, benchB, channelsB, type Da5lSettings } from '../../src/sim/profile.ts';
 import { type ExtraUnit, type TapeBType } from '../../src/sim/settings.ts';
 import { extraUnit, Simulator } from '../../src/sim/simulator.ts';
@@ -30,6 +31,8 @@ export function simEngine(
     channelsB?: boolean;
     /** Tape B's light type, C5 unless given. */
     tapeB?: TapeBType;
+    /** Make the hardware connection, for an engine that has one. */
+    make?: (clock: VirtualClock) => HardwareTransport;
     /** Simulator settings for both drivers, in place of the defaults. */
     settings?: Partial<Da5lSettings>;
   } = {},
@@ -40,6 +43,7 @@ export function simEngine(
     at: clock.now(),
     a: benchA(set),
     b: o.channelsB === true ? channelsB(set) : benchB(set),
+    ...(o.tapeB === undefined ? {} : { tapeB: o.tapeB }),
   });
   const extras = o.extras ?? [];
   for (const x of extras) sim.add(extraUnit(x, clock.now()));
@@ -50,7 +54,9 @@ export function simEngine(
     sim,
     simTransport,
     extras,
+    ...(o.tapeB === undefined ? {} : { tapeB: o.tapeB }),
     dryTransport: (copy, virtual) => new SimTransport(copy, virtual, timing),
+    ...(o.make === undefined ? {} : { hardware: o.make(clock) }),
     ...o.options,
   });
   const drive = async <T>(p: Promise<T>, limit = 3_600_000): Promise<T> => {

@@ -31,17 +31,21 @@ interface Start {
   readonly arcs: readonly [number, number, number];
   readonly mirek: number;
   readonly extra: boolean;
+  /** Tape B's light type: one colour light, or five outputs driven as one (ADR 0029). */
+  readonly tapeB?: '5C';
 }
 
-const start: fc.Arbitrary<Start> = fc.record({
-  arcs: fc.tuple(
-    fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
-    fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
-    fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
-  ),
-  mirek: fc.integer({ min: 154, max: 370 }),
-  extra: fc.boolean(),
-});
+const start: fc.Arbitrary<Start> = fc
+  .record({
+    arcs: fc.tuple(
+      fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
+      fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
+      fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
+    ),
+    mirek: fc.integer({ min: 154, max: 370 }),
+    extra: fc.boolean(),
+  })
+  .chain((s) => fc.constantFrom(s, { ...s, tapeB: '5C' as const }));
 
 const colour: fc.Arbitrary<LookColour> = fc.oneof(
   fc.constant<LookColour>({ kind: 'none' }),
@@ -104,7 +108,10 @@ interface Outcome {
 
 /** Set the bench up, run one definition, and record the simulator's output throughout. */
 async function runOne(def: RunDef, from: Start): Promise<Outcome> {
-  const b = simEngine({ extras: from.extra ? [{ address: 7, lightType: 'C2' }] : [] });
+  const b = simEngine({
+    extras: from.extra ? [{ address: 7, lightType: 'C2' }] : [],
+    ...(from.tapeB === undefined ? {} : { tapeB: from.tapeB }),
+  });
   const live: { rec?: TraceRecorder } = {};
   const drive = async <T>(p: Promise<T>): Promise<T> => {
     const st: { done: boolean; value?: T } = { done: false };
@@ -139,7 +146,7 @@ async function runOne(def: RunDef, from: Start): Promise<Outcome> {
   };
   await idle();
   await pass(3000);
-  // The starting levels, each with a fade and time for the guard between them.
+  // The starting levels, each with a fade and time for it to end.
   const addresses = from.extra ? [0, 1, 7] : [0, 1];
   for (const [i, n] of addresses.entries()) {
     const arc = from.arcs[i] ?? 0;
@@ -206,7 +213,7 @@ describe('P-plan: a sequence the check accepts runs as planned', () => {
           examples: [
             // Found at 120 runs (seed -59731273): a colour change planned for lights that were
             // off, chained across two fades, lit them at their minimum between the fades. The
-            // planner now keeps them off. What the guard then let through is S9-P1.
+            // planner now keeps them off.
             [
               {
                 name: 'P',

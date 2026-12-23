@@ -170,15 +170,15 @@ describe('colour intents', () => {
     await idle();
     const now = sim.unit('A')?.gear.colourAt(1e12);
     expect(now?.tc).toBe(300);
-    // B has three channels. A WAF load reaches no channel of it (da5-l.md).
-    expect(sim.unit('B')?.gear.colourAt(1e12).ch.slice(0, 3)).toEqual([200, 100, 0]);
+    // B has three channels and no white beside them: it shows the nearest colour (ADR 0029).
+    expect(sim.unit('B')?.gear.colourAt(1e12).ch.slice(0, 3)).toEqual([250, 150, 50]);
     const s = engine.snapshot();
     expect(s.feedback.find((f) => f.key === 'tc:0')).toMatchObject({
       state: 'sent',
       text: 'Sent 300 mirek.',
     });
     expect(s.feedback.find((f) => f.key === 'rgbwaf:1')?.text).toBe(
-      'Sent channels 200 100 0 50 0 255.',
+      'Sent channels 200 100 0 50 0 255. This has white and colour together, which C5 cannot light at once: it shows the nearest colour. This is approximate.',
     );
     engine.dispose();
   });

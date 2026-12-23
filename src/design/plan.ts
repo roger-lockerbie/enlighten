@@ -13,6 +13,17 @@ import { extendedFades, standardFades } from '../dali/fade.ts';
 import { fadeCommands, framesForAll, rgbwafCommands, tcCommands } from '../dali/sequences.ts';
 import { planFrames, type BusTiming } from '../bus/timing.ts';
 import type { Channels, FadeSetting } from '../engine/engine.ts';
+import {
+  colourBetween,
+  fittingFade,
+  levelCommands,
+  levelsFor,
+  MIDPOINT_FROM_MS,
+  NEAR_NOTE,
+  onOneSide,
+  settleColour,
+  type Fitting,
+} from './fitting.ts';
 import type { Drive, Edit, LookColour } from './look.ts';
 import { MAX_STEP_MS, MAX_STEPS, type Sequence, type Step } from './sequence.ts';
 import { colourText, levelText, timeText } from './text.ts';
@@ -29,6 +40,10 @@ export interface Driver {
    * its whites or its colours, whichever was activated last (ADR 0025).
    */
   readonly channels?: boolean;
+  /** How many RGBWAF channels it reports. With three or fewer, W, A and F are not sent. */
+  readonly channelCount?: number;
+  /** Set when the light is five outputs at five addresses: tape B in 5C (ADR 0029). */
+  readonly fitting?: Fitting;
   /** Group membership, one bit a group. */
   readonly groups: number;
   /** The lowest level it holds. A fade from off starts here. */
@@ -65,6 +80,16 @@ export interface PlanRow {
   readonly setFade: boolean;
   /** The level before this row, for the order of colour and level on gear without automatic activation. */
   readonly fromArc: number;
+  /** How many RGBWAF channels the driver reports, when it says. */
+  readonly channelCount?: number;
+  /** On a light made of five outputs: their levels before and after this row. */
+  readonly five?: {
+    readonly fitting: Fitting;
+    readonly from: readonly number[];
+    readonly to: readonly number[];
+    /** The colour the light has after this row, whether or not the row changed it. */
+    readonly colour: LookColour;
+  };
 }
 
 export interface Plan {
@@ -179,6 +204,17 @@ interface State {
   arc: number;
   colour: LookColour;
   fade: FadeSetting | undefined;
+  /** The levels of a light made of five outputs, in address order. */
+  levels?: readonly number[];
+}
+
+export interface PlanOptions {
+  /**
+   * Send a long colour fade on five outputs by way of the colour half way. Each output fades evenly in
+   * arc level, so without it a fade between two strong colours passes through a dark middle. On unless
+   * said otherwise: the bench compares the two.
+   */
+  readonly midpoint?: boolean;
 }
 
 /** One change to one driver, starting at a time of its own. Effects are built from these. */
@@ -202,10 +238,21 @@ export function planTimed(
   drivers: readonly Driver[],
   ceiling: number,
   notes = new Set<string>(),
+  options: PlanOptions = {},
 ): Edit<Plan> {
   const rows: PlanRow[] = [];
   const state = new Map<number, State>(
-    drivers.map((d) => [d.address, { arc: d.arc, colour: d.colour, fade: undefined }]),
+    drivers.map((d) => [
+      d.address,
+      {
+        arc: d.arc,
+        colour: d.colour,
+        fade: undefined,
+        ...(d.fitting === undefined
+          ? {}
+          : { levels: levelsFor(d.fitting.order, d, ceiling).levels }),
+      },
+    ]),
   );
   let endMs = 0;
   const ordered = steps.map((s, i) => ({ s, i })).sort((x, y) => x.s.atMs - y.s.atMs || x.i - y.i);
@@ -221,9 +268,18 @@ export function planTimed(
         `A${String(d.address)} has a fast fade time set, which takes the place of the fades a plan uses. A plan for it would not run as shown.`,
       );
     endMs = Math.max(endMs, s.atMs + s.durationMs);
-    const arc = Math.min(s.arc, ceiling);
-    if (arc !== s.arc) notes.add('A level above the ceiling is planned at the ceiling.');
+    let arc = s.arc;
     let colour = s.colour;
+    const five = d.fitting;
+    if (five === undefined && d.channels === true && (d.channelCount ?? 6) <= 3) {
+      const shown = onOneSide({ arc, colour });
+      if (shown.near) notes.add(`A${String(d.address)} ${NEAR_NOTE}`);
+      ({ arc, colour } = shown);
+    }
+    if (arc > ceiling) {
+      arc = ceiling;
+      notes.add('A level above the ceiling is planned at the ceiling.');
+    }
     const also = colour.kind === 'rgbwaf' && d.drive === 'tc' && d.channels === true;
     if (colour.kind !== 'none' && colour.kind !== d.drive && !also) {
       notes.add(
@@ -242,10 +298,18 @@ export function planTimed(
         colour = { kind: 'tc', mirek };
       }
     }
-    const pieces = fadePieces(s.durationMs, d.extended !== false);
-    const total = pieces.reduce((sum, p) => sum + p.ms, 0);
     const from = { arc: st.arc, colour: st.colour };
-    const to = over(from.colour, colour);
+    const to = five === undefined ? over(from.colour, colour) : settleColour(from.colour, colour);
+    const extended = d.extended !== false;
+    const halves =
+      five !== undefined &&
+      options.midpoint !== false &&
+      s.durationMs >= MIDPOINT_FROM_MS &&
+      !sameColour(from.colour, to);
+    const pieces = halves
+      ? [...fadePieces(s.durationMs / 2, extended), ...fadePieces(s.durationMs / 2, extended)]
+      : fadePieces(s.durationMs, extended);
+    const total = pieces.reduce((sum, p) => sum + p.ms, 0);
     // A fade from off starts at the minimum, and a fade to off runs down to it. A step from off to
     // off stays off throughout: it must never light the driver between its fades.
     const stays = from.arc === 0 && arc === 0;
@@ -256,11 +320,32 @@ export function planTimed(
       const last = k === pieces.length - 1;
       const f = total === 0 ? 1 : (before + p.ms) / total;
       const nextArc = last ? arc : Math.round(a0 + (a1 - a0) * f);
-      const nextColour = last ? to : between(from.colour, to, f);
+      const nextColour = last
+        ? to
+        : five === undefined
+          ? between(from.colour, to, f)
+          : colourBetween(from.colour, to, f);
       const at = s.atMs + before;
       before += p.ms;
       const colourChanges = !sameColour(nextColour, st.colour);
       if (nextArc === st.arc && !colourChanges) continue;
+      let outputs: PlanRow['five'];
+      if (five !== undefined) {
+        const next = levelsFor(five.order, { arc: nextArc, colour: nextColour }, ceiling);
+        if (next.lowered)
+          notes.add(
+            'A mix of colours that adds up to more than the ceiling is scaled down to it, with its hue kept.',
+          );
+        const was = st.levels ?? [];
+        // A colour for a light that is off, or a change too small to move a level: nothing to send.
+        if (next.levels.every((v, i) => v === was[i])) {
+          st.arc = nextArc;
+          st.colour = nextColour;
+          continue;
+        }
+        outputs = { fitting: five, from: was, to: next.levels, colour: nextColour };
+        st.levels = next.levels;
+      }
       rows.push({
         atMs: at,
         address: d.address,
@@ -271,6 +356,8 @@ export function planTimed(
         fadeMs: p.ms,
         setFade: !sameFade(st.fade, p.fade),
         fromArc: st.arc,
+        ...(d.channelCount === undefined ? {} : { channelCount: d.channelCount }),
+        ...(outputs === undefined ? {} : { five: outputs }),
       });
       endMs = Math.max(endMs, at + p.ms);
       st.arc = nextArc;
@@ -289,6 +376,7 @@ export function planSequence(
   seq: Sequence,
   drivers: readonly Driver[],
   ceiling: number,
+  options: PlanOptions = {},
 ): Edit<Plan> {
   if (seq.steps.length === 0) return bad('A sequence needs at least one step.');
   if (seq.steps.length > MAX_STEPS)
@@ -317,7 +405,7 @@ export function planSequence(
     if (timed.length > MAX_ROWS)
       return bad(`This needs more than ${String(MAX_ROWS)} changes. Make it shorter.`);
   }
-  const plan = planTimed(timed, drivers, ceiling, notes);
+  const plan = planTimed(timed, drivers, ceiling, notes, options);
   if (!plan.ok) return plan;
   return { ok: true, value: { ...plan.value, endMs: Math.max(plan.value.endMs, end) } };
 }
@@ -329,13 +417,19 @@ export function planSequence(
  * getting dimmer, so the light between is never brighter than at either end (as Apply, ADR 0013).
  */
 export function rowCommands(row: PlanRow, auto: boolean): Command[] {
+  if (row.five !== undefined)
+    return [
+      ...(row.setFade ? fittingFade(row.five.fitting, row.fade) : []),
+      ...levelCommands(row.five.fitting, row.five.to, row.five.from),
+    ];
   const a = short(row.address);
   const cmds: Command[] = [];
   if (row.setFade) cmds.push(...fadeCommands(a, row.fade));
   const colourFirst = row.fromArc <= 0 || row.arc >= row.fromArc;
   const activate = !auto && colourFirst;
   if (row.colour.kind === 'tc') cmds.push(...tcCommands(a, row.colour.mirek, activate));
-  if (row.colour.kind === 'rgbwaf') cmds.push(...rgbwafCommands(a, row.colour.channels, activate));
+  if (row.colour.kind === 'rgbwaf')
+    cmds.push(...rgbwafCommands(a, row.colour.channels, activate, row.channelCount));
   cmds.push({ id: 'DAPC', address: a, value: row.arc });
   if (row.colour.kind !== 'none' && !auto && !colourFirst)
     cmds.push({ id: 'DT8_ACTIVATE', address: a });
@@ -399,7 +493,10 @@ export function planFramesOf(
   return out;
 }
 
-/** Frames a second each address is sent over a plan, and the share of the bus the plan uses. */
+/**
+ * Frames a second each address is sent over a plan, and the share of the bus the plan uses. Above 1
+ * the plan needs more frames than the bus carries in its time, so its changes run late.
+ */
 export function planCost(
   plan: Plan,
   auto: (address: number) => boolean,
@@ -415,5 +512,5 @@ export function planCost(
     perAddress.set(row.address, (perAddress.get(row.address) ?? 0) + frames.length);
   }
   for (const [a, n] of perAddress) perAddress.set(a, (n * 1000) / span);
-  return { perAddress, busShare: Math.min(1, busy / span) };
+  return { perAddress, busShare: busy / span };
 }

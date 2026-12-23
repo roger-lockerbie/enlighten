@@ -419,7 +419,8 @@ describe('a plan in words and frames', () => {
     expect(cost.busShare).toBeGreaterThan(0.01);
     expect(cost.busShare).toBeLessThan(0.05);
     expect(planCost({ ...p, periodMs: 1000 }, () => true, timing).perAddress.get(0)).toBeCloseTo(5);
-    expect(planCost({ ...p, periodMs: 1 }, () => true, timing).busShare).toBe(1);
+    // More than the bus carries is said as it is, so a page can warn of it.
+    expect(planCost({ ...p, periodMs: 1 }, () => true, timing).busShare).toBeGreaterThan(1);
   });
 
   it('compares colours', () => {

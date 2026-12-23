@@ -461,10 +461,7 @@ describe('the safety profile', () => {
     ]);
     // Three channels: red. Four or more: white.
     expect(await writes(8, 0x60)).toEqual({
-      writes: [
-        ['DT8_SET_TEMPORARY_RGB', 254, 0, 0],
-        ['DT8_SET_TEMPORARY_WAF', 0, 0, 0],
-      ],
+      writes: [['DT8_SET_TEMPORARY_RGB', 254, 0, 0]],
       labelled: true,
     });
     expect((await writes(8, 0x80)).writes).toEqual([

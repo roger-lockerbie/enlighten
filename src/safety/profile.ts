@@ -246,7 +246,12 @@ export async function applySafetyProfile(
           number,
           number,
         ];
-        await send(submit, rgbwafCommands(a, mix, false), src, 'warm power-on colour');
+        await send(
+          submit,
+          rgbwafCommands(a, mix, false, colour.channels),
+          src,
+          'warm power-on colour',
+        );
       }
     }
     await send(
@@ -277,7 +282,7 @@ export async function applySafetyProfile(
     if (side !== undefined && (side & 0x80) !== 0 && (side & 0x20) === 0)
       await send(
         submit,
-        rgbwafCommands(a, [255, 255, 255, 255, 255, 255], false),
+        rgbwafCommands(a, [255, 255, 255, 255, 255, 255], false, colour?.channels),
         src,
         'leave the colours as they are',
       );

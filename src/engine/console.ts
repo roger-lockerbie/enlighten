@@ -35,7 +35,7 @@ import { msText } from '../console/values.ts';
 import type { Outcome } from '../safety/governor.ts';
 import type { Source } from '../safety/types.ts';
 import type { DeviceView, FadeSetting, Intent, OutputTarget, RequestResult } from './engine.ts';
-import { takes } from './inventory.ts';
+import { channelsOf, takes } from './inventory.ts';
 
 /** How a line of console output reads: `out` is plain, the rest are prefixed so colour is never needed. */
 export type ConsoleLineKind =
@@ -61,6 +61,11 @@ export interface ConsoleHost {
    */
   compile(intent: Intent): Compiled | string;
   devices(): readonly DeviceView[];
+  /**
+   * Tape B in 5C: what each of its outputs takes to make the light at a level in its present colour,
+   * as address and level. Undefined for any other address.
+   */
+  outputLevels(n: number, arc: number): readonly (readonly [number, number])[] | undefined;
   /** True when a temporary colour may be loaded in the driver at this address and not activated. */
   colourWaits(n: number): boolean;
   ceilingArc(): number;
@@ -162,6 +167,7 @@ export function dryHost(real: ConsoleHost): ConsoleHost {
     request: () => Promise.resolve({ ok: false, reason: EXPLAIN_SENDS_NOTHING, kind: 'refused' }),
     compile: (intent) => real.compile(intent),
     devices: () => real.devices(),
+    outputLevels: (n, arc) => real.outputLevels(n, arc),
     colourWaits: (n) => real.colourWaits(n),
     ceilingArc: () => real.ceilingArc(),
     dtr: () => real.dtr(),
@@ -480,9 +486,15 @@ export class ConsoleExec {
     many: boolean,
     a?: Address,
   ): Promise<boolean> {
-    const r = await this.submit({ kind: 'commands', commands: cmds, label: done });
+    const r = await this.submit({ kind: 'commands', commands: cmds, label: done, light: true });
     if (!r.ok) return this.failed(r, this.prefix(a ?? cmds[cmds.length - 1]?.address, many));
+    return this.sent(done, r);
+  }
+
+  /** Print what was sent, what the governor changed in it and how the light shows it. */
+  private sent(done: string, r: Extract<RequestResult, { ok: true }>): true {
     this.out('out', r.note === undefined ? done : `${done}, clamped: ${r.note}`);
+    if (r.shown !== undefined) this.out('note', r.shown);
     return true;
   }
 
@@ -501,10 +513,12 @@ export class ConsoleExec {
     return r.answers;
   }
 
-  private facts(a: Address) {
-    return a.kind === 'short'
-      ? this.host.devices().find((d) => d.address === a.n)?.facts
-      : undefined;
+  /** What a driver reports. With `output`, the one output of tape B at the address, in 5C. */
+  private facts(a: Address, output = false) {
+    if (a.kind !== 'short') return undefined;
+    const all = this.host.devices();
+    const outputs = all.flatMap((d) => d.outputs ?? []);
+    return [...(output ? [] : all), ...outputs, ...all].find((d) => d.address === a.n)?.facts;
   }
 
   private async level(
@@ -529,8 +543,7 @@ export class ConsoleExec {
         ...(fade === undefined ? {} : { fade: fade.setting }),
       });
       if (!r.ok) return this.failed(r, this.prefix(a, many));
-      this.out('out', r.note === undefined ? done : `${done}, clamped: ${r.note}`);
-      return true;
+      return this.sent(done, r);
     }
     const cmds = [
       ...(fade === undefined ? [] : fadeCommands(a, fade.setting)),
@@ -570,8 +583,7 @@ export class ConsoleExec {
         ...(arc === undefined ? {} : { arc }),
       });
       if (!r.ok) return this.failed(r, this.prefix(a, many));
-      this.out('out', r.note === undefined ? done : `${done}, clamped: ${r.note}`);
-      return true;
+      return this.sent(done, r);
     }
     // SPEC D2: a group takes a colour only when every member the app knows reports that control.
     const drive = 'mirek' in c ? 'tc' : 'rgbwaf';
@@ -591,6 +603,13 @@ export class ConsoleExec {
       );
       return false;
     }
+    // Tape B in 5C has no colour commands: its colour is five levels, worked out for it alone.
+    if (members.some((m) => m.fitting !== undefined)) {
+      let ok = true;
+      for (const m of members)
+        ok = (await this.colour({ kind: 'short', n: m.address }, c, arc, true)) && ok;
+      return ok;
+    }
     // ACTIVATE goes before the level when the light is off or getting brighter, and after it when
     // it is getting dimmer, as the Apply intent does (S5-D3, S6-D1). The brightest member decides.
     const present = Math.max(0, ...members.map((m) => m.level ?? 0));
@@ -598,7 +617,12 @@ export class ConsoleExec {
     const cmds: Command[] =
       'mirek' in c
         ? tcCommands(a, c.mirek, colourFirst)
-        : rgbwafCommands(a, c.channels, colourFirst);
+        : rgbwafCommands(
+            a,
+            c.channels,
+            colourFirst,
+            Math.max(...members.map((m) => channelsOf(m.facts))),
+          );
     if (arc !== undefined) cmds.push({ id: 'DAPC', address: a, value: arc });
     if (!colourFirst) cmds.push({ id: 'DT8_ACTIVATE', address: a });
     return this.sendAll(cmds, done, many, a);
@@ -656,7 +680,6 @@ export class ConsoleExec {
     c: Extract<ConsoleCommand, { cmd: 'scene' }>,
     many: boolean,
   ): Promise<boolean> {
-    const p = this.prefix(a, many);
     if (c.op === 'recall')
       return this.sendAll(
         [{ id: 'GO_TO_SCENE', address: a, value: c.n }],
@@ -675,6 +698,27 @@ export class ConsoleExec {
       this.out('error', `scene ${c.op} takes short addresses, so each one can be read back.`);
       return false;
     }
+    const five = this.host.devices().find((d) => d.address === a.n)?.fitting;
+    if (five === undefined) return this.scenePart(a, c, many);
+    // In 5C a scene is a level in each output, so each is read or stored on its own.
+    const levels =
+      c.op === 'store' && c.arc !== undefined ? this.host.outputLevels(a.n, c.arc) : undefined;
+    for (const n of five.outputs) {
+      const arc = levels?.find(([at]) => at === n)?.[1];
+      const part = arc === undefined ? c : { ...c, arc };
+      if (!(await this.scenePart({ kind: 'short', n }, part, true, true))) return false;
+    }
+    return true;
+  }
+
+  /** List or store the scenes of one driver, or of one of tape B's outputs in 5C. */
+  private async scenePart(
+    a: Extract<Address, { kind: 'short' }>,
+    c: Extract<ConsoleCommand, { cmd: 'scene' }>,
+    many: boolean,
+    output = false,
+  ): Promise<boolean> {
+    const p = this.prefix(a, many);
     if (c.op === 'list') {
       const ans = await this.ask(
         Array.from({ length: 16 }, (_, n) => ({ id: 'QUERY_SCENE_LEVEL', address: a, value: n })),
@@ -734,7 +778,7 @@ export class ConsoleExec {
       arc = 0;
     } else arc = c.arc ?? (await readLevel());
     if (arc === undefined) return false;
-    let colour = await this.presentColour(a, p, many);
+    let colour = await this.presentColour(a, p, many, output);
     if (colour === undefined) return false;
     // The colour goes in as the temporary colour, which SET SCENE stores with the level. The ACTIVATE
     // at the end leaves nothing waiting in the gear: it is the colour already lit, so nothing moves.
@@ -756,7 +800,7 @@ export class ConsoleExec {
       // After a wait, the level and the colour are both read again.
       const v = given ?? (await readLevel());
       if (v === undefined) return undefined;
-      const col = await this.presentColour(a, p, many);
+      const col = await this.presentColour(a, p, many, output);
       if (col === undefined) return undefined;
       arc = v;
       colour = col;
@@ -789,8 +833,9 @@ export class ConsoleExec {
     a: Address,
     p: string,
     many: boolean,
+    output: boolean,
   ): Promise<readonly Command[] | undefined> {
-    const f = this.facts(a)?.colour;
+    const f = this.facts(a, output)?.colour;
     if (f === undefined || (!f.tc && f.channels === 0)) return [];
     const what = `colour ${addressText(a)}`;
     // With a colour loaded and not activated, the DA5-L's colour status names the loaded side, not
@@ -868,7 +913,7 @@ export class ConsoleExec {
         }
         mix[k] = v;
       }
-      return rgbwafCommands(a, mix, false);
+      return rgbwafCommands(a, mix, false, f.channels);
     }
     return [];
   }
@@ -1060,6 +1105,9 @@ export class ConsoleExec {
               ? 'RGBWAF'
               : 'level only',
       ];
+      const { fitting } = d;
+      if (fitting !== undefined)
+        parts.push(`in 5C, A${fitting.outputs.map(String).join(' A')} as one light`);
       if (f?.minLevel !== undefined) parts.push(`min ${String(f.minLevel)}`);
       if (f?.maxLevel !== undefined) parts.push(`max ${String(f.maxLevel)}`);
       const groups = d.groups;

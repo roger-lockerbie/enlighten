@@ -11,7 +11,7 @@ import { parsePlates } from '../switch/schema.ts';
 import { parseLook, parseRunDef, parseTarget as parseAddress } from '../design/schema.ts';
 import { DEFAULT_CEILING_ARC } from '../safety/governor.ts';
 import { MAX_BYTES, scriptNameProblem } from '../script/parse.ts';
-import { parseExtras, parseUnitSetup, type UnitSetup } from '../sim/settings.ts';
+import { parseExtras, parseTapeB, parseUnitSetup, type UnitSetup } from '../sim/settings.ts';
 import type { Channels, FadeSetting, Intent, OutputTarget } from './engine.ts';
 import {
   isBool,
@@ -141,11 +141,15 @@ function parseIntent(x: unknown): Intent | undefined {
         if (p === undefined) return undefined;
         commands.push(p);
       }
-      const label = x['label'];
+      const { label, light } = x;
       if (label !== undefined && !isStr(label, 200)) return undefined;
-      return label === undefined
-        ? { kind: 'commands', commands }
-        : { kind: 'commands', commands, label };
+      if (light !== undefined && !isBool(light)) return undefined;
+      return {
+        kind: 'commands',
+        commands,
+        ...(label === undefined ? {} : { label }),
+        ...(light === undefined ? {} : { light }),
+      };
     }
     default:
       return undefined;
@@ -177,6 +181,7 @@ function parseCall(x: unknown): Call | undefined {
     case 'stopConsole':
     case 'rescan':
     case 'reapplyProfile':
+    case 'recheckTapeB':
     case 'checkReport':
     case 'clearCheck':
     case 'clearDivergences':
@@ -256,6 +261,10 @@ function parseCall(x: unknown): Call | undefined {
       const extras = parseExtras(x['extras']);
       return typeof extras === 'string' ? undefined : { op: 'extras', extras };
     }
+    case 'tapeB': {
+      const setting = parseTapeB(x['setting']);
+      return typeof setting === 'string' ? undefined : { op: 'tapeB', setting };
+    }
     case 'console': {
       const { line, use, confirmed } = x;
       const aliases = parseAliases(x['aliases']);
@@ -313,12 +322,15 @@ export function parseToWorker(x: unknown): ToWorker | undefined {
       if (b !== undefined && bench === undefined) return undefined;
       const extras = x['extras'] === undefined ? undefined : parseExtras(x['extras']);
       if (typeof extras === 'string') return undefined;
+      const tapeB = x['tapeB'] === undefined ? undefined : parseTapeB(x['tapeB']);
+      if (typeof tapeB === 'string') return undefined;
       return {
         type: 'init',
         ...(t === undefined ? {} : { token: t.slice() }),
         ...(arc === undefined ? {} : { ceilingArc: arc }),
         ...(bench === undefined ? {} : { bench }),
         ...(extras === undefined ? {} : { extras }),
+        ...(tapeB === undefined ? {} : { tapeB }),
       };
     }
     case 'heartbeat':

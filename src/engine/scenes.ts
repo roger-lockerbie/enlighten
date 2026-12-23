@@ -12,11 +12,14 @@ import {
   storeCommands,
   type Drive,
   type Look,
+  type LookColour,
   type Side,
 } from '../design/look.ts';
+import { fittingFade, levelsFor, settleColour, type Fitting } from '../design/fitting.ts';
 import type { Submit } from '../safety/profile.ts';
 import type { Source } from '../safety/types.ts';
 import type { FadeSetting } from './engine.ts';
+import { recallTargets } from './five.ts';
 import { answers, send, StepError } from './submit.ts';
 
 const where = (address: number, slot: number) => `A${String(address)} slot ${String(slot)}`;
@@ -33,6 +36,7 @@ export async function writeSlot(
   look: Look,
   drive: Drive,
   both = false,
+  channels = 6,
 ): Promise<void> {
   const a = short(address);
   const label = `store ${where(address, slot)}`;
@@ -48,13 +52,78 @@ export async function writeSlot(
     lit = (st & 0x80) !== 0 ? 'rgbwaf' : 'tc';
   }
   // One transaction: the store, the read-back, and the temporary colour left as "no change".
-  const back = (await answers(submit, storeCommands(a, slot, look, drive, lit), source, label)).at(
-    -1,
-  );
+  const back = (
+    await answers(submit, storeCommands(a, slot, look, drive, lit, channels), source, label)
+  ).at(-1);
   if (back !== look.arc)
     throw new StepError(
       `${where(address, slot)} reads back ${typeof back === 'number' ? String(back) : 'nothing'}, not ${String(look.arc)}.`,
     );
+}
+
+/**
+ * The five levels a look is on tape B in 5C, or why it cannot be stored. In C5 a stored colour whose
+ * channels add up to more than the ceiling is refused, and the same look is refused here.
+ */
+export function fiveLevels(
+  f: Fitting,
+  look: Look,
+  now: LookColour,
+  ceiling: number,
+): number[] | string {
+  const colour = settleColour(now, look.colour);
+  const { levels, lowered } = levelsFor(f.order, { arc: look.arc, colour }, ceiling);
+  return lowered
+    ? 'At that level the outputs together would pass the ceiling. Store it at a lower level.'
+    : levels;
+}
+
+/** Store a level in the same slot of each of tape B's outputs, and check what each reads back. */
+export async function writeSlotFive(
+  submit: Submit,
+  source: Source,
+  f: Fitting,
+  slot: number,
+  levels: readonly number[],
+): Promise<void> {
+  for (const [i, n] of f.outputs.entries()) {
+    const level = levels[i] ?? 0;
+    const label = `store ${where(n, slot)}`;
+    const back = (
+      await answers(
+        submit,
+        [
+          { id: 'DTR0', value: level },
+          { id: 'SET_SCENE', address: short(n), value: slot },
+          { id: 'QUERY_SCENE_LEVEL', address: short(n), value: slot },
+        ],
+        source,
+        label,
+      )
+    ).at(-1);
+    if (back !== level)
+      throw new StepError(
+        `${where(n, slot)} reads back ${typeof back === 'number' ? String(back) : 'nothing'}, not ${String(level)}.`,
+      );
+  }
+}
+
+/** Recall a slot on tape B's five outputs: one frame to their group, or one to each. */
+export async function recallSlotFive(
+  submit: Submit,
+  source: Source,
+  f: Fitting,
+  slot: number,
+  fade: FadeSetting | undefined,
+): Promise<void> {
+  const what = `tape B scene ${String(slot)}`;
+  if (fade !== undefined) await send(submit, fittingFade(f, fade), source, `fade for ${what}`);
+  await send(
+    submit,
+    recallTargets(f).flatMap((a) => recallCommands(a, slot)),
+    source,
+    `recall ${what}`,
+  );
 }
 
 /** Take a driver out of a scene, and check that it reads back as not in it. */

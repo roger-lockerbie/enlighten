@@ -8,8 +8,8 @@
  */
 import type { Cancel, Clock } from '../bus/clock.ts';
 import { Scheduler, type BusRecord, type Gate, type TxResult } from '../bus/scheduler.ts';
-import { HASSEB_PACE, withFloors, type BusTiming } from '../bus/timing.ts';
-import { addressText, short, type Address } from '../dali/address.ts';
+import { HASSEB_PACE, planFrames, withFloors, type BusTiming } from '../bus/timing.ts';
+import { addressText, group, short, type Address } from '../dali/address.ts';
 import {
   commandText,
   decode,
@@ -20,7 +20,13 @@ import {
 } from '../dali/codec.ts';
 import { spec } from '../dali/commands.ts';
 import { DAPC_SEQUENCE_MS, extendedFadeMs } from '../dali/fade.ts';
-import { rgbwafCommands, tcCommands, type TxFrame } from '../dali/sequences.ts';
+import {
+  fadeCommands,
+  framesForAll,
+  rgbwafCommands,
+  tcCommands,
+  type TxFrame,
+} from '../dali/sequences.ts';
 import { lowerCeiling, raiseCeiling } from '../safety/ceiling.ts';
 import { DEFAULT_CEILING_ARC, Governor, type Outcome } from '../safety/governor.ts';
 import {
@@ -40,17 +46,23 @@ import {
   type Transaction,
   type Unlock,
 } from '../safety/types.ts';
-import { Da5l } from '../sim/gear.ts';
-import { DEFAULT_SETTINGS, type Terminal } from '../sim/profile.ts';
 import {
+  DEFAULT_OUTPUTS_5C,
+  DEFAULT_SETTINGS,
+  type OutputOrder,
+  type Terminal,
+} from '../sim/profile.ts';
+import {
+  BENCH_ADDRESS,
   DEFAULT_SETUP,
+  extraClash,
   extraId,
-  unitProfile,
   type BenchUnit,
   type ExtraUnit,
+  type TapeBType,
   type UnitSetup,
 } from '../sim/settings.ts';
-import { extraUnit, Simulator } from '../sim/simulator.ts';
+import { driverOf, driverUnits, extraUnit, Simulator } from '../sim/simulator.ts';
 import { Coalescer, type CoalescedResult } from './coalescer.ts';
 import { commission, type CommissionResult } from './commission.ts';
 import { DivergenceGate, type Divergence } from './divergence.ts';
@@ -64,10 +76,29 @@ import {
 import { parseLine, type ParseContext } from '../console/parse.ts';
 import { parseScript } from '../script/parse.ts';
 import { ConsoleExec, type Compiled, type ConsoleHost, type ConsoleLine } from './console.ts';
-import { readFacts, takes, type DriverFacts } from './inventory.ts';
+import {
+  buildFive,
+  mergeDevices,
+  mergeLight,
+  presentArc,
+  toOutputs,
+  type Ask,
+  type Built,
+  type Now,
+} from './five.ts';
+import { channelsOf, oneSided, readFacts, takes, type DriverFacts } from './inventory.ts';
 import { Router } from './router.ts';
 import { ask, send, StepError, toSubmitted, txOf } from './submit.ts';
-import { lookFits, type Edit, type Look } from '../design/look.ts';
+import {
+  fittingFade,
+  levelsFor,
+  lightFrom,
+  NEAR_NOTE,
+  onOneSide,
+  type Fitting,
+  type LightState,
+} from '../design/fitting.ts';
+import { lookFits, type Edit, type Look, type LookColour } from '../design/look.ts';
 import { planSequence, rowCommands, type Plan } from '../design/plan.ts';
 import { planEffect, type EffectDef } from '../design/effects.ts';
 import type { Sequence } from '../design/sequence.ts';
@@ -75,7 +106,25 @@ import { timeText } from '../design/text.ts';
 import { driversFrom } from './drivers.ts';
 import { dryRun } from './dryrun.ts';
 import { ROW_PATIENCE_MS, runPlan } from './runner.ts';
-import { readSlots, recallSlot, removeSlot, writeSlot } from './scenes.ts';
+import {
+  fiveLevels,
+  readSlots,
+  recallSlot,
+  recallSlotFive,
+  removeSlot,
+  writeSlot,
+  writeSlotFive,
+} from './scenes.ts';
+import {
+  findTapeB,
+  groupTapeB,
+  judgeTapeB,
+  TAPE_B,
+  TAPE_B_ADDRESSES,
+  TAPE_B_GROUP,
+  type Found,
+  type TapeBView,
+} from './tape-b.ts';
 import { Controller, type Host as SwitchHost, type PlateView } from '../switch/controller.ts';
 import type { Plate } from '../switch/plate.ts';
 import type { HardwareTransport, Transport } from './transport.ts';
@@ -94,7 +143,16 @@ export type FadeSetting =
   | { readonly kind: 'extended'; readonly value: number };
 
 export type Intent =
-  | { readonly kind: 'commands'; readonly commands: readonly Command[]; readonly label?: string }
+  /**
+   * DALI commands. They name bus addresses, unless `light` says they name lights: on tape B in 5C a
+   * command to its address is then worked out for its five outputs (ADR 0029).
+   */
+  | {
+      readonly kind: 'commands';
+      readonly commands: readonly Command[];
+      readonly label?: string;
+      readonly light?: boolean;
+    }
   | { readonly kind: 'raw'; readonly a: number; readonly b: number }
   /** A level. `live` marks a moving control: the DAPC sequence makes the gear dim smoothly. */
   | {
@@ -120,6 +178,9 @@ export type Intent =
       readonly channels?: Channels;
     };
 
+/** A white and colour mix sent to a driver that lights one or the other (ADR 0029). */
+const NEAR_SENT = `This ${NEAR_NOTE}`;
+
 export type Answer = number | 'none' | 'collision';
 
 export type RequestResult =
@@ -128,6 +189,8 @@ export type RequestResult =
       readonly answers: readonly Answer[];
       readonly note?: string;
       readonly queued?: boolean;
+      /** How the light shows it, when that differs from what was asked for. The governor changed nothing. */
+      readonly shown?: string;
     }
   | {
       readonly ok: false;
@@ -150,6 +213,10 @@ export interface DeviceView {
   readonly groups?: number;
   /** The level the governor predicts now, for ordering a colour change (S6-D1). */
   readonly level?: number;
+  /** Set on tape B in 5C: this entry is five outputs at five addresses, driven as one light. */
+  readonly fitting?: Fitting;
+  /** The five outputs on their own, in address order, when this is tape B in 5C. */
+  readonly outputs?: readonly DeviceView[];
   /** The sixteen scene levels as last read (255 is not in the scene), for the slot map. */
   readonly scenes?: readonly (number | undefined)[];
 }
@@ -285,6 +352,8 @@ export interface Snapshot {
   readonly lastRun?: RunEnded;
   /** The simulated drivers beyond the bench's two (SPEC R14.2). */
   readonly extras: readonly ExtraUnit[];
+  /** The light type tape B is set to, and whether its driver is in it (ADR 0029). */
+  readonly tapeB: TapeBView;
   /** The switch plates: which buttons are down, and what each last did (SPEC R16). */
   readonly switches: readonly PlateView[];
 }
@@ -302,6 +371,9 @@ export interface EngineOptions {
   readonly bench?: Partial<Record<BenchUnit, UnitSetup>>;
   /** The extra simulated drivers the worker built into `sim` (SPEC R14.2). */
   readonly extras?: readonly ExtraUnit[];
+  /** Tape B's light type, C5 unless given, and what each of its outputs lights in 5C (ADR 0029). */
+  readonly tapeB?: TapeBType;
+  readonly outputs5C?: OutputOrder;
   /** Scan the simulated bench and write its profile at start. On by default. */
   readonly startScan?: boolean;
   /**
@@ -329,6 +401,13 @@ interface Conn {
   scanned: boolean;
   prev: Frame | undefined;
   nextCheck: number;
+  /** What was found at tape B's address. */
+  tapeB: Pick<TapeBView, 'state' | 'text' | 'steps' | 'held'>;
+  /** Tape B in 5C: the light last asked for with the levels it gave, and the last that was not off. */
+  asked?: { readonly light: LightState; readonly levels: readonly number[] };
+  last?: LightState;
+  /** Changes to tape B in 5C go one after the other: each is worked out from the one before. */
+  turn: Promise<unknown>;
 }
 
 interface Job {
@@ -386,6 +465,17 @@ const DIVERGENCES = 200;
 const NOTICES = 20;
 
 const OK: Outcome = { ok: true };
+
+/** Why a fade setting cannot be sent, or undefined when it can (dali.md section 7). */
+function fadeProblem(f: FadeSetting): string | undefined {
+  const v = f.value;
+  if (f.kind === 'standard')
+    return !Number.isInteger(v) || v < 0 || v > 15 ? 'A fade time is 0 to 15.' : undefined;
+  // 0 is no fade at all. Other bytes must name a time.
+  return !Number.isInteger(v) || v < 0 || (v !== 0 && extendedFadeMs(v) === 0)
+    ? 'That is not an extended fade time.'
+    : undefined;
+}
 
 function checkChannels(ch: readonly number[]): string | undefined {
   if (ch.length !== 6 || ch.some((v) => !Number.isInteger(v) || v < 0 || v > 255))
@@ -485,6 +575,8 @@ export class Engine {
   private rebuilding = false;
   private benchSetup: Readonly<Record<BenchUnit, UnitSetup>>;
   private extras: readonly ExtraUnit[];
+  private tapeB: TapeBType;
+  private order: OutputOrder;
   private readonly divergences: Divergence[] = [];
   private readonly monitor: MonitorLine[] = [];
   private readonly notices: string[] = [];
@@ -513,6 +605,8 @@ export class Engine {
     this.ceiling = o.ceilingArc ?? DEFAULT_CEILING_ARC;
     this.benchSetup = { ...DEFAULT_SETUP, ...o.bench };
     this.extras = o.extras ?? [];
+    this.tapeB = o.tapeB ?? 'C5';
+    this.order = o.outputs5C ?? DEFAULT_OUTPUTS_5C;
     this.dryTransport = o.dryTransport;
     this.wallNow = o.wallNow;
     this.lastBeat = this.clock.now();
@@ -549,6 +643,7 @@ export class Engine {
       shadowFedByTransport: kind === 'simulator',
     });
     if (this.latched) governor.latch();
+    this.tellFive(governor);
     const transport = kind === 'simulator' ? this.simTransport : this.hardware;
     if (transport === undefined) throw new Error('No hardware transport.');
     const router = new Router({
@@ -605,6 +700,21 @@ export class Engine {
       scanned: false,
       prev: undefined,
       nextCheck: 0,
+      tapeB:
+        kind === 'simulator'
+          ? {
+              state: 'matches',
+              text: 'The simulated driver follows this setting.',
+              steps: [],
+              held: false,
+            }
+          : {
+              state: 'unknown',
+              text: 'Tape B’s driver has not been looked at yet.',
+              steps: [],
+              held: false,
+            },
+      turn: Promise.resolve(),
     };
     ref.conn = conn;
     return conn;
@@ -887,22 +997,283 @@ export class Engine {
     submit: Submit,
     connecting = false,
   ): Promise<void> {
+    if (conn.kind === 'hardware') await this.checkTapeB(conn, submit);
     const found = await scan(conn.governor, submit);
     conn.found = found;
     conn.scanned = true;
     conn.facts.clear();
+    // An address that no longer answers is not on the bus: it is not shown, and not verified.
+    for (const n of [...conn.profiles.keys()]) if (!found.includes(n)) conn.profiles.delete(n);
     this.emit();
+    await this.settleIn(conn, job, submit, found, connecting);
+  }
+
+  /** Write the safety profile to the addresses found and read what each reports. */
+  private async settleIn(
+    conn: Conn,
+    job: Job,
+    submit: Submit,
+    found: readonly number[],
+    offFirst: boolean,
+  ): Promise<void> {
     for (const n of found) {
       if (job.aborted) return;
+      // While tape B's driver is in the other light type it is left alone, but not left lit.
+      if (conn.tapeB.held && TAPE_B_ADDRESSES.includes(n)) {
+        if (offFirst) await this.offIfLit(n, submit);
+        continue;
+      }
       conn.profiles.set(n, await applySafetyProfile(n, conn.governor, submit));
       this.emit();
-      if (connecting) await this.offIfLit(n, submit);
+      if (offFirst) await this.offIfLit(n, submit);
     }
     for (const n of found) {
       if (job.aborted) return;
       conn.facts.set(n, await readFacts(n, conn.governor, submit));
       this.emit();
     }
+    if (job.aborted || !conn.governor.fiveFound || conn.tapeB.state !== 'matches') return;
+    await groupTapeB(submit, (n) => conn.governor.addressInfo(n)?.groups);
+    this.emit();
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // Tape B's light type (ADR 0029)
+
+  private tellFive(governor: Governor): void {
+    governor.setFive(this.tapeB === '5C' ? TAPE_B_ADDRESSES : undefined, this.order);
+  }
+
+  /** Look at what is at tape B's address, and hold it unless it is what the app is set to. */
+  private async checkTapeB(conn: Conn, submit: Submit): Promise<Found> {
+    conn.tapeB = { state: 'checking', text: 'Looking at tape B’s driver.', steps: [], held: true };
+    conn.governor.holdAddresses(TAPE_B_ADDRESSES, 'tape B’s light type is being checked', 1000);
+    this.emit();
+    let found: Found = { kind: 'unsure', what: 'the check did not finish' };
+    try {
+      found = await findTapeB(submit);
+    } finally {
+      const j = judgeTapeB(this.tapeB, found);
+      conn.tapeB = j;
+      conn.governor.releaseAddresses(TAPE_B_ADDRESSES);
+      if (j.held)
+        conn.governor.holdAddresses(
+          this.tapeB === '5C' || found.kind === '5C' ? TAPE_B_ADDRESSES : [TAPE_B],
+          `tape B is set to ${this.tapeB} in the app and its driver does not match`,
+        );
+      this.emit();
+    }
+    conn.governor.noteUnaddressed(found.kind === 'no-address');
+    // A driver whose light type was changed comes on at full with no address. OFF reaches it.
+    if (found.kind === 'no-address')
+      await send(
+        submit,
+        [{ id: 'OFF', address: { kind: 'unaddressed' } }],
+        'profile',
+        'off: no address',
+      );
+    return found;
+  }
+
+  /** Look again at tape B's driver, and set it up when it now matches. */
+  async recheckTapeB(source: Source): Promise<Outcome> {
+    if (!isPerson(source)) return no('Only a person checks tape B’s driver.');
+    const conn = this.hwConn;
+    if (conn === undefined) return no('Hardware: disconnected.');
+    if (this.inventoryRunning(conn)) return no('A scan is running. Try again when it is done.');
+    this.stopRunsFor('Tape B’s driver is being checked.');
+    this.stopConsoleFor('Tape B’s driver is being checked.');
+    const r = await this.runJob(conn, 'align', 'Tape B’s light type', async (job, submit) => {
+      await this.checkTapeB(conn, submit);
+      if (conn.tapeB.held || job.aborted) return;
+      // Whatever lit the driver before it matched was not this app, so it goes off first.
+      await send(
+        submit,
+        this.tapeBAddresses().map((n) => ({ id: 'OFF', address: short(n) })),
+        'profile',
+        'off: tape B was set again',
+      );
+      delete conn.asked;
+      // In C5 only the plain dimmers at 2 to 5 are read again: they were its outputs, and have gone.
+      const again = TAPE_B_ADDRESSES.filter((n) => {
+        if (this.tapeB === '5C' || n === TAPE_B) return true;
+        const types = conn.governor.addressInfo(n)?.deviceTypes;
+        return conn.found.includes(n) && types?.length === 1 && types[0] === 6;
+      });
+      const here: number[] = [];
+      const stopped = (): boolean => job.aborted;
+      for (const n of again) {
+        if (stopped()) return;
+        conn.facts.delete(n);
+        conn.profiles.delete(n);
+        if (await scanAddress(n, conn.governor, submit)) here.push(n);
+      }
+      conn.found = [...conn.found.filter((n) => !again.includes(n)), ...here].sort((a, b) => a - b);
+      this.emit();
+      await this.settleIn(conn, job, submit, here, true);
+    });
+    return r.ok ? OK : no(r.reason);
+  }
+
+  private tapeBAddresses(): readonly number[] {
+    return this.tapeB === '5C' ? TAPE_B_ADDRESSES : [TAPE_B];
+  }
+
+  /**
+   * Set tape B's light type, and what each output lights in 5C. The simulated driver changes with it, as
+   * the real one does at its buttons. The real one is looked at again.
+   */
+  async setTapeB(type: TapeBType, order: OutputOrder, source: Source): Promise<Outcome> {
+    if (!isPerson(source)) return no('Only a person changes tape B’s light type.');
+    if (this.rebuilding)
+      return no('The simulated bench is being rebuilt. Try again when it is done.');
+    if (type === this.tapeB && order.every((o, i) => o === this.order[i]))
+      return no('Nothing to change.');
+    const wanted = type === '5C' ? TAPE_B_ADDRESSES : [TAPE_B];
+    const inTheWay = this.sim.all.find(
+      (u) => driverOf(u) !== 'B' && wanted.some((n) => n === u.gear.shortAddress),
+    );
+    if (inTheWay !== undefined)
+      return no(
+        `In 5C, tape B takes addresses 1 to 5, and a simulated driver is at A${String(inTheWay.gear.shortAddress)}. Move or remove that one first, on this page.`,
+      );
+    this.stopRunsFor('Tape B’s light type changed.');
+    this.stopConsoleFor('Tape B’s light type changed.');
+    const changed = await this.rebuild(
+      this.sim.unitsOf('B').map((u) => u.id),
+      () => undefined,
+      source,
+      (now) => {
+        this.tapeB = type;
+        this.order = order;
+        for (const c of this.conns()) {
+          this.tellFive(c.governor);
+          delete c.asked;
+          delete c.last;
+        }
+        this.buildB(this.benchSetup.B, now, TAPE_B);
+      },
+    );
+    if (!changed.ok) return changed;
+    if (this.hwConn !== undefined) void this.recheckTapeB(source);
+    return OK;
+  }
+
+  /** Build the simulated tape B again, in the light type that is set. */
+  private buildB(setup: UnitSetup, at: number, base: number): void {
+    const settings = { ...setup.settings, outputs5C: this.order };
+    this.sim.replaceDriver(
+      'B',
+      driverUnits({ unit: 'B', lightType: this.tapeB, setup: { ...setup, settings }, base, at }),
+    );
+  }
+
+  /** Tape B's five outputs as one light, when it is in 5C and all five have answered. */
+  private fitting(conn: Conn): Fitting | undefined {
+    if (this.tapeB !== '5C' || conn.tapeB.state !== 'matches' || !conn.governor.fiveFound)
+      return undefined;
+    return {
+      address: TAPE_B,
+      outputs: TAPE_B_ADDRESSES,
+      order: this.order,
+      ...(conn.governor.fiveAlone(TAPE_B_GROUP) ? { group: TAPE_B_GROUP } : {}),
+    };
+  }
+
+  /** The fitting when an address is the one it goes by. */
+  private fittingAt(conn: Conn, address: number): Fitting | undefined {
+    return address === TAPE_B ? this.fitting(conn) : undefined;
+  }
+
+  /**
+   * What tape B shows in 5C. Many lights give the same five levels, so the one asked for is kept, and
+   * holds while the levels are still the ones it gave.
+   */
+  private fiveNow(conn: Conn, f: Fitting): Now {
+    const heading = f.outputs.map((n) => conn.governor.heading(n));
+    const known = heading.filter((v): v is number => v !== undefined);
+    const levels = known.length === heading.length ? known : undefined;
+    const { asked } = conn;
+    if (
+      asked !== undefined &&
+      (levels === undefined || levels.every((v, i) => v === asked.levels[i]))
+    )
+      return { light: asked.light, levels, last: conn.last };
+    const seen =
+      levels === undefined
+        ? { arc: 0, colour: { kind: 'none' as const } }
+        : lightFrom(f.order, levels);
+    // A light that went dark keeps the colour it had.
+    const light = seen.arc > 0 ? seen : { arc: 0, colour: asked?.light.colour ?? seen.colour };
+    return { light, levels, last: light.arc > 0 ? light : conn.last };
+  }
+
+  private keepAsked(conn: Conn, light: LightState, levels: readonly number[]): void {
+    conn.asked = { light, levels };
+    if (light.arc > 0) conn.last = light;
+  }
+
+  /** Run one change to tape B's five outputs after the one before it has gone. */
+  private inTurn<T>(conn: Conn, fn: () => Promise<T>): Promise<T> {
+    const next = conn.turn.then(fn, fn);
+    conn.turn = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Commands that name lights, worked out for tape B's outputs when they reach it. */
+  private forOutputs(
+    conn: Conn,
+    f: Fitting,
+    commands: readonly Command[],
+  ): ReturnType<typeof toOutputs> {
+    const now = this.fiveNow(conn, f);
+    const views = this.deviceViews();
+    return toOutputs(f, now, commands, this.ceiling, (a) => {
+      const hit =
+        a.kind === 'broadcast'
+          ? views
+          : a.kind === 'group'
+            ? views.filter((d) => d.groups === undefined || (d.groups & (1 << a.n)) !== 0)
+            : [];
+      return {
+        mine: hit.some((d) => d.address === f.address),
+        others: hit.filter((d) => d.address !== f.address).map((d) => d.address),
+      };
+    });
+  }
+
+  /** The colour an intent names, checked, or why it cannot be sent. */
+  private colourAsked(i: {
+    readonly mirek?: number | undefined;
+    readonly channels?: Channels | undefined;
+  }): LookColour | string {
+    if (i.mirek !== undefined && i.channels !== undefined)
+      return 'Apply a colour temperature or channels, not both.';
+    if (i.mirek !== undefined)
+      return !Number.isInteger(i.mirek) || i.mirek < 1 || i.mirek > 0xfffe
+        ? 'A colour temperature is 1 to 65534 mirek.'
+        : { kind: 'tc', mirek: i.mirek };
+    if (i.channels === undefined) return { kind: 'none' };
+    return checkChannels(i.channels) ?? { kind: 'rgbwaf', channels: i.channels };
+  }
+
+  /** Apply on tape B in 5C, as commands and what the light will be. */
+  private buildApply(
+    conn: Conn,
+    f: Fitting,
+    i: Extract<Intent, { kind: 'apply' }>,
+  ): Built | string {
+    if (i.fade !== undefined) {
+      const bad = fadeProblem(i.fade);
+      if (bad !== undefined) return bad;
+    }
+    if (i.arc !== undefined && (!Number.isInteger(i.arc) || i.arc < 0 || i.arc > 254))
+      return 'A level is an arc level from 0 to 254.';
+    const colour = this.colourAsked(i);
+    if (typeof colour === 'string') return colour;
+    const ask = { arc: i.arc, colour, fade: i.fade };
+    const again = i.arc !== undefined || colour.kind !== 'none';
+    return buildFive(f, this.fiveNow(conn, f), ask, this.ceiling, again);
   }
 
   /**
@@ -1125,6 +1496,12 @@ export class Engine {
   async request(intent: Intent, source: Source): Promise<RequestResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false, reason: 'Hardware: disconnected.' };
+    // Said here first, or a colour would be refused for what a driver in the other type lacks.
+    if ('address' in intent && intent.address === TAPE_B && conn.tapeB.held)
+      return {
+        ok: false,
+        reason: `Tape B is left alone until its driver is in ${this.tapeB}. The Devices page says what to do.`,
+      };
     switch (intent.kind) {
       case 'level':
         if (!Number.isInteger(intent.address) || intent.address < 0 || intent.address > 63)
@@ -1140,7 +1517,10 @@ export class Engine {
         });
         return { ok: true, answers: [], queued: true };
       case 'tc': {
-        const bad = this.checkColour(conn, intent.address, 'tc');
+        const bad =
+          this.fittingAt(conn, intent.address) === undefined
+            ? this.checkColour(conn, intent.address, 'tc')
+            : undefined;
         if (bad !== undefined) return { ok: false, reason: bad };
         if (!Number.isInteger(intent.mirek) || intent.mirek < 1 || intent.mirek > 0xfffe)
           return { ok: false, reason: 'A colour temperature is 1 to 65534 mirek.' };
@@ -1154,7 +1534,9 @@ export class Engine {
       }
       case 'rgbwaf': {
         const bad =
-          this.checkColour(conn, intent.address, 'rgbwaf') ?? checkChannels(intent.channels);
+          (this.fittingAt(conn, intent.address) === undefined
+            ? this.checkColour(conn, intent.address, 'rgbwaf')
+            : undefined) ?? checkChannels(intent.channels);
         if (bad !== undefined) return { ok: false, reason: bad };
         this.coalescer.set(`rgbwaf:${String(intent.address)}`, {
           kind: 'rgbwaf',
@@ -1165,10 +1547,29 @@ export class Engine {
         return { ok: true, answers: [], queued: true };
       }
       case 'apply': {
+        const f = this.fittingAt(conn, intent.address);
+        if (f !== undefined)
+          return this.inTurn(conn, async () => {
+            const b = this.buildApply(conn, f, intent);
+            if (typeof b === 'string') return { ok: false, reason: b };
+            if (b.commands.length === 0) {
+              if (b.light.arc > 0) return { ok: false, reason: 'Nothing to apply.' };
+              this.keepAsked(conn, b.light, b.levels);
+              return {
+                ok: true,
+                answers: [],
+                shown: 'The light is off. It keeps this colour for when it is on.',
+              };
+            }
+            return this.sendFive(conn, b, txOf(b.commands, source, 'apply'));
+          });
         const cmds = this.compileApply(conn, intent);
         if (typeof cmds === 'string') return { ok: false, reason: cmds };
         if (cmds.length === 0) return { ok: false, reason: 'Nothing to apply.' };
-        return fromTx(await conn.scheduler.submit(txOf(cmds, source, 'apply')));
+        const r = fromTx(await conn.scheduler.submit(txOf(cmds, source, 'apply')));
+        return r.ok && this.near(conn, intent.address, intent.channels)
+          ? { ...r, shown: NEAR_SENT }
+          : r;
       }
       case 'raw': {
         const frame: Frame = { a: intent.a & 0xff, b: intent.b & 0xff };
@@ -1192,19 +1593,47 @@ export class Engine {
             return { ok: false, reason: `Unknown command ${c.id}.` };
           }
         }
+        const label = intent.label ?? intent.commands.map(commandText).join(', ');
+        const f = intent.light === true ? this.fitting(conn) : undefined;
+        if (f !== undefined)
+          return this.inTurn(conn, async () => {
+            const o = this.forOutputs(conn, f, intent.commands);
+            if (o.commands.length === 0) return { ok: true, answers: [] };
+            const tx = txOf(o.commands, source, label);
+            return o.light === undefined || o.levels === undefined
+              ? fromTx(await conn.scheduler.submit(tx))
+              : this.sendFive(conn, { light: o.light, levels: o.levels }, tx);
+          });
         let tx: Transaction;
         try {
-          tx = txOf(
-            intent.commands,
-            source,
-            intent.label ?? intent.commands.map(commandText).join(', '),
-          );
+          tx = txOf(intent.commands, source, label);
         } catch (e) {
           return { ok: false, reason: e instanceof Error ? e.message : String(e) };
         }
         return fromTx(await conn.scheduler.submit(tx));
       }
     }
+  }
+
+  /** Send a change to tape B's five outputs, and keep what was asked for once it has gone. */
+  private async sendFive(
+    conn: Conn,
+    b: Pick<Built, 'light' | 'levels' | 'note'>,
+    tx: Transaction,
+  ): Promise<RequestResult> {
+    const r = fromTx(await conn.scheduler.submit(tx));
+    if (!r.ok) return r;
+    this.keepAsked(conn, b.light, b.levels);
+    return b.note === undefined || r.note !== undefined ? r : { ...r, note: b.note };
+  }
+
+  /** True when a mix of white and colour goes to gear that lights one side at a time. */
+  private near(conn: Conn, address: number, channels: Channels | undefined): boolean {
+    return (
+      channels !== undefined &&
+      oneSided(conn.facts.get(address)) &&
+      onOneSide({ arc: 0, colour: { kind: 'rgbwaf', channels } }).near
+    );
   }
 
   /** SPEC D2: drive each address the way it reports it can be driven. */
@@ -1225,22 +1654,24 @@ export class Engine {
     const a = short(n);
     const cmds: Command[] = [];
     if (i.fade !== undefined) {
-      const v = i.fade.value;
-      if (i.fade.kind === 'standard') {
-        if (!Number.isInteger(v) || v < 0 || v > 15) return 'A fade time is 0 to 15.';
-        cmds.push({ id: 'DTR0', value: v }, { id: 'SET_FADE_TIME', address: a });
-      } else {
-        // 0 is no fade at all. Other bytes must name a time (dali.md section 7).
-        if (!Number.isInteger(v) || v < 0 || (v !== 0 && extendedFadeMs(v) === 0))
-          return 'That is not an extended fade time.';
-        // The extended fade is used only while the fade time is 0 (dali.md section 7).
-        cmds.push(
-          { id: 'DTR0', value: 0 },
-          { id: 'SET_FADE_TIME', address: a },
-          { id: 'DTR0', value: v },
-          { id: 'SET_EXTENDED_FADE_TIME', address: a },
-        );
-      }
+      const bad = fadeProblem(i.fade);
+      if (bad !== undefined) return bad;
+      cmds.push(...fadeCommands(a, i.fade));
+    }
+    // White and colour together, on gear that lights one or the other: the nearest it has.
+    if (
+      i.channels !== undefined &&
+      oneSided(conn.facts.get(n)) &&
+      checkChannels(i.channels) === undefined
+    ) {
+      const { channels, ...rest } = i;
+      const s = onOneSide({ arc: i.arc ?? 0, colour: { kind: 'rgbwaf', channels } });
+      i = {
+        ...rest,
+        ...(i.arc === undefined ? {} : { arc: s.arc }),
+        ...(s.colour.kind === 'tc' ? { mirek: s.colour.mirek } : {}),
+        ...(s.colour.kind === 'rgbwaf' ? { channels: s.colour.channels } : {}),
+      };
     }
     if (i.mirek !== undefined && i.channels !== undefined)
       return 'Apply a colour temperature or channels, not both.';
@@ -1264,7 +1695,7 @@ export class Engine {
     if (i.channels !== undefined) {
       const bad = this.checkColour(conn, n, 'rgbwaf') ?? checkChannels(i.channels);
       if (bad !== undefined) return bad;
-      cmds.push(...rgbwafCommands(a, i.channels, activate));
+      cmds.push(...rgbwafCommands(a, i.channels, activate, channelsOf(conn.facts.get(n))));
     }
     if (i.arc !== undefined) {
       if (!Number.isInteger(i.arc) || i.arc < 0 || i.arc > 254)
@@ -1279,6 +1710,8 @@ export class Engine {
   private async sendLive(key: string, v: LiveValue): Promise<CoalescedResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false };
+    const f = this.fittingAt(conn, v.address);
+    if (f !== undefined) return this.inTurn(conn, () => this.sendLiveFive(conn, f, key, v));
     const a = short(v.address);
     const now = this.clock.now();
     let cmds: Command[];
@@ -1303,29 +1736,51 @@ export class Engine {
         label = 'colour temperature';
         break;
       case 'rgbwaf':
-        cmds = rgbwafCommands(a, v.channels, true);
+        {
+          const facts = conn.facts.get(v.address);
+          const s = oneSided(facts)
+            ? onOneSide({ arc: 0, colour: { kind: 'rgbwaf', channels: v.channels } }).colour
+            : undefined;
+          cmds =
+            s?.kind === 'tc'
+              ? tcCommands(a, s.mirek, true)
+              : rgbwafCommands(
+                  a,
+                  s?.kind === 'rgbwaf' ? s.channels : v.channels,
+                  true,
+                  channelsOf(facts),
+                );
+        }
         label = 'colour';
         break;
     }
     const r = await conn.scheduler.submit(txOf(cmds, v.source, label));
     const at = this.clock.now();
+    if (r.kind === 'done' && v.kind === 'level') {
+      if (v.live) this.lastLiveDapc.set(v.address, at);
+      else this.lastLiveDapc.delete(v.address);
+    }
+    const near = v.kind === 'rgbwaf' && this.near(conn, v.address, v.channels);
+    return this.liveResult(key, v, r, near ? NEAR_SENT : undefined);
+  }
+
+  /** Say what became of a live control's newest value. */
+  private liveResult(key: string, v: LiveValue, r: TxResult, shown?: string): CoalescedResult {
+    const at = this.clock.now();
     if (r.kind === 'done') {
-      if (v.kind === 'level') {
-        if (v.live) this.lastLiveDapc.set(v.address, at);
-        else this.lastLiveDapc.delete(v.address);
-      }
       const sent = r.tx.frames.map((f) => decode(f.frame)).filter((c) => c?.id === 'DAPC');
       const what =
         v.kind === 'level'
-          ? `level ${String(sent[0]?.value ?? v.arc)}`
+          ? `level ${String((sent.length === 1 ? sent[0]?.value : undefined) ?? v.arc)}`
           : v.kind === 'tc'
             ? `${String(v.mirek)} mirek`
             : `channels ${v.channels.join(' ')}`;
+      const note = r.note !== undefined && r.note !== '' ? r.note : undefined;
       this.setFeedback(
         key,
         at,
-        r.note !== undefined && r.note !== '' ? 'clamped' : 'sent',
-        r.note !== undefined && r.note !== '' ? `Sent ${what}. ${r.note}` : `Sent ${what}.`,
+        note === undefined ? 'sent' : 'clamped',
+        [`Sent ${what}.`, note, shown].filter((x) => x !== undefined).join(' '),
       );
       return { ok: true };
     }
@@ -1335,6 +1790,57 @@ export class Engine {
     }
     this.setFeedback(key, at, 'refused', `Refused: ${r.reason}`);
     return { ok: false };
+  }
+
+  /** A live control on tape B in 5C: only the outputs that change are sent. */
+  private async sendLiveFive(
+    conn: Conn,
+    f: Fitting,
+    key: string,
+    v: LiveValue,
+  ): Promise<CoalescedResult> {
+    const ask: Ask =
+      v.kind === 'level'
+        ? { arc: v.arc }
+        : {
+            colour:
+              v.kind === 'tc'
+                ? { kind: 'tc', mirek: v.mirek }
+                : { kind: 'rgbwaf', channels: v.channels },
+          };
+    const b = buildFive(f, this.fiveNow(conn, f), ask, this.ceiling);
+    if (b.commands.length === 0) {
+      this.keepAsked(conn, b.light, b.levels);
+      this.setFeedback(
+        key,
+        this.clock.now(),
+        'sent',
+        b.light.arc > 0 ? 'It is there already.' : 'Kept for when the light is on.',
+      );
+      return { ok: true };
+    }
+    const cmds = v.kind === 'level' && v.live ? this.smoothly(conn, f, b.commands) : b.commands;
+    const r = await conn.scheduler.submit(txOf(cmds, v.source, 'tape B'));
+    if (r.kind === 'done') this.keepAsked(conn, b.light, b.levels);
+    return this.liveResult(key, v, r, b.note);
+  }
+
+  /**
+   * A moving level on five outputs. Where the bus carries them all in the 200 ms a DAPC sequence
+   * allows, each output fades between them. Where it does not, as through the hasseb, a fade left on
+   * the outputs would drag behind the control, so it is taken off first.
+   */
+  private smoothly(conn: Conn, f: Fitting, cmds: Command[]): Command[] {
+    if (f.group !== undefined) {
+      const all: Command[] = [{ id: 'ENABLE_DAPC_SEQUENCE', address: group(f.group) }, ...cmds];
+      const end = planFrames(framesForAll(all), 0, conn.governor.timing).at(-1)?.end ?? Infinity;
+      if (end <= DAPC_SEQUENCE_MS) return all;
+    }
+    const fades = f.outputs.some((n) => {
+      const g = conn.governor.shadow.byShortAddress(n)?.gear.snapshot();
+      return g !== undefined && (g.fadeTime > 0 || g.extendedFade > 0);
+    });
+    return fades ? [...fittingFade(f, { kind: 'extended', value: 0 }), ...cmds] : cmds;
   }
 
   private setFeedback(
@@ -1371,17 +1877,18 @@ export class Engine {
     };
     const early = tooHigh();
     if (early !== undefined) return early;
-    return this.rebuild(units, tooHigh, source, (now) => {
+    const ids = units.flatMap((u) => this.sim.unitsOf(u).map((x) => x.id));
+    return this.rebuild(ids, tooHigh, source, (now) => {
       for (const unit of units) {
         const next = setup[unit];
         if (next === undefined) continue;
-        const old = this.sim.unit(unit)?.gear;
-        const gear = new Da5l(unitProfile(unit, next), {
-          shortAddress: old?.shortAddress ?? (unit === 'A' ? 0 : 1),
-          at: now,
-          ...(unit === 'B' ? { seed: 0x1234567 } : {}),
-        });
-        this.sim.replace({ id: unit, gear }, (u) => u.id === unit);
+        const base = this.sim.unitsOf(unit)[0]?.gear.shortAddress ?? BENCH_ADDRESS[unit];
+        if (unit === 'B') this.buildB(next, now, base);
+        else
+          this.sim.replaceDriver(
+            unit,
+            driverUnits({ unit, lightType: 'C2', setup: next, base, at: now }),
+          );
         this.benchSetup = { ...this.benchSetup, [unit]: next };
       }
     });
@@ -1395,6 +1902,11 @@ export class Engine {
     if (!isPerson(source)) return no('Only a person changes the simulated drivers.');
     if (this.rebuilding)
       return no('The simulated bench is being rebuilt. Try again when it is done.');
+    const clash = extraClash(extras, this.tapeB);
+    if (clash !== undefined)
+      return no(
+        `Tape B is in 5C and takes addresses 1 to 5, so A${String(clash.address)} is not free. Choose one from 6 up.`,
+      );
     const same = (a: ExtraUnit, b: ExtraUnit) =>
       a.address === b.address && a.lightType === b.lightType;
     const going = this.extras.filter((e) => !extras.some((n) => same(e, n)));
@@ -1505,6 +2017,10 @@ export class Engine {
     if (!isPerson(source)) return no('Only a person can commission drivers.');
     const conn = this.active();
     if (conn === undefined) return no('Hardware: disconnected.');
+    if (this.tapeB === '5C')
+      return no(
+        'Tape B is set to 5C. Commissioning gives addresses in a random order, and its five outputs need five in a row. Set the address at the driver’s buttons.',
+      );
     if (!conn.governor.isUnlocked('reset')) return no('Commissioning needs the reset unlock.');
     if (typed !== 'commission') return no('Type "commission" to confirm.');
     this.stopRunsFor('Commissioning started.');
@@ -1651,6 +2167,14 @@ export class Engine {
       },
       compile: (intent) => this.compile(intent),
       devices: () => this.deviceViews(),
+      outputLevels: (n, arc) => {
+        const conn = this.active();
+        const f = conn === undefined ? undefined : this.fittingAt(conn, n);
+        if (conn === undefined || f === undefined) return undefined;
+        const { colour } = this.fiveNow(conn, f).light;
+        const { levels } = levelsFor(f.order, { arc, colour }, this.ceiling);
+        return f.outputs.map((at, i) => [at, levels[i] ?? 0] as const);
+      },
       colourWaits: (n) => this.colourWaits(n),
       ceilingArc: () => this.ceiling,
       dtr: () => this.dtrView(),
@@ -1694,7 +2218,16 @@ export class Engine {
             return `Unknown command ${c.id}.`;
           }
         }
-        return { commands: [...intent.commands], notes: [] };
+        {
+          const f = intent.light === true ? this.fitting(conn) : undefined;
+          return {
+            commands:
+              f === undefined
+                ? [...intent.commands]
+                : this.forOutputs(conn, f, intent.commands).commands,
+            notes: [],
+          };
+        }
       case 'raw': {
         const c = decode({ a: intent.a & 0xff, b: intent.b & 0xff });
         return c === undefined
@@ -1702,7 +2235,10 @@ export class Engine {
           : { commands: [c], notes: [] };
       }
       case 'apply': {
-        const cmds = this.compileApply(conn, intent);
+        const f = this.fittingAt(conn, intent.address);
+        const built = f === undefined ? undefined : this.buildApply(conn, f, intent);
+        if (typeof built === 'string') return built;
+        const cmds = built?.commands ?? this.compileApply(conn, intent);
         if (typeof cmds === 'string') return cmds;
         if (cmds.length === 0) return 'Nothing to apply.';
         return { commands: cmds, notes: [] };
@@ -1803,6 +2339,9 @@ export class Engine {
         now: this.clock.now(),
         source,
         auto: this.autoOf(conn),
+        ...(this.tapeB === '5C'
+          ? { five: { addresses: TAPE_B_ADDRESSES, order: this.order } }
+          : {}),
         forMs: Math.max(DRY_EFFECT_MS, 2 * (plan.periodMs ?? 0)),
         breathe: () => {
           const go = () => this.stops === stops && !this.latched;
@@ -1926,8 +2465,14 @@ export class Engine {
           until: (time) => this.sleepIn(job, Math.max(0, time - this.clock.now())),
           stopped: () => job.aborted,
           patienceMs: ROW_PATIENCE_MS,
-          submitRow: (row) =>
-            submit(txOf(rowCommands(row, auto(row.address)), source, `${kind} "${name}"`)),
+          submitRow: async (row) => {
+            const r = await submit(
+              txOf(rowCommands(row, auto(row.address)), source, `${kind} "${name}"`),
+            );
+            if (r.kind === 'done' && row.five !== undefined)
+              this.keepAsked(conn, { arc: row.arc, colour: row.five.colour }, row.five.to);
+            return r;
+          },
           progress: (row, cycle, lateMs) => {
             late = Math.max(late, lateMs);
             this.runView = view(row + 1, cycle, late);
@@ -2030,7 +2575,7 @@ export class Engine {
           : `A${String(bad.address)} is not verified yet, so ${label} is left alone.`;
       },
       send: async (commands, label) =>
-        result(await this.request({ kind: 'commands', commands, label }, 'switch')),
+        result(await this.request({ kind: 'commands', commands, label, light: true }, 'switch')),
       recall: async (a) => result(await this.sceneRecall(a.target, a.slot, a.fade, 'switch')),
       run: async (a) => {
         const def = this.switchRuns.get(`${a.what}:${a.name}`);
@@ -2066,12 +2611,25 @@ export class Engine {
   /** Write a look to one slot of one driver, and check the level it reads back. */
   async sceneWrite(address: number, slot: number, look: Look, source: Source): Promise<Outcome> {
     if (!isPerson(source)) return no('Only a person writes a look to a driver.');
-    const facts = this.active()?.facts.get(address);
+    const active = this.active();
+    const f = active === undefined ? undefined : this.fittingAt(active, address);
+    if (active !== undefined && f !== undefined) {
+      const made = fiveLevels(f, look, this.fiveNow(active, f).light.colour, this.ceiling);
+      if (typeof made === 'string') return no(made);
+      return this.sceneJob(`Look "${look.name}" to tape B`, (_conn, submit) =>
+        writeSlotFive(submit, source, f, slot, made),
+      );
+    }
+    const facts = active?.facts.get(address);
     const drive = facts?.drive;
     if (facts === undefined || drive === undefined)
       return no(`A${String(address)} has not been read yet. Scan first.`);
     const unfit = lookFits(look, drive, takes(facts, 'rgbwaf'));
     if (unfit !== undefined) return no(unfit);
+    if (oneSided(facts)) {
+      const { arc, colour } = onOneSide(look);
+      look = { ...look, arc, colour };
+    }
     return this.sceneJob(`Look "${look.name}" to A${String(address)}`, (_conn, submit) =>
       writeSlot(
         submit,
@@ -2081,6 +2639,7 @@ export class Engine {
         look,
         drive,
         drive === 'tc' && takes(facts, 'rgbwaf'),
+        channelsOf(facts),
       ),
     );
   }
@@ -2088,14 +2647,14 @@ export class Engine {
   async sceneRemove(address: number, slot: number, source: Source): Promise<Outcome> {
     if (!isPerson(source)) return no('Only a person removes a look from a driver.');
     return this.sceneJob(`Remove A${String(address)} slot ${String(slot)}`, (_conn, submit) =>
-      removeSlot(submit, source, address, slot),
+      this.eachOutput(address, (n) => removeSlot(submit, source, n, slot)),
     );
   }
 
   /** Read a driver's sixteen slots again, for the slot map. */
   async sceneRead(address: number, source: Source): Promise<Outcome> {
     return this.sceneJob(`Read the slots of A${String(address)}`, (_conn, submit) =>
-      readSlots(submit, source, address),
+      this.eachOutput(address, (n) => readSlots(submit, source, n)),
     );
   }
 
@@ -2106,9 +2665,18 @@ export class Engine {
     fade: FadeSetting | undefined,
     source: Source,
   ): Promise<Outcome> {
-    return this.sceneJob(`Recall scene ${String(slot)}`, (_conn, submit) =>
-      recallSlot(submit, source, target, slot, fade),
-    );
+    return this.sceneJob(`Recall scene ${String(slot)}`, async (conn, submit) => {
+      const f = target.kind === 'short' ? this.fittingAt(conn, target.n) : undefined;
+      if (f === undefined) await recallSlot(submit, source, target, slot, fade);
+      else await this.inTurn(conn, () => recallSlotFive(submit, source, f, slot, fade));
+    });
+  }
+
+  /** Do something for a driver, or for each of tape B's outputs when it is in 5C. */
+  private async eachOutput(address: number, fn: (n: number) => Promise<void>): Promise<void> {
+    const conn = this.active();
+    const f = conn === undefined ? undefined : this.fittingAt(conn, address);
+    for (const n of f?.outputs ?? [address]) await fn(n);
   }
 
   /**
@@ -2345,6 +2913,18 @@ export class Engine {
       feedback: [...this.feedback.values()],
       bench: (['A', 'B'] as const).map((unit) => ({ unit, setup: this.benchSetup[unit] })),
       extras: this.extras,
+      tapeB: {
+        type: this.tapeB,
+        order: this.order,
+        ...(this.target === 'simulator'
+          ? this.simConn.tapeB
+          : (conn?.tapeB ?? {
+              state: 'unknown',
+              text: 'Tape B’s driver is looked at when the hardware is connected.',
+              steps: [],
+              held: false,
+            })),
+      },
       switches: this.switches.view(),
     };
   }
@@ -2375,7 +2955,11 @@ export class Engine {
         ...(i?.scenes === undefined ? {} : { scenes: i.scenes }),
       });
     }
-    return devices;
+    const f = this.fitting(conn);
+    if (f === undefined) return devices;
+    const now = this.clock.now();
+    const levels = f.outputs.map((n) => g.shadow.byShortAddress(n)?.gear.levelAt(now) ?? 0);
+    return mergeDevices(f, devices, presentArc(f, this.fiveNow(conn, f), levels));
   }
 
   private lightOf(conn: Conn): LightView[] {
@@ -2404,6 +2988,8 @@ export class Engine {
         labels: [...drive.labels],
       });
     }
-    return out.sort((x, y) => x.address - y.address);
+    out.sort((x, y) => x.address - y.address);
+    const f = this.fitting(conn);
+    return f === undefined ? out : mergeLight(f, out, this.fiveNow(conn, f));
   }
 }

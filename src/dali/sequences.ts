@@ -52,11 +52,16 @@ export function tcCommands(address: Address, mirek: number, activate = true): Co
   return out;
 }
 
-/** RGB then WAF, each 0 to 254 or 255 for no change, then ACTIVATE (as `tools/first_light.py`). */
+/**
+ * RGB then WAF, each 0 to 254 or 255 for no change, then ACTIVATE (as `tools/first_light.py`). Gear
+ * that reports three channels or fewer has nothing to do with W, A and F, so with `channels` given
+ * those frames are left out: 5 of the 11 that a colour with its level takes.
+ */
 export function rgbwafCommands(
   address: Address,
   mix: readonly [number, number, number, number, number, number],
   activate = true,
+  channels = 6,
 ): Command[] {
   const [r, g, b, w, a, f] = mix;
   const out: Command[] = [
@@ -64,11 +69,9 @@ export function rgbwafCommands(
     dtr(1, g),
     dtr(2, b),
     { id: 'DT8_SET_TEMPORARY_RGB', address },
-    dtr(0, w),
-    dtr(1, a),
-    dtr(2, f),
-    { id: 'DT8_SET_TEMPORARY_WAF', address },
   ];
+  if (channels > 3)
+    out.push(dtr(0, w), dtr(1, a), dtr(2, f), { id: 'DT8_SET_TEMPORARY_WAF', address });
   if (activate) out.push({ id: 'DT8_ACTIVATE', address });
   return out;
 }

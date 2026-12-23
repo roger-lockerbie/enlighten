@@ -11,7 +11,7 @@ import { arcToFraction, percentToArcNearest } from '../dali/curve.ts';
 import { kelvinToMirek } from '../dali/sequences.ts';
 import type { Channels } from '../engine/engine.ts';
 import type { Edit, LookColour } from './look.ts';
-import { planTimed, type Driver, type Plan, type TimedStep } from './plan.ts';
+import { planTimed, type Driver, type Plan, type PlanOptions, type TimedStep } from './plan.ts';
 
 export const EFFECT_IDS = [
   'breathe',
@@ -407,7 +407,7 @@ const hueDrift: Build = (v, drivers) => {
   for (const d of drivers) {
     const base = baseChannels(d);
     // Towards green, towards blue, towards a pale yellow, and back. Red is never raised alone, so
-    // no step is a move to or from saturated red (SPEC S3.5).
+    // no step is a move to or from strong red (SPEC S3.4).
     const tints: Channels[] = [
       tinted(base, [0, a, 0]),
       tinted(base, [0, 0, a]),
@@ -563,6 +563,7 @@ export function planEffect(
   def: EffectDef,
   drivers: readonly Driver[],
   ceiling: number,
+  options: PlanOptions = {},
 ): Edit<Plan> {
   const wrong = paramsProblem(def.type, def.params);
   if (wrong !== undefined) return bad(wrong);
@@ -580,7 +581,7 @@ export function planEffect(
   if (aimed.length === 0) return bad('None of the drivers chosen is there.');
   const built = BUILD[def.type](def.params, aimed, ceiling);
   if (!built.ok) return built;
-  const plan = planTimed(built.value.steps, drivers, ceiling, notes);
+  const plan = planTimed(built.value.steps, drivers, ceiling, notes, options);
   if (!plan.ok) return plan;
   return {
     ok: true,

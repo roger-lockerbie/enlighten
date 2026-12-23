@@ -5,7 +5,7 @@
 import type { Address } from '../dali/address.ts';
 import { decode, frameText, type Command, type Frame } from '../dali/codec.ts';
 import { spec, type CommandSpec } from '../dali/commands.ts';
-import { arcToFraction } from '../dali/curve.ts';
+import { arcToFraction, fractionToArcFloor, STEP_RATIO } from '../dali/curve.ts';
 import { normaliseExtendedFade } from '../dali/fade.ts';
 import type { TxFrame } from '../dali/sequences.ts';
 import type { BusReply } from '../dali/reply.ts';
@@ -16,9 +16,9 @@ import {
   wireMs,
   type BusTiming,
 } from '../bus/timing.ts';
-import type { Simulator, SimUnit } from '../sim/simulator.ts';
+import { driverOf, type Simulator, type SimUnit } from '../sim/simulator.ts';
 import { Da5l, RESET_DEAF_MS } from '../sim/gear.ts';
-import { da5l, type Da5lProfile } from '../sim/profile.ts';
+import { da5l, OUTPUT_INDEXES, type Da5lProfile, type OutputOrder } from '../sim/profile.ts';
 import { maxArcForMix, measure, mixSum, WORST_FACTS, type ColourFacts, type Side } from './mix.ts';
 import { breach, FlashCount, type Reached } from './rate/flash.ts';
 import {
@@ -327,6 +327,8 @@ export class Governor {
   private readonly flashes = new FlashCount((u) => this.lightOf(u));
   /** Addresses that take no light change but OFF for now, with the reason. */
   private readonly held = new Map<number, { reason: string; retryMs?: number }>();
+  /** Tape B's five addresses in 5C and what each lights, when the app is set to it (ADR 0029). */
+  private five: { addresses: readonly number[]; order: OutputOrder } | undefined;
   /** Approvals this governor issued, so a router can refuse another connection's (ADR 0012). */
   private readonly approvals = new WeakSet<object>();
 
@@ -358,10 +360,86 @@ export class Governor {
     else for (const n of addresses) this.held.delete(n);
   }
 
-  /** The name the flash limit counts a unit's light under. */
+  /**
+   * Say that five addresses in a row are the outputs of one driver, as tape B is in 5C, or that none
+   * are. They light one tape, so the flash limit and the ceiling take them as one light. On hardware
+   * the next scan of an address builds its model with the output it lights.
+   */
+  setFive(addresses: readonly number[] | undefined, order: OutputOrder): void {
+    this.five = addresses === undefined ? undefined : { addresses: [...addresses], order };
+    if (this.target !== 'hardware' || this.five === undefined) return;
+    // Outputs modelled already take the new order. Nothing else about them changes.
+    for (const u of [...this.shadow.all]) {
+      if (u.output === undefined) continue;
+      const set = { ...u.gear.profile.settings, outputs5C: order };
+      const gear = new Da5l(
+        da5l('5C', 'tc', set, u.output),
+        { deviceTypesOverride: u.gear.deviceTypes },
+        u.gear.snapshot(),
+      );
+      this.shadow.replace({ ...u, gear }, (x) => x.id === u.id);
+    }
+  }
+
+  /** True when all five addresses have answered as plain dimmers. */
+  get fiveFound(): boolean {
+    return (
+      this.five?.addresses.every((n) => {
+        const i = this.info.get(n);
+        return i?.present === true && i.deviceTypes?.length === 1 && i.deviceTypes[0] === 6;
+      }) === true
+    );
+  }
+
+  /** True when a group holds the five outputs and, as far as can be known, nothing else. */
+  fiveAlone(group: number): boolean {
+    const five = this.five?.addresses;
+    if (five === undefined || this.stale || this.unaddressedPresent) return false;
+    const inIt = this.members({ kind: 'group', n: group });
+    return (
+      inIt.length === five.length &&
+      five.every((n) => {
+        const g = this.info.get(n)?.groups;
+        return inIt.includes(n) && g !== undefined && (g & (1 << group)) !== 0;
+      })
+    );
+  }
+
+  /** The level an address is at or fading to, or undefined when it is not known. */
+  heading(n: number): number | undefined {
+    const u = this.shadow.byShortAddress(n);
+    return u === undefined || this.info.get(n)?.levelKnown !== true
+      ? undefined
+      : Math.round(u.gear.finalLevel());
+  }
+
+  /** Whether gear without a short address answered, as asked outside a scan. */
+  noteUnaddressed(present: boolean): void {
+    this.unaddressedPresent = present;
+  }
+
+  /** The name the flash limit counts a unit's light under: five outputs of one driver are one light. */
   private lightOf(u: SimUnit): string {
     const n = u.gear.shortAddress;
-    return n === null ? `unit ${u.id}` : `A${String(n)}`;
+    return n === null ? `unit ${driverOf(u)}` : `A${String(n - (u.output ?? 0))}`;
+  }
+
+  /** The units that light one tape with this one: the five outputs of a driver in 5C, or the unit alone. */
+  private together(sim: Simulator, u: SimUnit): SimUnit[] {
+    return u.output === undefined ? [u] : sim.unitsOf(driverOf(u));
+  }
+
+  /** What five outputs add up to where they are heading, as a share of one output at full. */
+  private sumOf(units: readonly SimUnit[]): number {
+    return units.reduce((s, u) => s + arcToFraction(u.gear.finalLevel()), 0);
+  }
+
+  /**
+   * The most that five outputs may add up to. Each level is a whole number, so a mix worked out to be
+   * at the ceiling can be up to half a level over.
+   */
+  private get sumLimit(): number {
+    return arcToFraction(this.ceiling) * Math.sqrt(STEP_RATIO) * (1 + 1e-9);
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -904,7 +982,26 @@ export class Governor {
         over.push(u);
         if (after > this.maxMeasure(this.shadow, u.id, from, to) + 1e-9) worse = true;
       }
-      if (over.length === 0) {
+      // Five outputs that light one tape are held together, by where the transaction leaves them.
+      const caps = new Map<string, number>();
+      for (const u of fork.all) {
+        if (u.output !== 0) continue;
+        const units = this.together(fork, u);
+        const sum = this.sumOf(units);
+        if (sum <= this.sumLimit) continue;
+        if (sum > this.sumOf(this.shadow.unitsOf(driverOf(u))) + 1e-9) worse = true;
+        // The outputs this transaction sets share what the others leave.
+        const set = this.sumOf(
+          units.filter((x) =>
+            planned.some(
+              (p) =>
+                p.cmd.id === 'DAPC' && p.cmd.address !== undefined && x.gear.hears(p.cmd.address),
+            ),
+          ),
+        );
+        caps.set(driverOf(u), Math.max(0, arcToFraction(this.ceiling) - (sum - set)) / (set || 1));
+      }
+      if (over.length === 0 && caps.size === 0) {
         return { ok: true, tx: current, note: current === tx ? '' : loweredNote(tx, current) };
       }
       // Lower each DAPC that reaches an over-ceiling unit to the level its mix allows.
@@ -922,6 +1019,11 @@ export class Governor {
             this.sideOf(u, to, info),
           );
           cap = Math.min(cap, maxArcForMix(this.ceiling, sum));
+        }
+        for (const u of fork.all) {
+          const share = caps.get(driverOf(u));
+          if (share === undefined || !u.gear.hears(p.cmd.address)) continue;
+          if (share < 1) cap = Math.min(cap, fractionToArcFloor(arcToFraction(value) * share));
         }
         if (cap >= value || cap < 1) return f;
         return { ...f, frame: { a: f.frame.a, b: cap } };
@@ -1008,13 +1110,27 @@ export class Governor {
     if (types.includes(6) && i.fastFade === undefined)
       return no('The fast fade time was not read back.');
     // A fresh unit each time, so the light type, physical minimum and device types match the read-backs.
-    const profile = profileFor(types, i.colour, i.physicalMinimum ?? 85);
+    const place = types.length === 1 && types[0] === 6 ? this.five?.addresses.indexOf(n) : -1;
+    const output = OUTPUT_INDEXES.find((k) => k === place);
+    const profile =
+      output === undefined || this.five === undefined
+        ? profileFor(types, i.colour, i.physicalMinimum ?? 85)
+        : da5l(
+            '5C',
+            'tc',
+            { physicalMinimum: i.physicalMinimum ?? 85, outputs5C: this.five.order },
+            output,
+          );
     const gear = new Da5l(profile, {
       shortAddress: n,
       at: this.lastAt,
       deviceTypesOverride: types,
     });
-    const unit = { id: `hw${String(n)}`, gear };
+    const unit: SimUnit = {
+      id: `hw${String(n)}`,
+      gear,
+      ...(output === undefined ? {} : { driver: 'hw tape B', output }),
+    };
     this.shadow.replace(unit, (u) => u.gear.shortAddress === n);
     unit.gear.applyFacts(
       {
@@ -1371,6 +1487,8 @@ export class Governor {
   overCeiling(n: number, at: number): boolean {
     const u = this.shadow.byShortAddress(n);
     if (u === undefined) return false;
+    if (u.output !== undefined && this.sumOf(this.together(this.shadow, u)) > this.sumLimit)
+      return true;
     // From now to the end of every fade: a level and a mix fading together can peak later.
     const to = Math.max(at, u.gear.settlesAt()) + 1;
     return this.maxMeasure(this.shadow, u.id, at, to) > arcToFraction(this.ceiling) + 1e-9;

@@ -117,7 +117,7 @@ async function activateColour(ctx: CheckContext, n: number): Promise<void> {
       number,
       number,
     ];
-    await sendWhenAllowed(ctx, rgbwafCommands(a, mix, true), 'warm colour');
+    await sendWhenAllowed(ctx, rgbwafCommands(a, mix, true, facts.channels), 'warm colour');
   }
 }
 

@@ -12,7 +12,7 @@ import type { Look } from '../design/look.ts';
 import type { Plate } from '../switch/plate.ts';
 import type { Outcome } from '../safety/governor.ts';
 import type { Unlock } from '../safety/types.ts';
-import type { ExtraUnit, UnitSetup } from '../sim/settings.ts';
+import type { ExtraUnit, TapeBSetting, UnitSetup } from '../sim/settings.ts';
 import type {
   FadeSetting,
   Intent,
@@ -81,6 +81,10 @@ export type Call =
     }
   /** Set the whole list of simulated drivers beyond the bench's two (SPEC R14.2). */
   | { readonly op: 'extras'; readonly extras: readonly ExtraUnit[] }
+  /** Set tape B's light type, and what each of its outputs lights in 5C (ADR 0029). */
+  | { readonly op: 'tapeB'; readonly setting: TapeBSetting }
+  /** Look at tape B's driver again. */
+  | { readonly op: 'recheckTapeB' }
   /** A typed console line, with the page's aliases and `use` default. Parsed again in the worker. */
   | {
       readonly op: 'console';
@@ -118,6 +122,8 @@ export type ToWorker =
       readonly bench?: Partial<Record<'A' | 'B', UnitSetup>>;
       /** The extra simulated drivers, from the page's stored preferences. */
       readonly extras?: readonly ExtraUnit[];
+      /** Tape B's light type and output order, from the page's stored preferences. */
+      readonly tapeB?: TapeBSetting;
     }
   | { readonly type: 'heartbeat'; readonly visible: boolean }
   | { readonly type: 'panic'; readonly id: number }
@@ -192,6 +198,7 @@ export function parseFromWorker(x: unknown): FromWorker | undefined {
         'switches',
       ])
         if (!Array.isArray(s[k])) return undefined;
+      if (!isObj(s['tapeB'])) return undefined;
       if (!isBool(s['latched']) || !isInt(s['ceilingArc'], 1, 254)) return undefined;
       return { type: 'snapshot', snapshot: s as unknown as Snapshot };
     }

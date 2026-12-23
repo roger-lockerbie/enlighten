@@ -17,6 +17,7 @@ import type { Source } from '../safety/types.ts';
 import type { Simulator } from '../sim/simulator.ts';
 import { Router } from './router.ts';
 import { runPlan, type RunResult } from './runner.ts';
+import type { OutputOrder } from '../sim/profile.ts';
 import { toSubmitted, txOf } from './submit.ts';
 import type { Transport } from './transport.ts';
 
@@ -31,6 +32,8 @@ export interface DryRunOptions {
   readonly source: Source;
   /** Whether each address brings a loaded colour in with a level. */
   readonly auto: (address: number) => boolean;
+  /** Tape B's five addresses and what each lights, when it is in 5C (ADR 0029). */
+  readonly five?: { readonly addresses: readonly number[]; readonly order: OutputOrder };
   /** For a repeating plan: how long to run it. */
   readonly forMs?: number;
   /**
@@ -52,6 +55,7 @@ export async function dryRun(o: DryRunOptions, plan: Plan): Promise<DryRunResult
     timing: o.timing,
     ceilingArc: o.ceilingArc,
   });
+  if (o.five !== undefined) governor.setFive(o.five.addresses, o.five.order);
   const router = new Router({
     transport: o.transport(sim, clock),
     clock,

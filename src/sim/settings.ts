@@ -5,12 +5,14 @@
  */
 import {
   da5l,
+  DEFAULT_OUTPUTS_5C,
   DEFAULT_SETTINGS,
   OUTPUT_INDEXES,
   type Da5lProfile,
   type Da5lSettings,
   type LightType,
   type OutputIndex,
+  type OutputOrder,
   type Presentation,
 } from './profile.ts';
 
@@ -154,6 +156,32 @@ export type TapeBType = 'C5' | '5C';
 
 /** The first is the default. */
 export const TAPE_B_TYPES: readonly TapeBType[] = ['C5', '5C'];
+
+/** Tape B's light type, with what each of its outputs lights in 5C (ADR 0029). */
+export interface TapeBSetting {
+  readonly lightType: TapeBType;
+  readonly order: OutputOrder;
+}
+
+export const DEFAULT_TAPE_B: TapeBSetting = { lightType: 'C5', order: DEFAULT_OUTPUTS_5C };
+
+/** Check tape B's setting from anywhere: a light type, and the five outputs each named once. */
+export function parseTapeB(input: unknown): TapeBSetting | string {
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    return 'Tape B’s setting is an object.';
+  const o = input as Record<string, unknown>;
+  for (const k of Object.keys(o))
+    if (k !== 'lightType' && k !== 'order') return `Unknown key ${k.slice(0, 40)}.`;
+  const lightType = TAPE_B_TYPES.find((t) => t === o['lightType']);
+  if (lightType === undefined) return 'Tape B’s light type is C5 or 5C.';
+  const order: readonly unknown[] = Array.isArray(o['order']) ? (o['order'] as unknown[]) : [];
+  if (
+    order.length !== DEFAULT_OUTPUTS_5C.length ||
+    !DEFAULT_OUTPUTS_5C.every((x) => order.includes(x))
+  )
+    return 'The output order names red, green, blue, warm white and cool white once each.';
+  return { lightType, order: [...order] as unknown as OutputOrder };
+}
 
 /** The highest first address a driver in 5C can have: it takes this one and the four after it. */
 export const MAX_BASE_5C = 63 - (OUTPUT_INDEXES.length - 1);

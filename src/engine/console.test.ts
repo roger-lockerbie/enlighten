@@ -973,6 +973,7 @@ function fakeHost(results: RequestResult[], devices: DeviceView[] = []) {
         ? { commands: [...intent.commands], notes: [] }
         : 'not built by this fake',
     colourWaits: () => false,
+    outputLevels: () => undefined,
     devices: () => devices,
     ceilingArc: () => 200,
     dtr: () => [220, undefined, undefined],

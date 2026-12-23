@@ -1,0 +1,227 @@
+/** Tape B's light type on a real driver: what the app finds, and what it leaves alone (ADR 0029). */
+import { describe, expect, it } from 'vitest';
+import { short } from '../dali/address.ts';
+import { decode } from '../dali/codec.ts';
+import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
+import { DEFAULT_SETUP, unitProfile, type TapeBType } from '../sim/settings.ts';
+import { Da5l } from '../sim/gear.ts';
+import { driverUnits, Simulator } from '../sim/simulator.ts';
+import { simEngine } from '../../tests/harness/engine.ts';
+import { FakeHardware } from '../../tests/harness/hardware.ts';
+import { VirtualClock } from '../bus/clock.ts';
+
+/** Another driver, in C2, at an address. */
+const another = (shortAddress: number) =>
+  new Da5l(unitProfile('A', DEFAULT_SETUP.A), { shortAddress });
+
+/** The engine set to one light type, with a driver on the bench in the same one or the other. */
+async function bench(app: TapeBType, real: TapeBType) {
+  const hwSim = Simulator.bench({ tapeB: real, at: 0 });
+  let hw: FakeHardware | undefined;
+  const b = simEngine({
+    tapeB: app,
+    make: (clock: VirtualClock) => {
+      hw = new FakeHardware(hwSim, clock);
+      return hw;
+    },
+  });
+  if (hw === undefined) throw new Error('no hardware');
+  hw.engine = b.engine;
+  await b.settle();
+  const connect = async () => {
+    await b.drive(b.engine.setTarget('hardware', 'ui'));
+    await b.settle();
+  };
+  /** Change the driver's light type at its buttons: it resets, comes on at full and has no address. */
+  const buttons = (to: TapeBType, base?: number) => {
+    hwSim.replaceDriver(
+      'B',
+      driverUnits({
+        unit: 'B',
+        lightType: to,
+        setup: DEFAULT_SETUP.B,
+        at: b.clock.now(),
+        fresh: true,
+        ...(base === undefined ? {} : { base }),
+      }),
+    );
+  };
+  const tapeB = () => b.engine.snapshot().tapeB;
+  const lit = () => hwSim.unitsOf('B').map((u) => Math.round(u.gear.finalLevel()));
+  const level = (arc: number) =>
+    b.drive(b.engine.request({ kind: 'apply', address: 1, arc, mirek: 400 }, 'ui'));
+  const recheck = async () => {
+    const r = await b.drive(b.engine.recheckTapeB('ui'));
+    await b.settle();
+    return r;
+  };
+  return { ...b, hw, hwSim, connect, buttons, tapeB, lit, level, recheck };
+}
+
+describe('connecting with tape B in a light type', () => {
+  it('finds C5 where the app is set to C5', async () => {
+    const b = await bench('C5', 'C5');
+    expect(b.tapeB()).toMatchObject({ type: 'C5', state: 'matches' });
+    await b.connect();
+    expect(b.tapeB()).toMatchObject({ type: 'C5', state: 'matches', held: false, steps: [] });
+    expect(b.engine.snapshot().devices.map((d) => d.address)).toEqual([0, 1]);
+    b.engine.dispose();
+  });
+
+  it('finds 5C where the app is set to 5C, and drives it as one light', async () => {
+    const b = await bench('5C', '5C');
+    await b.connect();
+    expect(b.tapeB()).toMatchObject({ type: '5C', state: 'matches', held: false });
+    const d = b.engine.snapshot().devices.find((x) => x.address === 1);
+    expect(d).toMatchObject({ verified: true, fitting: { group: 15 } });
+    expect(await b.level(120)).toMatchObject({ ok: true });
+    expect(b.lit()).toEqual([0, 0, 0, 120, 0]);
+    b.engine.dispose();
+  });
+
+  it.each([
+    ['C5', '5C'],
+    ['5C', 'C5'],
+  ] as const)(
+    'leaves tape B alone when the app is set to %s and it is in %s',
+    async (app, real) => {
+      const b = await bench(app, real);
+      // Lit by something else before the app connects: it goes off, and nothing else is sent to it.
+      for (const u of b.hwSim.unitsOf('B')) u.gear.receive({ a: 0xfe, b: 100 }, b.clock.now());
+      await b.connect();
+      expect(b.tapeB()).toMatchObject({ type: app, state: 'differs', held: true });
+      expect(b.tapeB().text).toContain(`driver is in ${real}`);
+      expect(b.tapeB().steps.join(' ')).toContain(`until it shows ${app}`);
+      expect(b.lit().every((v) => v === 0)).toBe(true);
+      const r = await b.level(120);
+      expect(r).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('left alone until') as string,
+      });
+      // Tape A still works, and OFF still goes to tape B.
+      expect(
+        await b.drive(b.engine.request({ kind: 'apply', address: 0, arc: 100 }, 'ui')),
+      ).toMatchObject({ ok: true });
+      const off = { kind: 'commands', commands: [{ id: 'OFF', address: short(1) }] } as const;
+      expect(await b.drive(b.engine.request(off, 'ui'))).toMatchObject({ ok: true });
+      b.engine.dispose();
+    },
+  );
+});
+
+describe('bringing the app and the driver together', () => {
+  it('sets the app to what the driver is in', async () => {
+    const b = await bench('C5', '5C');
+    await b.connect();
+    expect(await b.drive(b.engine.setTapeB('5C', DEFAULT_OUTPUTS_5C, 'ui'))).toEqual({ ok: true });
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ type: '5C', state: 'matches', held: false });
+    expect(b.engine.snapshot().devices.map((d) => [d.address, d.verified])).toEqual([
+      [0, true],
+      [1, true],
+    ]);
+    expect(await b.level(120)).toMatchObject({ ok: true });
+    expect(b.lit()).toEqual([0, 0, 0, 120, 0]);
+    b.engine.dispose();
+  });
+
+  it('follows the driver through its buttons, from C5 to 5C', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    await b.level(100);
+    b.buttons('5C');
+    expect(b.lit().every((v) => v === 254)).toBe(true);
+    await b.drive(b.engine.setTapeB('5C', DEFAULT_OUTPUTS_5C, 'ui'));
+    await b.settle();
+    // It has no address yet. OFF reaches it all the same, and the app says what to do.
+    expect(b.tapeB()).toMatchObject({ state: 'no-address', held: true });
+    expect(b.tapeB().steps[0]).toContain('01');
+    expect(b.lit().every((v) => v === 0)).toBe(true);
+    b.buttons('5C', 1);
+    const from = b.hw.inner.log.length;
+    expect(await b.recheck()).toEqual({ ok: true });
+    expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+    // OFF goes to the five before anything is written to them.
+    const sent = b.hw.inner.log.slice(from).map((l) => decode(l.frame.frame)?.id);
+    expect(sent.indexOf('OFF')).toBeGreaterThan(0);
+    expect(sent.indexOf('OFF')).toBeLessThan(sent.indexOf('SET_MAX_LEVEL'));
+    expect(await b.level(120)).toMatchObject({ ok: true });
+    expect(b.lit()).toEqual([0, 0, 0, 120, 0]);
+    expect(b.engine.snapshot().devices).toHaveLength(2);
+    b.engine.dispose();
+  });
+
+  it('follows it back from 5C to C5, and drops the addresses that have gone', async () => {
+    const b = await bench('5C', '5C');
+    await b.connect();
+    b.buttons('C5', 1);
+    await b.drive(b.engine.setTapeB('C5', DEFAULT_OUTPUTS_5C, 'ui'));
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ type: 'C5', state: 'matches' });
+    expect(b.engine.snapshot().devices.map((d) => [d.address, d.verified])).toEqual([
+      [0, true],
+      [1, true],
+    ]);
+    expect(await b.level(120)).toMatchObject({ ok: true });
+    expect(b.lit()).toEqual([120]);
+    b.engine.dispose();
+  });
+});
+
+describe('what the check cannot tell', () => {
+  it('says replies were lost, never that the driver is different', async () => {
+    const b = await bench('5C', '5C');
+    b.hw.loses = (f) => decode(f.frame)?.id === 'READ_MEMORY_LOCATION';
+    await b.connect();
+    expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+    expect(b.tapeB().text).toContain('did not say which output it is');
+    b.hw.loses = undefined;
+    await b.recheck();
+    expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+    b.engine.dispose();
+  });
+
+  it('asks again when one reply is lost', async () => {
+    const b = await bench('5C', '5C');
+    const once = new Set<string>();
+    b.hw.loses = (f) => {
+      const c = decode(f.frame);
+      const key = `${c?.id ?? ''} ${JSON.stringify(c?.address)}`;
+      const lose = c?.id.startsWith('QUERY_') === true && !once.has(key) && once.size < 6;
+      if (lose) once.add(key);
+      return lose;
+    };
+    await b.connect();
+    expect(b.tapeB().state).toBe('matches');
+    b.engine.dispose();
+  });
+
+  it('says when nothing is there, when two drivers share an address, and when it is another driver', async () => {
+    const b = await bench('5C', '5C');
+    b.hwSim.remove((u) => u.driver === 'B');
+    await b.connect();
+    expect(b.tapeB()).toMatchObject({ state: 'absent', held: true });
+    // A driver at address 3 beside one in 5C at 1 to 5.
+    b.buttons('5C', 1);
+    b.hwSim.add({ id: 'X', gear: another(3) });
+    await b.recheck();
+    expect(b.tapeB()).toMatchObject({ state: 'shared', held: true });
+    expect(b.tapeB().text).toContain('address 3');
+    b.hwSim.remove((u) => u.driver === 'B' || u.id === 'X');
+    b.hwSim.add({ id: 'Y', gear: another(1) });
+    await b.recheck();
+    expect(b.tapeB()).toMatchObject({ state: 'other', held: true });
+    expect(b.tapeB().text).toContain('whites only');
+    b.engine.dispose();
+  });
+
+  it('is for a person, and needs a connection', async () => {
+    const b = await bench('C5', 'C5');
+    expect((await b.engine.recheckTapeB('script')).ok).toBe(false);
+    expect(await b.engine.recheckTapeB('ui')).toEqual({
+      ok: false,
+      reason: 'Hardware: disconnected.',
+    });
+    b.engine.dispose();
+  });
+});
