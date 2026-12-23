@@ -70,6 +70,7 @@
       ceilingArc: start,
       bench: stored.prefs.bench,
       extras: stored.prefs.extras,
+      tapeB: stored.prefs.tapeB,
     });
     app = new AppState(client, store, stored, start);
   });

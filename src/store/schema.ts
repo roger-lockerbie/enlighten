@@ -3,7 +3,8 @@
  * workspace carries the ceiling, preferences and devices. Version 2 adds scripts and the console's
  * history settings (ADR 0014). Preferences version 3 adds the visualiser's exposure, white balance
  * and false-colour view (ADR 0017). Workspace version 3 adds those, and the Visualiser's set-ups
- * (ADR 0018). Later stages add their keys with a new version and a migration.
+ * (ADR 0018). Preferences version 5 and workspace version 6 add tape B's light type (ADR 0029). Later
+ * stages add their keys with a new version and a migration.
  */
 import { DEFAULT_HISTORY, MAX_LINE } from '../console/history.ts';
 import { ADAPT_MAX_K, ADAPT_MIN_K } from '../light/colour/adapt.ts';
@@ -11,7 +12,13 @@ import { EV_MAX, EV_MIN, PRESET_EV } from '../light/colour/exposure.ts';
 import { DEFAULT_CEILING_ARC } from '../safety/governor.ts';
 import { BUILTIN_SCRIPTS } from '../script/builtin.ts';
 import { MAX_BYTES, MAX_LINES, scriptNameProblem } from '../script/parse.ts';
-import { parseExtras, parseUnitSetup, type UnitSetup } from '../sim/settings.ts';
+import {
+  DEFAULT_TAPE_B,
+  parseExtras,
+  parseTapeB,
+  parseUnitSetup,
+  type UnitSetup,
+} from '../sim/settings.ts';
 import {
   arrayOf,
   bool,
@@ -62,7 +69,17 @@ export const EXPOSURES = ['night', 'evening', 'day', 'manual'] as const;
 export const BALANCES = ['scene', 'daylight', 'kelvin'] as const;
 export const FALSE_VIEWS = ['off', 'illuminance', 'luminance'] as const;
 
-const preferencesV4 = object({
+/** The codes the driver's display shows for its PWM frequency, with the frequency in kHz (da5-l.md). */
+export const PWM_CODES = ['F1', 'F2', 'F4', 'F8', 'FA'] as const;
+export const PWM_KHZ: Readonly<Record<(typeof PWM_CODES)[number], number>> = {
+  F1: 1,
+  F2: 2,
+  F4: 4,
+  F8: 8,
+  FA: 16,
+};
+
+const preferencesV5 = object({
   ceilingArc: req(int(1, 254)),
   playgroundMode: req(oneOf('live', 'commit')),
   page: req(oneOf(...PAGES)),
@@ -74,6 +91,10 @@ const preferencesV4 = object({
   bench: req(object({ A: opt(unitSetup), B: opt(unitSetup) })),
   /** Simulated drivers beyond the bench's two (SPEC R14.2, ADR 0020). */
   extras: req(custom(parseExtras)),
+  /** Tape B's light type, and what each output lights in 5C (ADR 0029). */
+  tapeB: req(custom(parseTapeB)),
+  /** Tape B's PWM frequency as a person read it off the driver. The app cannot read it. */
+  tapeBPwm: req(oneOf('unknown', ...PWM_CODES)),
   /** How many console lines history keeps. */
   historyLength: req(int(HISTORY_MIN, HISTORY_MAX)),
   /** Keep lines that start with a space out of history, as zsh's HIST_IGNORE_SPACE. */
@@ -89,9 +110,9 @@ const preferencesV4 = object({
   falseColour: req(oneOf(...FALSE_VIEWS)),
 });
 
-export type Preferences = Extract<ReturnType<typeof preferencesV4>, { ok: true }>['value'];
+export type Preferences = Extract<ReturnType<typeof preferencesV5>, { ok: true }>['value'];
 
-export const PREFERENCES_VERSION = 4;
+export const PREFERENCES_VERSION = 5;
 
 export const DEFAULT_PREFERENCES: Preferences = {
   ceilingArc: DEFAULT_CEILING_ARC,
@@ -104,6 +125,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   aliases: [],
   bench: {},
   extras: [],
+  tapeB: DEFAULT_TAPE_B,
+  tapeBPwm: 'unknown',
   historyLength: DEFAULT_HISTORY,
   historyIgnoreSpace: false,
   verifyMode: true,
@@ -115,7 +138,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 };
 
 export function checkPreferences(x: unknown): Result<Preferences> {
-  return preferencesV4(x, '');
+  return preferencesV5(x, '');
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -174,7 +197,7 @@ export function checkScripts(x: unknown): Result<StoredScripts> {
 // The workspace file
 
 export const WORKSPACE_FORMAT = 'enlighten-workspace';
-export const WORKSPACE_VERSION = 5;
+export const WORKSPACE_VERSION = 6;
 
 const workspaceDevice = object({
   address: req(int(0, 63)),
@@ -218,10 +241,13 @@ const designList =
       ? { ok: true, value: x as unknown[] }
       : { ok: false, error: `${path.replace(/^\./, '')}: a list of at most ${String(max)}.` };
 
-const workspaceV5 = object({
+const workspaceV6 = object({
   format: req(oneOf(WORKSPACE_FORMAT)),
-  version: req(oneOf(5)),
+  version: req(oneOf(6)),
   ceiling: opt(int(1, 254)),
+  /** Tape B's light type and output order. A file without it leaves both as they are (ADR 0029). */
+  tapeB: opt(custom(parseTapeB)),
+  tapeBPwm: opt(oneOf(...PWM_CODES)),
   preferences: opt(
     object({
       playgroundMode: opt(oneOf('live', 'commit')),
@@ -254,8 +280,8 @@ const workspaceV5 = object({
   plates: opt(designList(8)),
 });
 
-export type Workspace = Extract<ReturnType<typeof workspaceV5>, { ok: true }>['value'];
+export type Workspace = Extract<ReturnType<typeof workspaceV6>, { ok: true }>['value'];
 
 export function checkWorkspace(x: unknown): Result<Workspace> {
-  return workspaceV5(x, '');
+  return workspaceV6(x, '');
 }

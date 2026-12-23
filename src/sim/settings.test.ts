@@ -9,7 +9,9 @@ import {
   extraId,
   extraProfile,
   fitBench,
+  DEFAULT_TAPE_B,
   parseExtras,
+  parseTapeB,
   parseSettings,
   parseUnitSetup,
   SETTING_EDIT,
@@ -103,6 +105,24 @@ describe("tape B's light type", () => {
     expect(TAPE_B_TYPES).toEqual(['C5', '5C']);
     expect(tapeBAddresses('C5')).toEqual([1]);
     expect(tapeBAddresses('5C')).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('checks a setting from a file or a page', () => {
+    const order = ['CW', 'R', 'G', 'B', 'WW'];
+    expect(parseTapeB(DEFAULT_TAPE_B)).toEqual(DEFAULT_TAPE_B);
+    expect(parseTapeB({ lightType: '5C', order })).toEqual({ lightType: '5C', order });
+    for (const [bad, why] of [
+      [undefined, /is an object/],
+      [null, /is an object/],
+      [[], /is an object/],
+      [{ lightType: 'C2', order }, /is C5 or 5C/],
+      [{ lightType: '5C' }, /once each/],
+      [{ lightType: '5C', order: 'RGB' }, /once each/],
+      [{ lightType: '5C', order: ['R', 'R', 'G', 'B', 'WW'] }, /once each/],
+      [{ lightType: '5C', order: [...order, 'R'] }, /once each/],
+      [{ lightType: '5C', order, more: 1 }, /Unknown key more/],
+    ] as const)
+      expect(parseTapeB(bad), JSON.stringify(bad)).toMatch(why);
   });
 
   it('gives a driver its addresses from any first one that fits', () => {

@@ -5,7 +5,13 @@
  */
 import { mergeStored, type StoredLine } from '../console/history.ts';
 import { percentText } from '../dali/curve.ts';
-import { parseExtras, type ExtraUnit } from '../sim/settings.ts';
+import {
+  DEFAULT_TAPE_B,
+  extraClash,
+  parseExtras,
+  type ExtraUnit,
+  type TapeBSetting,
+} from '../sim/settings.ts';
 import {
   HISTORY_MIGRATIONS,
   PREFERENCES_MIGRATIONS,
@@ -21,6 +27,7 @@ import {
   DEFAULT_PREFERENCES,
   HISTORY_VERSION,
   PREFERENCES_VERSION,
+  PWM_KHZ,
   SCRIPTS_VERSION,
   WORKSPACE_FORMAT,
   WORKSPACE_VERSION,
@@ -297,6 +304,7 @@ export function readWorkspace(
     readonly ceilingArc: number;
     readonly scripts?: readonly string[];
     readonly extras?: readonly ExtraUnit[];
+    readonly tapeB?: TapeBSetting;
   },
 ): Result<ImportPlan> {
   const parsed = parseText(text);
@@ -372,6 +380,23 @@ export function readWorkspace(
     if (listed.length !== now.length || listed.some((e) => !now.some((n) => same(n, e))))
       extras = listed;
   }
+  const before = present.tapeB ?? DEFAULT_TAPE_B;
+  const after = w.tapeB ?? before;
+  // In 5C tape B takes addresses 1 to 5, so the file and the present setting together must leave them free.
+  const clash = extraClash(extras ?? present.extras ?? [], after.lightType);
+  if (clash !== undefined)
+    return {
+      ok: false,
+      error: `Tape B ${w.tapeB === undefined ? 'is' : 'would be'} in 5C and take addresses 1 to 5, and the simulated driver at A${String(clash.address)} is in the way. ${w.tapeB === undefined ? 'Set tape B to C5 on the Devices page first.' : 'Remove that driver first.'}`,
+    };
+  if (after.lightType !== before.lightType)
+    changes.push(
+      `Tape B: ${after.lightType}, in place of ${before.lightType}. It is switched off first. The driver itself is changed at its buttons.`,
+    );
+  if (after.order.some((o, i) => o !== before.order[i]))
+    changes.push(`Tape B in 5C: addresses 1 to 5 light ${after.order.join(', ')}.`);
+  if (w.tapeBPwm !== undefined)
+    changes.push(`Tape B’s PWM note: ${w.tapeBPwm}, ${String(PWM_KHZ[w.tapeBPwm])} kHz.`);
   for (const d of w.devices ?? []) {
     const parts: string[] = [];
     if (d.alias !== undefined) parts.push(`name "${d.alias}"`);

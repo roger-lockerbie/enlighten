@@ -7,6 +7,7 @@ import { DEFAULT_CEILING_ARC } from '../safety/governor.ts';
 import type { MonitorLine, Snapshot } from '../engine/engine.ts';
 import type { CallResult } from '../engine/protocol.ts';
 import type { StoredLine } from '../console/history.ts';
+import type { TapeBSetting } from '../sim/settings.ts';
 import { DEFAULT_PREFERENCES, type Preferences, type StoredScript } from '../store/schema.ts';
 import type { Store } from '../store/store.ts';
 import type { Snippet } from 'svelte';
@@ -147,6 +148,21 @@ export class AppState {
     this.ceilingMessage = r.ok ? '' : 'reason' in r ? r.reason : 'Refused.';
     if (r.ok && arc > current) this.savedCeiling = undefined;
     return r.ok;
+  }
+
+  /**
+   * Set tape B's light type and output order (ADR 0029), and keep them. Returns a reason when it was
+   * refused. A driver in the other light type is no reason: the setting is kept, and Devices says how
+   * to change the driver.
+   */
+  async setTapeB(next: TapeBSetting): Promise<string | undefined> {
+    const now = this.prefs.tapeB;
+    if (next.lightType === now.lightType && next.order.every((o, i) => o === now.order[i]))
+      return undefined;
+    const r = await this.call({ op: 'tapeB', setting: next });
+    if (!r.ok) return 'reason' in r ? r.reason : 'Refused.';
+    this.update({ tapeB: next });
+    return undefined;
   }
 
   /** Save the stored scripts. Returns a reason when they could not be saved. */
