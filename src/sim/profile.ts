@@ -597,7 +597,7 @@ export interface ColourModel {
   readonly tc: boolean;
   /** RGBWAF channels the gear reports (0 to 6). */
   readonly channels: number;
-  /** QUERY ASSIGNED COLOUR for channels 0 to 5: 1 red, 2 green, 3 blue, 4 white, 5 amber, 255 none. */
+  /** QUERY ASSIGNED COLOUR for channels 0 to 5: 0 not assigned, 1 red, 2 green, 3 blue, 4 white, 5 amber, 255 no such channel. */
   readonly assigned: readonly number[];
   /** What each terminal carries. */
   readonly terminals: readonly Terminal[];
@@ -662,7 +662,8 @@ export function colourModel(p: Da5lProfile): ColourModel {
           dt8: true,
           tc: true,
           channels: 3,
-          assigned: [1, 2, 3, 255, 255, 255],
+          // The bench read no colour assigned to any of the three (hardware day).
+          assigned: [0, 0, 0, 255, 255, 255],
           terminals: TERMINAL_ORDER,
           sources: [0, 1, 2, 'warm', 'cool'],
         };

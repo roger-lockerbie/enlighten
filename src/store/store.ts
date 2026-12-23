@@ -387,7 +387,7 @@ export function readWorkspace(
   if (clash !== undefined)
     return {
       ok: false,
-      error: `Tape B ${w.tapeB === undefined ? 'is' : 'would be'} in 5C and take addresses 1 to 5, and the simulated driver at A${String(clash.address)} is in the way. ${w.tapeB === undefined ? 'Set tape B to C5 on the Devices page first.' : 'Remove that driver first.'}`,
+      error: `Tape B ${w.tapeB === undefined ? 'is in 5C and takes' : 'would be in 5C and take'} addresses 1 to 5, and the simulated driver at A${String(clash.address)} is in the way. ${w.tapeB === undefined ? 'Set tape B to C5 on the Devices page first.' : extras === undefined ? 'Remove that driver on the Devices page first.' : 'It is in the file.'}`,
     };
   if (after.lightType !== before.lightType)
     changes.push(

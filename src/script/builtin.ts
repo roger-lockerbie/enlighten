@@ -11,7 +11,8 @@ export interface BuiltinScript {
 
 const FIRST_LIGHT = `# First light for the bench's two Skydance DA5-L drivers (tools/first_light.py).
 # Before running it: DA5-L A at light type C2, PWM FA, address 00; DA5-L B at
-# light type C5, PWM FA, address 01. Every level here is held to the ceiling.
+# PWM FA and address 01, in light type C5, or in 5C where it takes 01 to 05.
+# Every level here is held to the ceiling.
 
 level all 254
 pause "1. Both DALI tapes should be on, at the ceiling."

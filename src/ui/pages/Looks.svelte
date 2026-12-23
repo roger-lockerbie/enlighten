@@ -20,11 +20,11 @@
     type SlotEntry,
     type SlotState,
   } from '../../design/look.ts';
-  import { levelsFor } from '../../design/fitting.ts';
+  import { levelsFor, onOneSide } from '../../design/fitting.ts';
   import { MAX_NAME } from '../../design/schema.ts';
   import { lookText } from '../../design/text.ts';
   import type { Channels, FadeSetting } from '../../engine/engine.ts';
-  import { takes } from '../../engine/inventory.ts';
+  import { oneSided, takes } from '../../engine/inventory.ts';
   import FadePicker from '../components/FadePicker.svelte';
   import StatusChip from '../components/StatusChip.svelte';
   import Toggle from '../components/Toggle.svelte';
@@ -148,8 +148,31 @@
     const levels = entry === undefined ? undefined : fiveLevels(entry);
     // In 5C a slot is five levels. When they are the ones this look makes, its colour is known too.
     const same = levels?.every((v, i) => device?.outputs?.[i]?.scenes?.[slot] === v) ?? false;
-    const read = same ? entry?.arc : device?.scenes?.[slot];
-    return { entry, look, read, colourRead: same, state: slotState(entry, look, read) };
+    const holds = same ? entry?.arc : device?.scenes?.[slot];
+    // A driver in C5 was given the nearest colour to a mix, at a level that keeps it as bright.
+    const near =
+      entry !== undefined && !same && oneSided(device?.facts)
+        ? onOneSide({ arc: entry.arc, colour: entry.colour ?? { kind: 'none' } })
+        : undefined;
+    // A look with no colour is stored in 5C with the colour that was lit, which can read back as a lower
+    // level of the same light. What that colour was is not kept, so any level up to the look's will do.
+    const anyColour =
+      device?.fitting !== undefined &&
+      entry !== undefined &&
+      (entry.colour ?? { kind: 'none' }).kind === 'none' &&
+      holds !== undefined &&
+      holds > 0 &&
+      holds < entry.arc;
+    const read = anyColour || (near !== undefined && holds === near.arc) ? entry?.arc : holds;
+    return {
+      entry,
+      look,
+      holds,
+      near: near?.near === true,
+      anyColour,
+      colourRead: same,
+      state: slotState(entry, look, read),
+    };
   }
 
   function stateText(r: ReturnType<typeof row>): string {
@@ -159,13 +182,13 @@
       case 'empty':
         return 'Empty.';
       case 'unlisted':
-        return `The driver holds arc ${String(r.read)}, which no look here wrote.`;
+        return `The driver holds arc ${String(r.holds)}, which no look here wrote.`;
       case 'verified':
-        return `Holds arc ${String(r.read)}, read back.`;
+        return `Holds arc ${String(r.holds)}, read back.${r.near ? ' It is the nearest colour this driver can show.' : ''}${r.anyColour ? ' The look sets no colour, so this is with the colour that was lit.' : ''}`;
       case 'mismatch':
-        return r.read === 255
+        return r.holds === 255
           ? 'The driver holds nothing here now.'
-          : `The driver holds arc ${String(r.read)}. The look was written at arc ${String(r.entry?.arc)}${r.look !== undefined && r.look.arc !== r.entry?.arc ? ` and is now arc ${String(r.look.arc)}` : ''}.`;
+          : `The driver holds arc ${String(r.holds)}. The look was written at arc ${String(r.entry?.arc)}${r.look !== undefined && r.look.arc !== r.entry?.arc ? ` and is now arc ${String(r.look.arc)}` : ''}.`;
     }
   }
 
@@ -481,7 +504,7 @@
                         type="button"
                         aria-label={`Recall slot ${String(slot)}`}
                         data-testid={`slot-${String(slot)}-recall`}
-                        disabled={r.read === undefined || r.read === 255}
+                        disabled={r.holds === undefined || r.holds === 255}
                         onclick={() => {
                           recallOne(slot);
                         }}
@@ -492,7 +515,7 @@
                         type="button"
                         aria-label={`Empty slot ${String(slot)}`}
                         data-testid={`slot-${String(slot)}-remove`}
-                        disabled={r.read === 255 && r.entry === undefined}
+                        disabled={r.holds === 255 && r.entry === undefined}
                         onclick={() => void removeSlot(slot)}
                       >
                         Empty

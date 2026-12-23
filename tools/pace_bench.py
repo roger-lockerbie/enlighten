@@ -10,7 +10,7 @@ with a report reads the level. Level 60 + N means none was lost. The light only 
 comes back down at least a second later.
 
 WARNING: this script talks to the hasseb directly. It goes round the app, so nothing here has the safety
-governor, the rate guard, the brightness ceiling or Panic. Ctrl-C is its stop: it switches both tapes
+governor, the flash limit, the brightness ceiling or Panic. Ctrl-C is its stop: it switches both tapes
 off. Its own limits, which `Sender` enforces on every frame:
 
   - It sends only what is on its list: queries, DTR loads, a level, STEP UP, OFF, and the two fade
