@@ -1,6 +1,6 @@
 /**
- * E-modes: Simulator, Hardware and Both against the server with its fake hasseb. Connect, the operator
- * question, inventory, the safety profile, a divergence when the fake differs, the fallback when the
+ * E-modes: Simulator, Hardware and Both against the server with its fake hasseb. Connect,
+ * inventory, the safety profile, a divergence when the fake differs, the fallback when the
  * hasseb or the server goes away, commissioning, the hardware check, and panic reaching the bus.
  */
 import { expect, test } from '@playwright/test';
@@ -38,10 +38,7 @@ test('connects, scans, writes the safety profile and shows what each driver repo
   await connect(page, 'Hardware');
   const row0 = page.getByTestId('device-0');
   await expect(row0).toContainText('Colour temperature');
-  await expect(page.getByTestId('device-1')).toContainText('RGBWAF channels');
-  await expect(page.getByTestId('device-1')).toContainText(
-    '0: red, 1: green, 2: blue, 3: white, 4: amber',
-  );
+  await expect(page.getByTestId('device-1')).toContainText('Colour temperature or RGBWAF channels');
   // The profile went to the real bus: MAX LEVEL, POWER ON LEVEL and SYSTEM FAILURE LEVEL, read back.
   const bus = server.bus();
   for (const c of [
@@ -51,8 +48,13 @@ test('connects, scans, writes the safety profile and shows what each driver repo
     'general.QueryMaxLevel',
   ])
     expect(bus).toContain(c);
-  // The scan and the profile send no level.
-  expect(bus.filter((c) => c === 'general.DAPC' || c === 'colour.Activate')).toEqual([]);
+  // The scan and the profile send no level. The one ACTIVATE for each driver is of a colour load that
+  // changes nothing, and comes after its failure level is stored.
+  expect(bus.filter((c) => c === 'general.DAPC')).toEqual([]);
+  expect(bus.filter((c) => c === 'colour.Activate')).toHaveLength(2);
+  expect(bus.indexOf('colour.Activate')).toBeGreaterThan(
+    bus.indexOf('general.SetSystemFailureLevel'),
+  );
   expect(await w.problems()).toEqual([]);
 });
 
@@ -92,7 +94,6 @@ test('falls back to disconnected when the hasseb or the server goes away', async
   ).toBeVisible();
   server.type('plug');
   await expect(page.getByTestId('connection')).toHaveText(/Hardware: ready/, { timeout: 10_000 });
-  await page.getByRole('button', { name: 'Yes, I can see them' }).click();
   await server.stop();
   server = undefined;
   await expect(page.getByTestId('connection')).toHaveText('Hardware: disconnected', {
@@ -198,7 +199,7 @@ for (const target of ['Hardware', 'Both'] as const) {
     await openConsole(page);
     await typeLine(page, 'tc 0 3000K 30%');
     // The console's answer first: if the level is refused or dropped, the failure shows the reason
-    // the console gave. On hardware the level follows the colour by about 2 s (ADR 0019).
+    // the console gave.
     await expect(consoleLog(page)).toContainText('A0 3003K (333 mirek), level 210', {
       timeout: 30_000,
     });

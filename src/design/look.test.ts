@@ -48,13 +48,14 @@ describe('the commands for a slot', () => {
       'DTR0',
       'SET_SCENE',
       'QUERY_SCENE_LEVEL',
-      // And the temporary colour is left as "no change", in the same transaction.
+      // And the temporary colour is set to "no change" and cleared, in the same transaction.
       'DTR0',
       'DTR1',
       'DT8_SET_TEMPORARY_TC',
+      'DT8_ACTIVATE',
     ]);
     const cmds = storeCommands(short(0), 3, warm, 'tc');
-    expect(cmds.slice(-3, -1)).toEqual([
+    expect(cmds.slice(-4, -2)).toEqual([
       { id: 'DTR0', value: 0xff },
       { id: 'DTR1', value: 0xff },
     ]);
@@ -82,6 +83,7 @@ describe('the commands for a slot', () => {
       'DTR1',
       'DTR2',
       'DT8_SET_TEMPORARY_WAF',
+      'DT8_ACTIVATE',
     ]);
     // Only the read-back expects a reply, so it is the one answer the store gets.
     const asks = storeCommands(short(1), 0, rose, 'rgbwaf').filter((c) => c.id.startsWith('QUERY'));
@@ -108,13 +110,19 @@ describe('the commands for a slot', () => {
     ]);
   });
 
-  it('never activates anything', () => {
+  it('activates only the "no change" at the end, never the colour it stores', () => {
     for (const cmds of [
       storeCommands(short(0), 1, warm, 'tc'),
       storeCommands(short(1), 1, rose, 'rgbwaf'),
       storeCommands(short(0), 1, plain, 'tc'),
-    ])
-      expect(ids(cmds)).not.toContain('DT8_ACTIVATE');
+    ]) {
+      expect(ids(cmds).indexOf('DT8_ACTIVATE')).toBe(cmds.length - 1);
+      // Every DTR after the read-back holds 255, which changes nothing.
+      const after = cmds.slice(ids(cmds).indexOf('QUERY_SCENE_LEVEL') + 1);
+      const dtrs = after.filter((c) => c.id.startsWith('DTR'));
+      expect(dtrs.length).toBeGreaterThan(0);
+      expect(dtrs.every((c) => c.value === 255)).toBe(true);
+    }
   });
 
   it('removes, reads all sixteen, and recalls with the fade first', () => {

@@ -323,10 +323,11 @@ export async function applySafetyProfile(
     });
     if (!marked.ok)
       return { address: n, verified: false, reason: marked.reason, mismatches, unconfirmed };
-    // The "no change" is of the side that is lit, so activating it changes nothing and clears it. Left
-    // waiting, it would take the gear back to that side at the first level after a scene of the other
-    // was recalled. The profile stands whether or not it goes.
-    if (lit === 0x20 || lit === 0x80)
+    // The "no change" left waiting is of the side that is lit, or of the only side there is, so
+    // activating it changes no light and clears it. Left waiting, it would take the gear back to that
+    // side at the first level after a scene of the other was recalled. The profile stands whether or
+    // not it goes.
+    if (lit === 0x20 || lit === 0x80 || (noChange.length > 0 && !both))
       await submit({
         frames: framesForAll([q('DT8_ACTIVATE', a)]),
         source: src,

@@ -81,9 +81,10 @@ function noChange(address: Address, drive: Drive, lit?: Side, channels = 6): Com
  * SET SCENE stores with the level. A look with no colour stores "no change" on colour gear, so
  * nothing left over from before is stored by accident. QUERY SCENE LEVEL is the one frame that
  * expects a reply. After it, in the same transaction, the temporary colour is set to "no change",
- * so no level command from anywhere can come between and bring the stored colour in. On gear with
- * whites and colours that is then activated, which clears it: left waiting, it would take the gear to
- * its whites at the first level after a scene of a colour was recalled. `channels` is how many RGBWAF
+ * so no level command from anywhere can come between and bring the stored colour in. That is then
+ * activated, which changes no light and clears it. Left waiting, it takes gear with whites and colours
+ * back to the side that was lit at the first level after a scene of the other was recalled, and it is
+ * the likely reason a stored look lost its colour on tape A (HW-09). `channels` is how many RGBWAF
  * channels the driver reports.
  */
 export function storeCommands(
@@ -100,13 +101,14 @@ export function storeCommands(
       : look.colour.kind === 'rgbwaf'
         ? rgbwafCommands(address, look.colour.channels, false, channels)
         : noChange(address, drive, lit, channels);
+  const after = noChange(address, drive, lit, channels);
   return [
     ...colour,
     { id: 'DTR0', value: look.arc },
     { id: 'SET_SCENE', address, value: slot },
     { id: 'QUERY_SCENE_LEVEL', address, value: slot },
-    ...noChange(address, drive, lit, channels),
-    ...(lit === undefined ? [] : [{ id: 'DT8_ACTIVATE' as const, address }]),
+    ...after,
+    ...(after.length === 0 ? [] : [{ id: 'DT8_ACTIVATE', address }]),
   ];
 }
 
