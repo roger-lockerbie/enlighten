@@ -54,6 +54,12 @@ export interface Colour {
   readonly tc: number;
   /** RGBWAF channel levels 0 to 254, channels 0 to 5. */
   readonly ch: readonly number[];
+  /**
+   * The colour type in force. Gear that reports Tc and RGBWAF channels both, as the DA5-L does in C5,
+   * lights only that side: its whites under Tc, its colours under RGBWAF (hardware day,
+   * docs/research/da5-l.md). Absent means Tc where the gear has it.
+   */
+  readonly active?: ColourType;
 }
 
 export type ColourType = 'tc' | 'rgbwaf';
@@ -181,6 +187,8 @@ function colourAt(p: ColourPlan, t: number): Colour {
   return {
     tc: p.from.tc + (p.to.tc - p.from.tc) * k,
     ch: p.from.ch.map((v, i) => v + ((p.to.ch[i] ?? v) - v) * k),
+    // The type changes when the change starts: the DA5-L put its whites out at the ACTIVATE.
+    ...(p.to.active === undefined ? {} : { active: p.to.active }),
   };
 }
 
@@ -218,6 +226,7 @@ export class Da5l {
     const colour: Colour = {
       tc: set.factoryTc === 'warmest' ? lim.physicalWarmest : lim.physicalCoolest,
       ch: [ch, ch, ch, ch, ch, ch],
+      active: this.model.tc ? 'tc' : 'rgbwaf',
     };
     let groups = 0;
     for (const g of opts.groups ?? []) groups |= 1 << g;
@@ -385,14 +394,18 @@ export class Da5l {
     const span = lim.physicalWarmest - lim.physicalCoolest;
     const warm = span > 0 ? clamp((c.tc - lim.physicalCoolest) / span, 0, 1) : 0.5;
     const steps = set.pwmSteps;
+    // Gear with Tc and RGBWAF channels both lights one side at a time.
+    const both = this.model.tc && this.model.channels > 0;
+    const colours = c.active === 'rgbwaf';
     const terminals = this.model.sources.map((src) => {
       let w: number;
       if (src === null) w = 0;
       else if (src === 'arc') w = 1;
       else if (src === 'warm' || src === 'cool') {
         const f = src === 'warm' ? warm : 1 - warm;
-        w = set.tcMix === 'constant-total' ? f : Math.min(1, 2 * f);
-      } else {
+        w = both && colours ? 0 : set.tcMix === 'constant-total' ? f : Math.min(1, 2 * f);
+      } else if (both && !colours) w = 0;
+      else {
         const ch = clamp(c.ch[src] ?? 0, 0, 254);
         w = set.channelLaw === 'linear' ? ch / 254 : arcToFraction(ch);
       }
@@ -604,6 +617,14 @@ export class Da5l {
       return;
     }
     let to: Colour = cur;
+    const was: Colour = { ...cur, active: cur.active ?? this.typeAt(at) };
+    // A load of "no change" (a Tc of 65535, or every channel the gear has at MASK) still changes the
+    // side on gear with both: measured on driver B, which went from red to its whites on a masked Tc
+    // and back to red on masked RGB levels, each side as it last was (da5-l.md, second bench
+    // session). `maskedLoad` keeps the other reading, where nothing changes.
+    const count = this.model.channels;
+    const masked = t.type === 'rgbwaf' && t.ch.slice(0, count).every((v) => v === MASK);
+    const switches = this.profile.settings.maskedLoad === 'switches-type';
     if (t.type === 'tc' && t.tc !== MASK16) {
       let tc = t.tc;
       const out = tc < s.tcLimits.coolest || tc > s.tcLimits.warmest;
@@ -616,15 +637,42 @@ export class Da5l {
           s.tcOutOfRange = true;
         }
       } else s.tcOutOfRange = false;
-      to = { tc, ch: cur.ch };
+      to = { tc, ch: cur.ch, active: 'tc' };
       s.activeType = 'tc';
-    } else if (t.type === 'rgbwaf') {
-      to = { tc: cur.tc, ch: cur.ch.map((v, i) => (t.ch[i] === MASK ? v : (t.ch[i] ?? v))) };
+    } else if (t.type === 'tc' && switches && this.model.tc) {
+      to = { tc: cur.tc, ch: cur.ch, active: 'tc' };
+      s.activeType = 'tc';
+    } else if (t.type === 'rgbwaf' && masked && switches && count > 0) {
+      to = { tc: cur.tc, ch: cur.ch, active: 'rgbwaf' };
+      s.activeType = 'rgbwaf';
+    } else if (t.type === 'rgbwaf' && !masked) {
+      to = {
+        tc: cur.tc,
+        ch: cur.ch.map((v, i) => (t.ch[i] === MASK ? v : (t.ch[i] ?? v))),
+        active: 'rgbwaf',
+      };
       s.activeType = 'rgbwaf';
     }
-    const fade = this.profile.settings.colourFade === 'fade-time' ? ms : 0;
+    const fade = this.colourFadeMs(was, to, at, ms);
     this.pushPlan(at, { colour: { from: cur, to, start: at, end: at + fade } });
     if (this.profile.settings.temporaryClearedAfterActivate) this.clearTemp();
+  }
+
+  /**
+   * How long a colour change takes. A change of colour type on gear with both (whites to colours or
+   * back) has nothing lit to fade from, so by default it is a step: a profile setting, to try on the
+   * bench.
+   */
+  private colourFadeMs(from: Colour, to: Colour, at: number, ms: number): number {
+    if (this.profile.settings.colourFade !== 'fade-time') return 0;
+    const was = from.active ?? this.typeAt(at);
+    const changes = to.active !== undefined && to.active !== was;
+    return changes && this.profile.settings.colourTypeChange === 'step' ? 0 : ms;
+  }
+
+  /** A store uses the temporary colour up, or leaves it waiting: a profile setting. */
+  private afterStore(): void {
+    if (this.model.dt8 && this.profile.settings.temporaryAfterStore === 'cleared') this.clearTemp();
   }
 
   private clearTemp(): void {
@@ -639,13 +687,44 @@ export class Da5l {
   private applyStoredColour(c: StoredColour | null, at: number, ms: number): void {
     if (c === null || !this.model.dt8) return;
     const cur = this.colourNow(at);
-    const to: Colour =
-      c.type === 'tc'
-        ? { tc: c.tc === MASK16 ? cur.tc : this.tcClamped(c.tc), ch: cur.ch }
-        : { tc: cur.tc, ch: cur.ch.map((v, i) => (c.ch[i] === MASK ? v : (c.ch[i] ?? v))) };
-    this.s.activeType = c.type;
-    const fade = this.profile.settings.colourFade === 'fade-time' ? ms : 0;
+    const to: Colour = this.storedOver(c, cur);
+    const was = this.typeAt(at);
+    this.s.activeType = to.active ?? c.type;
+    const fade = this.colourFadeMs({ ...cur, active: cur.active ?? was }, to, at, ms);
     this.pushPlan(at, { colour: { from: cur, to, start: at, end: at + fade } });
+  }
+
+  /**
+   * The colour a stored colour gives, over the colour in force. A stored Tc of 65535 keeps the colour
+   * temperature. Whether it also keeps the colour type, on gear lit by its RGBWAF channels, is not
+   * known for the DA5-L: a profile setting, to try on the bench.
+   */
+  private storedOver(c: StoredColour, cur: Colour): Colour {
+    if (c.type === 'tc') {
+      if (c.tc !== MASK16) return { tc: this.tcClamped(c.tc), ch: cur.ch, active: 'tc' };
+      const keeps = this.profile.settings.maskedTcStored === 'keeps-type';
+      return { tc: cur.tc, ch: cur.ch, active: keeps ? (cur.active ?? 'tc') : 'tc' };
+    }
+    return {
+      tc: cur.tc,
+      ch: cur.ch.map((v, i) => (c.ch[i] === MASK ? v : (c.ch[i] ?? v))),
+      active: 'rgbwaf',
+    };
+  }
+
+  /** The colour type in force at a time: the one the light shows, which QUERY COLOUR STATUS reports. */
+  private typeAt(at: number): ColourType {
+    return this.colourAt(at).active ?? this.s.activeType;
+  }
+
+  /**
+   * The colour type QUERY COLOUR STATUS names. On the DA5-L it is the side of a temporary colour
+   * that is loaded and not yet activated, where there is one (da5-l.md, second bench session).
+   */
+  private statusType(at: number): ColourType {
+    const t = this.s.temp.type;
+    if (t !== 'none' && this.profile.settings.colourStatusNames === 'loaded') return t;
+    return this.typeAt(at);
   }
 
   /** What SET SCENE, SET POWER ON LEVEL and SET SYSTEM FAILURE LEVEL store as colour. */
@@ -655,7 +734,7 @@ export class Da5l {
     if (t.type !== 'none') return { type: t.type, tc: t.tc, ch: [...t.ch] };
     if (this.profile.settings.storedColour === 'temporary-or-actual') {
       const c = this.colourNow(at);
-      return { type: this.s.activeType, tc: Math.round(c.tc), ch: c.ch.map((v) => Math.round(v)) };
+      return { type: this.typeAt(at), tc: Math.round(c.tc), ch: c.ch.map((v) => Math.round(v)) };
     }
     return null;
   }
@@ -699,12 +778,7 @@ export class Da5l {
     const lvl = this.powerOnTarget();
     const cur = this.colourAt(at);
     const pc = s.powerOnColour;
-    const colour: Colour =
-      pc === null
-        ? cur
-        : pc.type === 'tc'
-          ? { tc: pc.tc === MASK16 ? cur.tc : this.tcClamped(pc.tc), ch: cur.ch }
-          : { tc: cur.tc, ch: cur.ch.map((v, i) => (pc.ch[i] === MASK ? v : (pc.ch[i] ?? v))) };
+    const colour: Colour = pc === null ? cur : this.storedOver(pc, cur);
     this.schedulePlan(when, {
       level: { from: lvl, to: lvl, start: when, end: when, offAtEnd: false },
       colour: { from: colour, to: colour, start: when, end: when },
@@ -723,8 +797,19 @@ export class Da5l {
     const s = this.s;
     s.busUp = false;
     s.pendingTwice = undefined;
-    if (s.systemFailureLevel === MASK) return;
     const when = at + BUS_FAILURE_MS;
+    if (s.systemFailureLevel === MASK) {
+      // The level holds, but the stored failure colour still applies. Measured on the DA5-L on
+      // hardware day: with SYSTEM FAILURE LEVEL 255 the tape kept its level and went from 167 to
+      // 400 mirek when the bus went, and kept its colour once 65535 was stored as that colour
+      // (docs/research/da5-l.md).
+      const fc = s.systemFailureColour;
+      if (fc === null || !this.model.dt8) return;
+      const cur = this.colourAt(when);
+      const to: Colour = this.storedOver(fc, cur);
+      this.schedulePlan(when, { colour: { from: cur, to, start: when, end: when } });
+      return;
+    }
     const target =
       s.systemFailureLevel === 0 ? 0 : clamp(s.systemFailureLevel, s.minLevel, s.maxLevel);
     const from = levelAt(this.planAt(when).level, when);
@@ -732,12 +817,7 @@ export class Da5l {
     // The stored failure colour applies with the level, in the same way (dali.md sections 4 and 9).
     const cur = this.colourAt(when);
     const fc = s.systemFailureColour;
-    const to: Colour =
-      fc === null || !this.model.dt8
-        ? cur
-        : fc.type === 'tc'
-          ? { tc: fc.tc === MASK16 ? cur.tc : this.tcClamped(fc.tc), ch: cur.ch }
-          : { tc: cur.tc, ch: cur.ch.map((v, i) => (fc.ch[i] === MASK ? v : (fc.ch[i] ?? v))) };
+    const to: Colour = fc === null || !this.model.dt8 ? cur : this.storedOver(fc, cur);
     this.schedulePlan(when, {
       level: {
         from: ms > 0 ? from : target,
@@ -746,7 +826,8 @@ export class Da5l {
         end: when + ms,
         offAtEnd: false,
       },
-      colour: { from: cur, to, start: when, end: when + ms },
+      // A change of side at a lost bus follows the same rule as any other (`colourTypeChange`).
+      colour: { from: cur, to, start: when, end: when + this.colourFadeMs(cur, to, when, ms) },
       identifyUntil: -Infinity,
     });
   }
@@ -1028,10 +1109,12 @@ export class Da5l {
       case 'SET_SYSTEM_FAILURE_LEVEL':
         s.systemFailureLevel = s.dtr[0];
         s.systemFailureColour = this.colourToStore(at);
+        this.afterStore();
         return undefined;
       case 'SET_POWER_ON_LEVEL':
         s.powerOnLevel = s.dtr[0];
         s.powerOnColour = this.colourToStore(at);
+        this.afterStore();
         return undefined;
       case 'SET_FADE_TIME':
         s.fadeTime = Math.min(15, s.dtr[0]);
@@ -1045,6 +1128,7 @@ export class Da5l {
       case 'SET_SCENE':
         s.scenes[v] = s.dtr[0];
         s.sceneColours[v] = this.colourToStore(at);
+        this.afterStore();
         return undefined;
       case 'REMOVE_FROM_SCENE':
         s.scenes[v] = MASK;
@@ -1369,6 +1453,9 @@ export class Da5l {
       case 'DT8_SET_TEMPORARY_RGB':
       case 'DT8_SET_TEMPORARY_WAF': {
         if (m.channels === 0) return undefined;
+        // Gear with no W, A or F channel takes no WAF load at all: on the DA5-L in C5 it changed
+        // nothing at either bench session (da5-l.md).
+        if (sp.id === 'DT8_SET_TEMPORARY_WAF' && m.channels <= 3) return undefined;
         const base = sp.id === 'DT8_SET_TEMPORARY_RGB' ? 0 : 3;
         for (let i = 0; i < 3; i++) s.temp.ch[base + i] = d[i as 0 | 1 | 2];
         s.temp.type = 'rgbwaf';
@@ -1386,17 +1473,17 @@ export class Da5l {
         return undefined;
       case 'DT8_TC_STEP_COOLER':
       case 'DT8_TC_STEP_WARMER': {
-        if (!m.tc || s.activeType !== 'tc') return undefined;
+        if (!m.tc || this.typeAt(at) !== 'tc') return undefined;
         const cur = this.colourNow(at);
         const tc = this.tcClamped(Math.round(cur.tc) + (sp.id === 'DT8_TC_STEP_COOLER' ? -1 : 1));
-        const to = { tc, ch: cur.ch };
+        const to: Colour = { tc, ch: cur.ch, active: 'tc' };
         this.pushPlan(at, { colour: { from: to, to, start: at, end: at } });
         return undefined;
       }
       case 'DT8_COPY_REPORT_TO_TEMPORARY': {
         const c = this.colourNow(at);
         s.temp = {
-          type: s.activeType,
+          type: this.typeAt(at),
           tc: Math.round(c.tc),
           ch: c.ch.map((v) => Math.round(v)),
           control: s.temp.control,
@@ -1420,7 +1507,7 @@ export class Da5l {
       case 'DT8_QUERY_GEAR_FEATURES':
         return s.autoActivation ? 1 : 0;
       case 'DT8_QUERY_COLOUR_STATUS':
-        return (s.tcOutOfRange ? 2 : 0) | (s.activeType === 'tc' ? 0x20 : 0x80);
+        return (s.tcOutOfRange ? 2 : 0) | (this.statusType(at) === 'tc' ? 0x20 : 0x80);
       case 'DT8_QUERY_COLOUR_TYPE_FEATURES':
         return encodeColourTypeFeatures({
           xy: false,
@@ -1474,7 +1561,7 @@ export class Da5l {
       return s.temp.type === 'rgbwaf' ? (s.temp.ch[sel - 201] ?? MASK) : MASK;
     if (sel === 207) return s.temp.control;
     if (sel === 208) return typeByte(s.temp.type);
-    if (sel === 240) return typeByte(s.activeType);
+    if (sel === 240) return typeByte(this.typeAt(at));
     // 16-bit values the DA5-L is not modelled to have (xy, primary N): MASK in both bytes.
     const unmodelled16 =
       (sel >= 3 && sel <= 8) ||

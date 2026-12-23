@@ -90,7 +90,10 @@ test('the bench and simulated drivers', async ({ page }) => {
     callouts: [
       { at: page.getByRole('button', { name: 'Scan again' }) },
       { at: page.getByTestId('device-0').getByTestId('profile-status'), corner: 'left' },
-      { at: page.getByTestId('device-1').getByText('RGBWAF channels'), corner: 'left' },
+      {
+        at: page.getByTestId('device-1').getByText('Colour temperature or RGBWAF channels'),
+        corner: 'left',
+      },
     ],
   });
   // Add a third, simulated driver at address 2.
@@ -138,6 +141,7 @@ test('levels, colour and fades in the playground', async ({ page }) => {
   // Colour on the RGB driver.
   await page.waitForTimeout(2200);
   await enter(page, 'level-1-left', '10');
+  await page.getByTestId('side-1').getByRole('button', { name: 'Colours' }).click();
   const colour = page.getByTestId('colour-1');
   await page.waitForTimeout(2200);
   await colour.getByRole('slider', { name: /Hue/ }).fill('200');
@@ -150,7 +154,7 @@ test('levels, colour and fades in the playground', async ({ page }) => {
     callouts: [
       { at: colour.getByRole('button', { name: 'Colour', exact: true }) },
       { at: colour.getByRole('slider', { name: /Hue/ }), corner: 'left' },
-      { at: colour.getByRole('slider', { name: 'White' }), corner: 'left' },
+      { at: page.getByTestId('side-1'), corner: 'left' },
     ],
   });
   await shot(page, 'bench-preview', {
@@ -215,7 +219,7 @@ test('looks and slots', async ({ page }) => {
 test('a sequence, planned before it runs', async ({ page }) => {
   await goTo(page, 'Sequences');
   await page.getByTestId('preset-night').click();
-  await expect(page.getByTestId('plan-summary')).toContainText('5 changes');
+  await expect(page.getByTestId('plan-summary')).toContainText('6 changes');
   await page.getByTestId('run-start').scrollIntoViewIfNeeded();
   await shot(page, 'sequence-plan', {
     of: main(page),

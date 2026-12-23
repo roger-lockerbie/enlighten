@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from websockets.exceptions import ConnectionClosed
 
+from server import frames
 from server import protocol as p
 from server import session
 
@@ -260,7 +261,7 @@ def test_closing_the_connection_turns_the_bus_off(dist: Path) -> None:
 
 def test_panic_with_a_full_queue_sends_nothing_queued_after_the_off(dist: Path) -> None:
     async def go() -> None:
-        # Each frame takes the full 250 ms timeout, so the queue fills.
+        # Each frame takes the full timeout, so the queue fills.
         async with server(dist, quirk="slow") as s:
             async with s.client() as ws:
                 await welcomed(ws)
@@ -476,5 +477,37 @@ def test_a_connection_while_stopping_is_refused(dist: Path) -> None:
             async with s.client() as ws:
                 await closed_with(ws, p.SERVER_STOPPING)
             s.hub.closing = False
+
+    asyncio.run(go())
+
+
+def test_a_stop_whose_off_reports_noise_still_counts_as_sent(dist: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stage 12 security review L5: every frame asks for a report, so noise can come back for the OFF."""
+
+    async def go() -> None:
+        async with server(dist) as s:
+            real = s.hub.link.transmit
+
+            def noisy(a: int, b: int, expect_reply: bool, send_twice: bool) -> tuple[int, int]:
+                status, data = real(a, b, expect_reply, send_twice)
+                return (p.FRAMING_ERROR, 0) if (a, b) == frames.BROADCAST_OFF[:2] else (status, data)
+
+            monkeypatch.setattr(s.hub.link, "transmit", noisy)
+            assert await s.hub.stop() == (p.SENT, p.SENT)
+            assert not s.hub.stop_owed
+
+    asyncio.run(go())
+
+
+def test_shutdown_closes_the_hasseb_for_good(dist: Path) -> None:
+    """Stage 12: the device is closed on its own thread before exit, and a late frame cannot reopen it."""
+
+    async def go() -> None:
+        async with server(dist) as s:
+            await s.hub.shutdown()
+            assert s.frames()[-2:] == STOP
+            assert s.hub.link.closed
+            assert not s.hub.link.attached
+            assert not s.hub.link.poll()
 
     asyncio.run(go())

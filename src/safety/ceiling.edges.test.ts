@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { short } from '../dali/address.ts';
 import { decode, type Command, type Frame } from '../dali/codec.ts';
 import { framesForAll, rgbwafCommands } from '../dali/sequences.ts';
-import { asSubmit, makeBench, type Bench } from '../../tests/harness/bench.ts';
+import { asSubmit, FLOOR_85, makeBench, type Bench } from '../../tests/harness/bench.ts';
 import { Rig } from '../sim/rig.ts';
-import { benchA, benchB } from '../sim/profile.ts';
+import { benchA, channelsB } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
 import { lowerCeiling, raiseCeiling } from './ceiling.ts';
 import { Governor } from './governor.ts';
@@ -46,7 +46,7 @@ function logging(b: Bench): { submit: Submit; log: Logged[] } {
 const unpulled = () =>
   Simulator.of([
     { id: 'A', profile: benchA({ maxLowerPullsDown: false }), opts: { shortAddress: 0 } },
-    { id: 'B', profile: benchB({ maxLowerPullsDown: false }), opts: { shortAddress: 1 } },
+    { id: 'B', profile: channelsB({ maxLowerPullsDown: false }), opts: { shortAddress: 1 } },
   ]);
 
 const waiter = (b: Bench) => (ms: number) =>
@@ -74,7 +74,7 @@ async function lower(b: Bench, arc: number) {
 }
 
 async function bench(sim?: Simulator): Promise<Bench> {
-  const b = makeBench(sim === undefined ? {} : { sim });
+  const b = makeBench({ sim: sim ?? Simulator.benchWithChannels() });
   await b.ready();
   await b.clock.advance(3000);
   return b;
@@ -230,7 +230,7 @@ describe('lowering the ceiling', () => {
     ]);
   });
   it('switches off a colour mix that cannot fit, and only that', async () => {
-    const b = await bench();
+    const b = await bench(Simulator.bench({ a: benchA(FLOOR_85), b: channelsB(FLOOR_85) }));
     await b.run({
       frames: framesForAll(rgbwafCommands(B, [254, 254, 254, 254, 254, 255])),
       source: 'ui',

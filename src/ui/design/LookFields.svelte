@@ -26,8 +26,9 @@
     testid: string;
   } = $props();
 
+  // Wide enough for the bench's drivers (160 to 400 mirek) and its tape (154 to 370).
   const COOLEST = 154;
-  const WARMEST = 370;
+  const WARMEST = 400;
   let colourMode = $state<'colour' | 'raw'>('colour');
 
   function kind(k: LookColour['kind']): void {

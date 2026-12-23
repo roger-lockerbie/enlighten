@@ -255,6 +255,18 @@ describe('planning an effect', () => {
     ]);
     expect(p.periodMs).toBe(120_000);
     expect(why(def('hue-drift', [0]))).toBe('A0 does not take RGBWAF channel levels.');
+    // A driver that takes channels beside its colour temperature, lit by its whites: a tint alone
+    // would put the whites out and leave it nearly dark (ADR 0025, DALI review).
+    const both: Driver = { ...A, address: 1, channels: true };
+    const whites =
+      'A1 is lit by its whites. Set a colour on it first: this effect moves around the colour it shows.';
+    expect(why(def('hue-drift', [1]), [both])).toBe(whites);
+    expect(why(def('accent-tint', [1]), [both])).toBe(whites);
+    const coloured: Driver = {
+      ...both,
+      colour: { kind: 'rgbwaf', channels: [90, 90, 90, 255, 255, 255] },
+    };
+    expect(plan(def('hue-drift', [1]), [coloured]).rows).toHaveLength(4);
     // Channels stay in range, and a driver with no known colour starts from none.
     const high = plan(def('hue-drift', [1], { amount: 40 }), [
       { ...B, colour: { kind: 'rgbwaf', channels: [250, 250, 250, 0, 0, 255] } },

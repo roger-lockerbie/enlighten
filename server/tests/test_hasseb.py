@@ -10,7 +10,8 @@ from dali.gear.general import EnableDeviceType
 
 from server import frames
 from server import protocol as p
-from server.hasseb import Hasseb, next_sequence, outcome, send_report, version_request
+from server import fake
+from server.hasseb import TIMEOUT_S, Hasseb, Link, next_sequence, outcome, send_report, version_request
 
 from .conftest import REPO
 
@@ -56,6 +57,29 @@ def test_firmware_version_request_and_reply() -> None:
             pass
 
     assert Hasseb(Device()).firmware_version() == (2, 4)
+
+
+def test_firmware_version_reply_with_sequence_zero() -> None:
+    """Firmware 2.3 answers `aa 02 00 02 03 ...` whatever sequence number the request carried."""
+
+    class Device:
+        def __init__(self):
+            self.reports = [
+                bytes([0xAA, 0x00, 0, 0, 3, 0, 0, 0, 0, 0]),  # idle
+                bytes([0xAA, 0x07, 0, 2, 1, 0xA4, 0, 0, 0x90, 0]),  # a stale transmission report
+                bytes([0xAA, 0x02, 0, 2, 3, 0, 0, 0, 0, 0]),
+            ]
+
+        def write(self, r):
+            assert r[2] != 0
+
+        def read(self, timeout_ms):
+            return self.reports.pop(0) if self.reports else None
+
+        def close(self):
+            pass
+
+    assert Hasseb(Device()).firmware_version() == (2, 3)
 
 
 def test_answers_from_transmission_reports() -> None:
@@ -148,7 +172,7 @@ def test_reports_that_are_not_answers_do_not_extend_the_timeout() -> None:
 
     t0 = _time.monotonic()
     assert Hasseb(Chatty()).transmit(0x01, 0xA0, True, False) == (p.HASSEB_TIMEOUT, 0)
-    assert _time.monotonic() - t0 < 0.4
+    assert _time.monotonic() - t0 < TIMEOUT_S + 0.15
 
 
 def test_part_102_commands_after_enable_device_type_decode_as_the_app_decodes_them() -> None:
@@ -193,3 +217,95 @@ def test_the_gap_between_frames_is_kept() -> None:
     h.transmit(0x01, 0x2A, False, True)
     assert d.written[-1][6] == 25
     assert all(r[6] == 0 for r in d.written[:-1])
+
+
+def test_every_frame_asks_for_a_report() -> None:
+    """Firmware 2.3 is silent about a frame whose byte 4 is 0, so a command asks for a report too."""
+
+    class Device:
+        def __init__(self):
+            self.written = []
+
+        def write(self, r):
+            self.written.append(bytes(r))
+
+        def read(self, timeout_ms):
+            w = self.written[-1]
+            return bytes([0xAA, 0x07, w[2], 1, 1, 0, 0, 0, 0, 0])
+
+        def close(self):
+            pass
+
+    device = Device()
+    assert Hasseb(device, gap_s=0).transmit(0xA3, 0x05, False, False) == (p.NO_REPLY, 0)
+    assert device.written[-1][4] == 1
+
+
+def _twice_device(reports):
+    """A device that hands out (delay in seconds, report) pairs in order after a write."""
+    import time as _time
+
+    class Device:
+        def __init__(self):
+            self.written = []
+            self.pending = []
+
+        def write(self, r):
+            self.written.append(bytes(r))
+            now = _time.monotonic()
+            self.pending = [(now + d, bytes([0xAA, 0x07, r[2], *rest])) for d, rest in reports]
+
+        def read(self, timeout_ms):
+            if self.pending and _time.monotonic() >= self.pending[0][0]:
+                return self.pending.pop(0)[1]
+            _time.sleep(0.005)
+            return None
+
+        def close(self):
+            pass
+
+    return Device()
+
+
+def test_a_send_twice_frame_waits_for_its_second_report() -> None:
+    """Firmware 2.3 reports each copy. The early report does not end the wait."""
+    import time as _time
+
+    device = _twice_device([(0.03, [1, 1, 0, 0, 0, 0x2A, 0]), (0.28, [1, 1, 0, 0, 0, 0x2A, 0])])
+    t0 = _time.monotonic()
+    assert Hasseb(device, gap_s=0).transmit(0x01, 0x2A, False, True) == (p.NO_REPLY, 0)
+    assert _time.monotonic() - t0 >= 0.25
+
+
+def test_a_send_twice_frame_with_only_an_early_report_still_went_out() -> None:
+    import time as _time
+
+    device = _twice_device([(0.03, [1, 1, 0, 0, 0, 0x2A, 0])])
+    t0 = _time.monotonic()
+    assert Hasseb(device, gap_s=0).transmit(0x01, 0x2A, False, True) == (p.NO_REPLY, 0)
+    assert 0.6 <= _time.monotonic() - t0 < 0.9
+
+
+def test_a_single_frame_ends_at_its_first_report() -> None:
+    import time as _time
+
+    device = _twice_device([(0.03, [2, 1, 0xA4, 0, 0, 0x90, 0])])
+    t0 = _time.monotonic()
+    assert Hasseb(device, gap_s=0).transmit(0x01, 0x90, True, False) == (p.REPLY, 0xA4)
+    assert _time.monotonic() - t0 < 0.2
+
+
+def test_a_closed_link_does_not_open_the_device_again() -> None:
+    opened = []
+
+    def opener():
+        opened.append(1)
+        return fake.FakeHasseb(fake.FakeBus(fake.bench()))
+
+    link = Link(opener)
+    assert link.poll()
+    link.close()
+    assert not link.attached
+    assert not link.poll()
+    assert link.transmit(0xFF, 0x00, False, False) == (p.HASSEB_TIMEOUT, 0)
+    assert len(opened) == 1

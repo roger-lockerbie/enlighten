@@ -39,10 +39,10 @@ rgb 1 0 254 0
 pause "7. Tape B green only."
 rgb 1 0 0 254
 pause "7. Tape B blue only."
-rgb 1 0 0 0 w 254
-pause "7. Tape B first white channel only."
-rgb 1 0 0 0 a 254
-pause "7. Tape B second white channel only."
+tc 1 2500K
+pause "7. Tape B warm white only. The colours go out: the driver lights its whites or its colours."
+tc 1 6250K
+pause "7. Tape B cool white only."
 off 1
 echo "Done. Both tapes off."
 `;

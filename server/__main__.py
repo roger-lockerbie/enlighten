@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import signal
 import sys
 import threading
+import traceback
 from pathlib import Path
 
 from . import fake
@@ -49,7 +51,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def say(text: str) -> None:
-    print(text, flush=True)
+    """Print a line. A terminal that has gone (closed, or a hang-up) must not stop the shutdown."""
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass
 
 
 def url(token: bytes) -> str:
@@ -100,13 +106,37 @@ async def run(args: argparse.Namespace) -> int:
     return 0
 
 
+def leave(code: int) -> None:
+    """End the process now, without Python's teardown.
+
+    With a real hasseb, the server stopped cleanly (lights off, device closed) and then crashed with
+    a segmentation fault as the interpreter exited, on macOS, at both bench sessions. hidapi is used
+    on the worker thread and its library is torn down from the main thread at exit. Closing the device
+    on its own thread did not stop it. By this point nothing is left to do, so the teardown is skipped.
+    Untried on hardware: docs/SECURITY_FINDINGS.md S12-G10.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except OSError:
+            pass
+    os._exit(code)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    code = 1
     try:
-        return asyncio.run(run(args))
+        code = asyncio.run(run(args))
     except OSError as e:
         say(f"enlighten: cannot listen on {HOST}:{PORT}: {e}")
-        return 1
+    except Exception:  # noqa: BLE001 - printed here, because leave() ends the process at once
+        traceback.print_exc()
+    finally:
+        # A real run leaves this way whatever ended it, an error included (Stage 12 review).
+        if not args.demo:
+            leave(code)
+    return code
 
 
 if __name__ == "__main__":

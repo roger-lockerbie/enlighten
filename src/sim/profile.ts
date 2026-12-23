@@ -60,6 +60,16 @@ export interface Da5lSettings {
   rgbwafControl: number;
   c2Terminals: readonly Terminal[];
   c5Whites: 'w-warm-a-cool' | 'w-cool-a-warm';
+  /** A stored Tc of 65535 (no change) applied while the RGBWAF channels are lit. */
+  maskedTcStored: 'keeps-type' | 'to-tc';
+  /** A temporary colour of "no change" (Tc 65535, or every channel 255), then ACTIVATE, on gear with both. */
+  maskedLoad: 'switches-type' | 'no-change';
+  /** The temporary colour after SET SCENE, SET POWER ON LEVEL or SET SYSTEM FAILURE LEVEL. */
+  temporaryAfterStore: 'cleared' | 'kept';
+  /** Which side QUERY COLOUR STATUS names while a temporary colour is loaded and not activated. */
+  colourStatusNames: 'loaded' | 'lit';
+  /** A change of colour type (whites to colours or back) on gear with both, when a fade is set. */
+  colourTypeChange: 'step' | 'fade';
   factoryPowerOnLevel: number;
   factorySystemFailureLevel: number;
   factoryMaxLevel: number;
@@ -82,7 +92,7 @@ export interface SettingInfo {
 
 /** Defaults until hardware day, each from the research. */
 export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
-  physicalMinimum: 85,
+  physicalMinimum: 1,
   maxLowerPullsDown: true,
   minRaiseLifts: true,
   fadeFromOff: 'jump-to-min',
@@ -105,14 +115,19 @@ export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
   identify: 'flash-min-max',
   reset: 'immediate',
   deviceTypes: 'dt6-and-dt8',
-  tcLimits: { coolest: 154, warmest: 370, physicalCoolest: 154, physicalWarmest: 370 },
+  tcLimits: { coolest: 160, warmest: 400, physicalCoolest: 160, physicalWarmest: 400 },
   pwmSteps: 0,
   acceptsLinearCurve: true,
   autoActivation: true,
-  minFastFadeCount: 0,
-  rgbwafControl: 0,
+  minFastFadeCount: 1,
+  rgbwafControl: 192,
   c2Terminals: ['WW', 'CW', 'WW', 'CW', 'unused'],
   c5Whites: 'w-warm-a-cool',
+  maskedTcStored: 'to-tc',
+  maskedLoad: 'switches-type',
+  temporaryAfterStore: 'kept',
+  colourStatusNames: 'loaded',
+  colourTypeChange: 'step',
   factoryPowerOnLevel: 254,
   factorySystemFailureLevel: 254,
   factoryMaxLevel: 254,
@@ -129,9 +144,10 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
   {
     key: 'physicalMinimum',
     unknown: 'The physical minimum',
-    default: '85 (about 1%)',
-    alternative: '1',
-    source: 'da5-l.md "The 1% floor": the manual gives a range of 1 to 100%',
+    default: '1 (0.1%)',
+    alternative: '85 (about 1%, as the manual says)',
+    source:
+      'da5-l.md, measured: both drivers report 1, and level 43 is visibly dimmer than level 85',
     hardwareDay: 'QUERY PHYSICAL MINIMUM (TEST_PLAN 10 part 2)',
   },
   {
@@ -312,18 +328,19 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
   },
   {
     key: 'tcLimits',
-    unknown: 'Tc limits in C2',
-    default: '2700 to 6500 K (370 to 154 mirek), a placeholder from tape A',
+    unknown: 'Tc limits',
+    default: '2500 to 6250 K (400 to 160 mirek), as both drivers report them',
     alternative: 'any limits',
-    source: 'da5-l.md profile defaults',
+    source: 'da5-l.md, measured on hardware day',
     hardwareDay: 'QUERY COLOUR VALUE 128 to 131 (part 2)',
   },
   {
     key: 'pwmSteps',
     unknown: 'PWM steps at FA',
     default: 'no quantisation (0)',
-    alternative: 'quantise to a number of steps',
-    source: 'da5-l.md "PWM steps at 16 kHz"',
+    alternative: 'about 750 steps for FA (16 kHz), or about 6,000 for F2 (2 kHz)',
+    source:
+      'da5-l.md, second bench session: 750 fits what was seen at FA, where a 4000 K white is dark at level 1 and lit at level 5, and one channel alone is lit at level 1. Not a measured step count',
     hardwareDay: 'Count distinct lux readings at the bottom of the range (part 6)',
   },
   {
@@ -345,17 +362,17 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
   {
     key: 'minFastFadeCount',
     unknown: 'Fast fade time support',
-    default: '0 (not supported)',
-    alternative: 'a minimum count from 1 to 27',
-    source: 'dali.md section 12; da5-l.md unknowns',
+    default: '1',
+    alternative: '0 (not supported), or a higher minimum count up to 27',
+    source: 'da5-l.md, measured: both drivers answer 1 to QUERY MIN FAST FADE TIME',
     hardwareDay: 'QUERY MIN FAST FADE TIME (part 2)',
   },
   {
     key: 'rgbwafControl',
     unknown: 'RGBWAF control as shipped',
-    default: '0 (channel control, no links)',
+    default: '192',
     alternative: 'any control byte',
-    source: 'da5-l.md unknowns',
+    source: 'da5-l.md, measured: driver B answers 192 as shipped and after a change of light type',
     hardwareDay: 'QUERY RGBWAF CONTROL (part 2)',
   },
   {
@@ -373,6 +390,55 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
     alternative: 'W cool, A warm',
     source: 'da5-l.md colour accounts and unknowns',
     hardwareDay: 'QUERY ASSIGNED COLOUR, then light each white in turn (part 2 and part 6)',
+  },
+  {
+    key: 'maskedTcStored',
+    unknown: 'A stored colour temperature of 65535 applied while RGB is lit (C5)',
+    default: 'the colour type goes to Tc, and the whites light at the last colour temperature',
+    alternative: 'no change: the colours stay lit',
+    source:
+      'da5-l.md, second bench session: tape B on red went to white as the bus dropped, with 65535 stored as the failure colour',
+    hardwareDay: 'On driver B with RGB lit, pull the bus supply with the profile written (part 4)',
+  },
+  {
+    key: 'maskedLoad',
+    unknown: 'A temporary colour of "no change", then ACTIVATE (C5)',
+    default: 'the gear goes to the side that was loaded, at the colour that side last had',
+    alternative: 'nothing changes',
+    source:
+      'da5-l.md, second bench session: a Tc of 65535 and ACTIVATE took tape B from red to its whites, and RGB levels of 255 and ACTIVATE took it back to red',
+    hardwareDay:
+      'Settled at the second bench session (part 4 of its walk-through). Not tried with a fade set',
+  },
+  {
+    key: 'temporaryAfterStore',
+    unknown: 'The temporary colour after SET SCENE, SET POWER ON LEVEL or SET SYSTEM FAILURE LEVEL',
+    default: 'it stays loaded, and the next ACTIVATE or level command brings it in',
+    alternative: 'the store uses it up, and nothing is left waiting',
+    source:
+      'IEC 62386-209 as read in dali.md section 11: only ACTIVATE and a level command use the temporary colour. The bench points the other way and has not settled it: on hardware day, with a colour loaded, POWER ON LEVEL stored and then SYSTEM FAILURE LEVEL stored, the failure colour stayed as shipped, as if the second store had no colour to take (S12-D2)',
+    hardwareDay:
+      'Load a colour, send SET SCENE, then a level, and see whether the colour comes in (TEST_PLAN part 9)',
+  },
+  {
+    key: 'colourStatusNames',
+    unknown: 'QUERY COLOUR STATUS while a temporary colour is loaded and not activated',
+    default: 'it names the side of the loaded colour, not the side that is lit',
+    alternative: 'it names the side that is lit',
+    source:
+      'da5-l.md, second bench session: with red loaded and the whites lit the status read 128, and the other way round it read 32',
+    hardwareDay:
+      'Settled at the second bench session (part 9 of its walk-through), for a change of side on driver B',
+  },
+  {
+    key: 'colourTypeChange',
+    unknown: 'A change between the whites and the colours with a fade time set (C5)',
+    default: 'a step: the new side lights at once at its new colour',
+    alternative: 'a fade from the values the new side last held, lit or not',
+    source:
+      'da5-l.md, measured on hardware day: the whites went out at the ACTIVATE, with no fade set',
+    hardwareDay:
+      'Driver B at a white, fade time 4 s, then rgb: watch for a step or a fade (part 5)',
   },
   {
     key: 'factoryPowerOnLevel',
@@ -468,9 +534,14 @@ export function da5l(
   };
 }
 
-/** Driver A on the bench: C2 with tape A. Driver B: C5 with tape B (SPEC R14.1). */
+/**
+ * Driver A on the bench: C2 with tape A. Driver B: C5 with tape B (SPEC R14.1). As measured, C5
+ * reports Tc beside three RGBWAF channels and lights one side at a time (ADR 0025).
+ */
 export const benchA = (s: Partial<Da5lSettings> = {}) => da5l('C2', 'tc', s);
-export const benchB = (s: Partial<Da5lSettings> = {}) => da5l('C5', 'rgbwaf', s);
+export const benchB = (s: Partial<Da5lSettings> = {}) => da5l('C5', 'tc', s);
+/** C5 presenting five RGBWAF channels and no Tc: not what the bench measured, kept for tests. */
+export const channelsB = (s: Partial<Da5lSettings> = {}) => da5l('C5', 'rgbwaf', s);
 
 export interface ColourModel {
   readonly dt8: boolean;

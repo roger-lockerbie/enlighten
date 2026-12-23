@@ -168,6 +168,34 @@ export function commands(o: GenOptions = {}): fc.Arbitrary<Command[]> {
       arbitrary: fc.tuple(mix, fc.boolean()).map(([m, act]) => rgbwafCommands(B, m, act)),
     },
     {
+      // Driver B takes a colour temperature too, and it puts its colours out (ADR 0025): the swap
+      // between its whites and its colours, with and without a level beside it.
+      weight: 3,
+      arbitrary: fc
+        .tuple(fc.integer({ min: 100, max: 450 }), fc.boolean())
+        .map(([m, act]) => tcCommands(B, m, act)),
+    },
+    {
+      weight: 1,
+      arbitrary: fc
+        .tuple(fc.integer({ min: 100, max: 450 }), level)
+        .map(([m, v]) => [...tcCommands(B, m, false), c('DAPC', B, v)]),
+    },
+    {
+      // "No change" as a colour still swaps driver B between its whites and its colours, each side
+      // as it last was (second bench session, S12-G2). With an ACTIVATE, and with a level that
+      // activates it.
+      weight: 3,
+      arbitrary: fc
+        .tuple(fc.boolean(), fc.constantFrom('activate', 'level', 'load'), level)
+        .map(([whites, how, v]) => [
+          ...(whites
+            ? tcCommands(B, 0xffff, how === 'activate')
+            : rgbwafCommands(B, [255, 255, 255, 255, 255, 255], how === 'activate')),
+          ...(how === 'level' ? [c('DAPC', B, v)] : []),
+        ]),
+    },
+    {
       weight: 2,
       arbitrary: fc
         .tuple(mix, level)

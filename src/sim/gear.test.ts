@@ -64,6 +64,184 @@ describe('profile', () => {
   });
 });
 
+describe('C5 as the DA5-L presents it: Tc beside three RGB channels', () => {
+  // Hardware day: a colour temperature lights the whites and puts the colours out, RGB with ACTIVATE
+  // lights the colours and puts the whites out, and SET TEMPORARY WAF DIMLEVEL changes nothing.
+  const lit = (r: Rig) =>
+    gearOf(r)
+      .outputAt(r.t + 1)
+      .terminals.map((v) => v > 0);
+  it('lights the whites under Tc and the colours under RGBWAF, never both', () => {
+    const r = rig({}, 'C5', 'tc');
+    r.run(tcCommands(short(0), 250));
+    r.to('DAPC', 0, 170);
+    expect(lit(r)).toEqual([false, false, false, true, true]);
+    r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255]));
+    expect(lit(r)).toEqual([true, false, false, false, false]);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x80);
+    r.run(rgbwafCommands(short(0), [255, 255, 255, 254, 254, 255]));
+    expect(lit(r)).toEqual([true, false, false, false, false]);
+    r.run(tcCommands(short(0), 250));
+    expect(lit(r)).toEqual([false, false, false, true, true]);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
+    // From the whites, a load that sets none of its three channels still goes to the colours, as
+    // they last were: measured on driver B at the second bench session.
+    r.run(rgbwafCommands(short(0), [255, 255, 255, 255, 255, 255]));
+    expect(lit(r)).toEqual([true, false, false, false, false]);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x80);
+    // And a colour temperature of "no change" goes back to the whites, at the white they last had.
+    r.run(tcCommands(short(0), 0xffff));
+    expect(lit(r)).toEqual([false, false, false, true, true]);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
+    r.dtr(0, 2);
+    expect(r.ask('DT8_QUERY_COLOUR_VALUE', 0)).toBe(250 >> 8);
+  });
+  it('a lost bus that changes side with a failure fade steps the colour, as any change of side', () => {
+    const r = rig({ systemFailure: 'fade' }, 'C5', 'tc');
+    r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255], false));
+    r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 150);
+    r.run(tcCommands(short(0), 250));
+    r.to('DAPC', 0, 150);
+    r.set('SET_FADE_TIME', 0, 7);
+    const g = gearOf(r);
+    g.busDown(r.t);
+    r.wait(BUS_FAILURE_MS + 100);
+    // Red alone: green and blue, which were never lit, do not flash on the way.
+    expect(lit(r)).toEqual([true, false, false, false, false]);
+  });
+  for (const mode of ['keeps-type', 'to-tc'] as const) {
+    it(`a lost bus with "no change" stored while RGB is lit: ${mode}`, () => {
+      const r = rig({ maskedTcStored: mode }, 'C5', 'tc');
+      r.run(tcCommands(short(0), 0xffff, false));
+      r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 255);
+      r.run(rgbwafCommands(short(0), [0, 0, 254, 255, 255, 255]));
+      r.to('DAPC', 0, 100);
+      const g = gearOf(r);
+      g.busDown(r.t);
+      r.wait(BUS_FAILURE_MS + 100);
+      const blue = [false, false, true, false, false];
+      if (mode === 'keeps-type') expect(lit(r)).toEqual(blue);
+      else {
+        // The colours go out and a white lights, at the colour temperature it last had.
+        expect(lit(r).slice(0, 3)).toEqual([false, false, false]);
+        expect(lit(r).slice(3)).toContain(true);
+      }
+      // What the gear reports is what it shows.
+      g.busUp(r.t);
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(mode === 'keeps-type' ? 0x80 : 0x20);
+    });
+  }
+  for (const mode of ['switches-type', 'no-change'] as const) {
+    it(`a load of "no change" and ACTIVATE: ${mode}`, () => {
+      const r = rig({ maskedLoad: mode }, 'C5', 'tc');
+      r.run(tcCommands(short(0), 250));
+      r.to('DAPC', 0, 170);
+      r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255]));
+      const red = [true, false, false, false, false];
+      const whites = [false, false, false, true, true];
+      expect(lit(r)).toEqual(red);
+      // A colour temperature of 65535 from the colours.
+      r.run(tcCommands(short(0), 0xffff));
+      expect(lit(r)).toEqual(mode === 'switches-type' ? whites : red);
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(mode === 'switches-type' ? 0x20 : 0x80);
+      // Every RGB channel at 255 from the whites.
+      r.run(tcCommands(short(0), 250));
+      r.run(rgbwafCommands(short(0), [255, 255, 255, 255, 255, 255]));
+      expect(lit(r)).toEqual(mode === 'switches-type' ? red : whites);
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(mode === 'switches-type' ? 0x80 : 0x20);
+      // The level never moves.
+      expect(level(r)).toBe(170);
+    });
+  }
+  it('a WAF load reaches no channel of gear with three, from the whites or the colours', () => {
+    const r = rig({}, 'C5', 'tc');
+    r.run(tcCommands(short(0), 250));
+    r.to('DAPC', 0, 170);
+    const whites = gearOf(r).outputAt(r.t + 1).terminals;
+    for (const w of [254, 255]) {
+      r.dtr(0, w);
+      r.dtr(1, 255);
+      r.dtr(2, 255);
+      r.to('DT8_SET_TEMPORARY_WAF', 0);
+      r.to('DT8_ACTIVATE', 0);
+      expect(gearOf(r).outputAt(r.t + 1).terminals).toEqual(whites);
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
+    }
+    r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255]));
+    const red = gearOf(r).outputAt(r.t + 1).terminals;
+    r.dtr(0, 254);
+    r.to('DT8_SET_TEMPORARY_WAF', 0);
+    r.to('DT8_ACTIVATE', 0);
+    expect(gearOf(r).outputAt(r.t + 1).terminals).toEqual(red);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x80);
+  });
+  for (const mode of ['loaded', 'lit'] as const) {
+    it(`the colour status with a colour loaded and not activated names the side that is ${mode}`, () => {
+      const r = rig({ colourStatusNames: mode }, 'C5', 'tc');
+      r.run(tcCommands(short(0), 250));
+      r.to('DAPC', 0, 170);
+      r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255], false));
+      // Red is loaded and the whites are still lit.
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(mode === 'loaded' ? 0x80 : 0x20);
+      r.to('DT8_ACTIVATE', 0);
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x80);
+      r.run(tcCommands(short(0), 250, false));
+      expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(mode === 'loaded' ? 0x20 : 0x80);
+    });
+  }
+  for (const mode of ['kept', 'cleared'] as const) {
+    it(`the temporary colour after a store is ${mode}`, () => {
+      for (const store of [
+        'SET_SCENE',
+        'SET_POWER_ON_LEVEL',
+        'SET_SYSTEM_FAILURE_LEVEL',
+      ] as const) {
+        const r = rig({ temporaryAfterStore: mode }, 'C2');
+        r.run(tcCommands(short(0), 250));
+        r.to('DAPC', 0, 170);
+        r.run(tcCommands(short(0), 370, false));
+        r.set(store, 0, 100, store === 'SET_SCENE' ? 2 : undefined);
+        // A level command brings a waiting colour in.
+        r.to('DAPC', 0, 150);
+        expect(gearOf(r).colourAt(r.t + 60_000).tc).toBe(mode === 'kept' ? 370 : 250);
+      }
+    });
+  }
+  it('a load of "no change" on gear with one side changes nothing', () => {
+    const r = rig({}, 'C2');
+    r.run(tcCommands(short(0), 250));
+    r.to('DAPC', 0, 170);
+    const before = gearOf(r).outputAt(r.t + 1).terminals;
+    r.run(tcCommands(short(0), 0xffff));
+    expect(gearOf(r).outputAt(r.t + 1).terminals).toEqual(before);
+    expect(r.ask('DT8_QUERY_COLOUR_STATUS', 0)).toBe(0x20);
+  });
+  for (const mode of ['step', 'fade'] as const) {
+    it(`whites to colours with a fade time set: ${mode}`, () => {
+      const r = rig({ colourTypeChange: mode }, 'C5', 'tc');
+      r.to('DAPC', 0, 200);
+      r.run(tcCommands(short(0), 300));
+      r.set('SET_FADE_TIME', 0, 7);
+      r.run(rgbwafCommands(short(0), [254, 0, 0, 255, 255, 255]));
+      r.wait(100);
+      // The whites are out either way. Green was never lit: a step shows red alone at once.
+      const out = gearOf(r).outputAt(r.t).terminals;
+      expect(out.slice(3)).toEqual([0, 0]);
+      expect(out[0]).toBeGreaterThan(0);
+      if (mode === 'step') expect(out[1]).toBe(0);
+      else expect(out[1]).toBeGreaterThan(0);
+      // A change within one side still fades.
+      r.run(rgbwafCommands(short(0), [0, 254, 0, 255, 255, 255]));
+      r.wait(100);
+      expect(gearOf(r).outputAt(r.t).terminals[0]).toBeGreaterThan(0);
+    });
+  }
+  it('reports Tc and three channels', () => {
+    const r = rig({}, 'C5', 'tc');
+    expect(r.ask('DT8_QUERY_COLOUR_TYPE_FEATURES', 0)).toBe(98);
+  });
+});
+
 describe('1. frames and addresses', () => {
   it('answers by short address, group, broadcast and unaddressed broadcast', () => {
     const r = twoGear();
@@ -98,7 +276,7 @@ describe('2. arc levels and the curve', () => {
 
 describe('3. level limits', () => {
   it('clamps DAPC to MIN and MAX and sets the limit error', () => {
-    const r = rig();
+    const r = rig({ physicalMinimum: 85 });
     r.set('SET_MAX_LEVEL', 0, 200);
     r.to('DAPC', 0, 254);
     expect(level(r)).toBe(200);
@@ -109,7 +287,7 @@ describe('3. level limits', () => {
     expect(r.ask('QUERY_LIMIT_ERROR', 0)).toBe('none');
   });
   it('stores SET MAX LEVEL and SET MIN LEVEL by the rules', () => {
-    const r = rig();
+    const r = rig({ physicalMinimum: 85 });
     r.set('SET_MAX_LEVEL', 0, 255);
     expect(r.ask('QUERY_MAX_LEVEL', 0)).toBe(254);
     r.set('SET_MAX_LEVEL', 0, 50);
@@ -226,6 +404,30 @@ describe('4. power-on and system failure', () => {
     r.wait(2000);
     g.busUp(r.t);
     expect(level(r)).toBe(200);
+  });
+  it('SYSTEM FAILURE LEVEL 255 keeps the level and still applies the failure colour', () => {
+    // Measured on the DA5-L on hardware day: 167 mirek went to the stored 400 when the bus went.
+    const r = rig();
+    r.run(tcCommands(short(0), 350, false));
+    r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 255);
+    r.run(tcCommands(short(0), 167));
+    r.to('DAPC', 0, 170);
+    const g = gearOf(r);
+    g.busDown(r.t);
+    expect(Math.round(g.colourAt(r.t + BUS_FAILURE_MS - 1).tc)).toBe(167);
+    expect(Math.round(g.colourAt(r.t + BUS_FAILURE_MS + 1).tc)).toBe(350);
+    expect(g.levelAt(r.t + BUS_FAILURE_MS + 1)).toBe(170);
+  });
+  it('65535 stored as the failure colour leaves the colour alone', () => {
+    const r = rig();
+    r.run(tcCommands(short(0), 0xffff, false));
+    r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 255);
+    r.run(tcCommands(short(0), 167));
+    r.to('DAPC', 0, 170);
+    const g = gearOf(r);
+    g.busDown(r.t);
+    expect(Math.round(g.colourAt(r.t + BUS_FAILURE_MS + 1000).tc)).toBe(167);
+    expect(g.levelAt(r.t + BUS_FAILURE_MS + 1000)).toBe(170);
   });
   for (const ret of ['stays', 'power-on-level'] as const) {
     it(`when the bus returns, the level ${ret === 'stays' ? 'stays' : 'goes to POWER ON LEVEL'}`, () => {
@@ -391,7 +593,7 @@ describe('7. fades', () => {
     expect(r.ask('QUERY_EXTENDED_FADE_TIME', 0)).toBe(0);
   });
   it('stores no fast fade time when the gear has none', () => {
-    const r = rig();
+    const r = rig({ minFastFadeCount: 0 });
     r.set('DT6_STORE_DTR_AS_FAST_FADE_TIME', 0, 8);
     expect(r.ask('DT6_QUERY_FAST_FADE_TIME', 0)).toBe(0);
   });
@@ -403,7 +605,7 @@ describe('7. fades', () => {
   });
   for (const mode of ['jump-to-min', 'from-zero'] as const) {
     it(`fade from off: ${mode}`, () => {
-      const r = rig({ fadeFromOff: mode });
+      const r = rig({ fadeFromOff: mode, physicalMinimum: 85 });
       r.set('SET_FADE_TIME', 0, 8);
       r.to('DAPC', 0, 254);
       const g = gearOf(r);
@@ -508,7 +710,7 @@ describe('7. fades', () => {
     });
   }
   it('UP and DOWN run for 200 ms, stop at the limits and do not switch on or off', () => {
-    const r = rig();
+    const r = rig({ physicalMinimum: 85 });
     r.to('UP', 0);
     expect(level(r)).toBe(0);
     r.to('DAPC', 0, 250);
@@ -521,7 +723,7 @@ describe('7. fades', () => {
     expect(level(r)).toBe(85);
   });
   it('CONTINUOUS UP and DOWN fade to the limit at the fade rate', () => {
-    const r = rig();
+    const r = rig({ physicalMinimum: 85 });
     r.set('SET_FADE_RATE', 0, 7);
     r.to('DAPC', 0, 100);
     r.to('CONTINUOUS_UP', 0);
@@ -540,7 +742,7 @@ describe('7. fades', () => {
 
 describe('8. level commands', () => {
   it('STEP UP, STEP DOWN, STEP DOWN AND OFF, ON AND STEP UP', () => {
-    const r = rig();
+    const r = rig({ physicalMinimum: 85 });
     r.to('STEP_UP', 0);
     expect(level(r)).toBe(0);
     r.to('ON_AND_STEP_UP', 0);
@@ -563,7 +765,7 @@ describe('8. level commands', () => {
     expect(level(r)).toBe(119);
   });
   it('RECALL MAX LEVEL and RECALL MIN LEVEL switch on at once', () => {
-    const r = rig();
+    const r = rig({ physicalMinimum: 85 });
     r.set('SET_FADE_TIME', 0, 10);
     r.set('SET_MAX_LEVEL', 0, 220);
     r.to('RECALL_MAX_LEVEL', 0);
@@ -603,7 +805,7 @@ describe('8. level commands', () => {
   });
   for (const mode of ['flash-min-max', 'none'] as const) {
     it(`IDENTIFY DEVICE: ${mode}, stopped by another command`, () => {
-      const r = rig({ identify: mode });
+      const r = rig({ identify: mode, physicalMinimum: 85 });
       r.to('DAPC', 0, 150);
       r.to('IDENTIFY_DEVICE', 0);
       const g = gearOf(r);
@@ -760,7 +962,7 @@ describe('11. DT8 colour', () => {
       r.run(tcCommands(short(0), 300));
       r.run(tcCommands(short(0), 1000));
       const tc = Math.round(gearOf(r).colourAt(r.t).tc);
-      expect(tc).toBe(mode === 'clamp-and-flag' ? 370 : 300);
+      expect(tc).toBe(mode === 'clamp-and-flag' ? 400 : 300);
       expect(Number(r.ask('DT8_QUERY_COLOUR_STATUS', 0)) & 2).toBe(2);
     });
   }
@@ -787,7 +989,7 @@ describe('11. DT8 colour', () => {
   it('automatic activation applies a pending colour with the next level command', () => {
     const r = rig();
     r.run(tcCommands(short(0), 200, false));
-    expect(Math.round(gearOf(r).colourAt(r.t).tc)).toBe(370);
+    expect(Math.round(gearOf(r).colourAt(r.t).tc)).toBe(400);
     r.to('DAPC', 0, 150);
     expect(Math.round(gearOf(r).colourAt(r.t).tc)).toBe(200);
     r.dtr(0, 0);
@@ -801,12 +1003,12 @@ describe('11. DT8 colour', () => {
   });
   it('Tc steps one mirek within the limits', () => {
     const r = rig();
-    r.run(tcCommands(short(0), 155));
+    r.run(tcCommands(short(0), 161));
     r.to('DT8_TC_STEP_COOLER', 0);
     r.to('DT8_TC_STEP_COOLER', 0);
-    expect(Math.round(gearOf(r).colourAt(r.t).tc)).toBe(154);
+    expect(Math.round(gearOf(r).colourAt(r.t).tc)).toBe(160);
     r.to('DT8_TC_STEP_WARMER', 0);
-    expect(Math.round(gearOf(r).colourAt(r.t).tc)).toBe(155);
+    expect(Math.round(gearOf(r).colourAt(r.t).tc)).toBe(161);
   });
   it('reads Tc limits and stores new ones', () => {
     const r = rig();
@@ -816,7 +1018,7 @@ describe('11. DT8 colour', () => {
       const lo = Number(r.ask('QUERY_CONTENT_DTR0', 0));
       return (hi << 8) | lo;
     };
-    expect([read16(128), read16(129), read16(130), read16(131)]).toEqual([154, 154, 370, 370]);
+    expect([read16(128), read16(129), read16(130), read16(131)]).toEqual([160, 160, 400, 400]);
     r.dtr(0, 250);
     r.dtr(1, 0);
     r.dtr(2, 1);
@@ -839,7 +1041,7 @@ describe('11. DT8 colour', () => {
     it(`Tc mixing law: ${law}`, () => {
       const r = rig({ tcMix: law });
       r.to('DAPC', 0, 254);
-      r.run(tcCommands(short(0), 262));
+      r.run(tcCommands(short(0), 280));
       const t = gearOf(r).outputAt(r.t).terminals;
       const sum = (t[0] ?? 0) + (t[1] ?? 0);
       expect(sum).toBeCloseTo(law === 'constant-total' ? 1 : 2, 2);
@@ -870,8 +1072,8 @@ describe('11. DT8 colour', () => {
     r.dtr(0, 12);
     expect(r.ask('DT8_QUERY_COLOUR_VALUE', 0)).toBe(254);
     r.dtr(0, 15);
-    expect(r.ask('DT8_QUERY_COLOUR_VALUE', 0)).toBe(0);
-    expect(r.ask('DT8_QUERY_RGBWAF_CONTROL', 0)).toBe(0);
+    expect(r.ask('DT8_QUERY_COLOUR_VALUE', 0)).toBe(192);
+    expect(r.ask('DT8_QUERY_RGBWAF_CONTROL', 0)).toBe(192);
     r.dtr(0, 240);
     expect(r.ask('DT8_QUERY_COLOUR_VALUE', 0)).toBe(0x80);
     r.dtr(0, 99);
@@ -881,7 +1083,7 @@ describe('11. DT8 colour', () => {
     const r = rig({}, 'C5', 'tc');
     expect(r.ask('DT8_QUERY_COLOUR_TYPE_FEATURES', 0)).toBe(0x62);
     r.to('DAPC', 0, 254);
-    r.run(tcCommands(short(0), 370));
+    r.run(tcCommands(short(0), 400));
     const out = gearOf(r).outputAt(r.t);
     expect(out.terminals[3]).toBeCloseTo(1, 6);
     expect(out.terminals[4]).toBeCloseTo(0, 6);
@@ -891,7 +1093,7 @@ describe('11. DT8 colour', () => {
     expect(r.ask('DT8_QUERY_COLOUR_TYPE_FEATURES', 0)).toBe(0x40);
     r.to('DAPC', 0, 254);
     r.run(rgbwafCommands(short(0), [0, 254, 255, 255, 255, 255]));
-    r.run(tcCommands(short(0), 370));
+    r.run(tcCommands(short(0), 400));
     const out = gearOf(r).outputAt(r.t);
     expect(out.terminals.slice(0, 2).map((x) => Math.round(x))).toEqual([0, 1]);
     r.dtr(0, 9);
@@ -1039,7 +1241,7 @@ describe('review follow-ups (dali.md sections 5, 4, 9, 10, 11 and 13)', () => {
     expect(r.ask('DT6_QUERY_DIMMING_CURVE', 0)).toBe(0);
   });
   it('RESET restores MIN, fades, automatic activation, the temporary colour and the Tc limits', () => {
-    const r = rig();
+    const r = rig({ physicalMinimum: 85 });
     r.set('SET_MAX_LEVEL', 0, 200);
     r.set('SET_MIN_LEVEL', 0, 150);
     r.set('SET_EXTENDED_FADE_TIME', 0, 0x23);
@@ -1063,21 +1265,21 @@ describe('review follow-ups (dali.md sections 5, 4, 9, 10, 11 and 13)', () => {
     const snap = gearOf(r).snapshot();
     expect(snap.temp.type).toBe('none');
     expect(snap.tcLimits).toEqual({
-      coolest: 154,
+      coolest: 160,
       warmest: 400,
-      physicalCoolest: 154,
+      physicalCoolest: 160,
       physicalWarmest: 400,
     });
   });
   it('a bus failure applies the stored failure colour', () => {
     const r = rig();
-    r.run(tcCommands(short(0), 154));
-    r.run(tcCommands(short(0), 370, false));
+    r.run(tcCommands(short(0), 160));
+    r.run(tcCommands(short(0), 400, false));
     r.set('SET_SYSTEM_FAILURE_LEVEL', 0, 150);
     r.run(tcCommands(short(0), 200));
     const g = gearOf(r);
     g.busDown(r.t);
-    expect(Math.round(g.colourAt(r.t + 1000).tc)).toBe(370);
+    expect(Math.round(g.colourAt(r.t + 1000).tc)).toBe(400);
   });
   it('QUERY ACTUAL LEVEL answers 255 during start-up', () => {
     const r = rig();
@@ -1140,7 +1342,7 @@ describe('the further profile settings, both ways', () => {
       r.ask('QUERY_MAX_LEVEL', 0),
     ]).toEqual([255, 100, 200]);
     expect(gearOf(r).colourAt(r.t).ch[0]).toBe(10);
-    expect(gearOf(rig({ factoryTc: 'coolest' })).colourAt(0).tc).toBe(154);
+    expect(gearOf(rig({ factoryTc: 'coolest' })).colourAt(0).tc).toBe(160);
   });
   it('Tc limits that cannot be stored', () => {
     const r = rig({ tcLimitsStorable: false });
@@ -1148,7 +1350,7 @@ describe('the further profile settings, both ways', () => {
     r.dtr(1, 0);
     r.dtr(2, 1);
     r.to('DT8_STORE_TC_LIMIT', 0);
-    expect(gearOf(r).snapshot().tcLimits.warmest).toBe(370);
+    expect(gearOf(r).snapshot().tcLimits.warmest).toBe(400);
   });
   it('stored colours and the last active level after RESET, both ways', () => {
     for (const keep of [false, true]) {

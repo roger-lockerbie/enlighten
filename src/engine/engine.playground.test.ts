@@ -130,10 +130,10 @@ describe('colour intents', () => {
     const { engine, settle, drive, idle, sim } = setup();
     await settle();
     await idle();
-    expect(await drive(engine.request({ kind: 'tc', address: 1, mirek: 300 }, 'ui'))).toEqual({
-      ok: false,
-      reason: 'A1 does not report colour temperature control.',
-    });
+    // Driver B reports colour temperature and channels both, so it takes either (ADR 0025).
+    expect((await drive(engine.request({ kind: 'tc', address: 1, mirek: 300 }, 'ui'))).ok).toBe(
+      true,
+    );
     expect(
       await drive(
         engine.request({ kind: 'rgbwaf', address: 0, channels: [1, 2, 3, 4, 5, 255] }, 'ui'),
@@ -168,7 +168,8 @@ describe('colour intents', () => {
     await idle();
     const now = sim.unit('A')?.gear.colourAt(1e12);
     expect(now?.tc).toBe(300);
-    expect(sim.unit('B')?.gear.colourAt(1e12).ch.slice(0, 5)).toEqual([200, 100, 0, 50, 0]);
+    // B has three channels. A WAF load reaches no channel of it (da5-l.md).
+    expect(sim.unit('B')?.gear.colourAt(1e12).ch.slice(0, 3)).toEqual([200, 100, 0]);
     const s = engine.snapshot();
     expect(s.feedback.find((f) => f.key === 'tc:0')).toMatchObject({
       state: 'sent',
@@ -192,7 +193,9 @@ describe('the DAPC sequence for a moving control (SPEC R13.3)', () => {
     await drive(engine.request({ kind: 'level', address: 0, arc: 152, live: true }, 'ui'));
     await clock.advance(100);
     expect(heard(from)).toEqual(['ENABLE_DAPC_SEQUENCE', 'DAPC', 'DAPC']);
-    await idle(1000);
+    // Long enough for the rate guard as well: with the measured floor of arc 1 the first move, up
+    // from off, is a larger swing than it was from arc 85, and the next one waits out its second.
+    await idle(3000);
     const again = simTransport.log.length;
     await drive(engine.request({ kind: 'level', address: 0, arc: 160, live: true }, 'ui'));
     await clock.advance(100);
@@ -338,10 +341,7 @@ describe('Apply in Commit mode', () => {
     expect(
       await ask({ kind: 'apply', address: 1, mirek: 300, channels: [0, 0, 0, 0, 0, 0] }),
     ).toEqual({ ok: false, reason: 'Apply a colour temperature or channels, not both.' });
-    expect(await ask({ kind: 'apply', address: 1, mirek: 300 })).toEqual({
-      ok: false,
-      reason: 'A1 does not report colour temperature control.',
-    });
+    expect((await ask({ kind: 'apply', address: 1, mirek: 300 })).ok).toBe(true);
     expect((await ask({ kind: 'apply', address: 0, mirek: 70_000 })).ok).toBe(false);
     expect(await ask({ kind: 'apply', address: 0, channels: [0, 0, 0, 0, 0, 0] })).toEqual({
       ok: false,
@@ -403,7 +403,7 @@ describe('start and set-up', () => {
     await drive(engine.request({ kind: 'apply', address: 1, arc: 150 }, 'ui'));
     await idle();
     expect(sim.unit('B')?.gear.levelAt(1e12)).toBeGreaterThan(0);
-    expect(engine.snapshot().bench.map((b) => b.setup.presentation)).toEqual(['tc', 'rgbwaf']);
+    expect(engine.snapshot().bench.map((b) => b.setup.presentation)).toEqual(['tc', 'tc']);
     expect(
       await drive(engine.setBench({ B: { presentation: 'tc', settings: {} } }, 'script')),
     ).toEqual({
@@ -419,16 +419,20 @@ describe('start and set-up', () => {
     );
     expect(tooHigh.ok ? '' : tooHigh.reason).toContain('raise the ceiling to at least arc 230');
     const r = await drive(
-      engine.setBench({ B: { presentation: 'tc', settings: { maxLowerPullsDown: false } } }, 'ui'),
+      engine.setBench(
+        { B: { presentation: 'rgbwaf', settings: { maxLowerPullsDown: false } } },
+        'ui',
+      ),
     );
     expect(r.ok).toBe(true);
     expect(sim.unit('B')?.gear.levelAt(1e12)).toBe(0);
     await settle();
     const s = engine.snapshot();
-    expect(s.devices.find((d) => d.address === 1)?.facts?.drive).toBe('tc');
+    // Driver B as five RGBWAF channels and no Tc, in place of the measured presentation.
+    expect(s.devices.find((d) => d.address === 1)?.facts?.drive).toBe('rgbwaf');
     expect(s.devices.every((d) => d.verified)).toBe(true);
     expect(s.bench.find((b) => b.unit === 'B')?.setup).toEqual({
-      presentation: 'tc',
+      presentation: 'rgbwaf',
       settings: { maxLowerPullsDown: false },
     });
     expect(s.bench.find((b) => b.unit === 'A')?.setup.presentation).toBe('tc');
@@ -636,7 +640,7 @@ describe('rebuilding the bench alongside other work (DALI second re-review)', ()
     engine.dispose();
   });
 
-  it('counts the default physical minimum against a low ceiling', async () => {
+  it('counts the physical minimum against a low ceiling, the default included', async () => {
     const { engine, settle, drive, idle } = setup();
     await settle();
     await idle();
@@ -654,8 +658,13 @@ describe('rebuilding the bench alongside other work (DALI second re-review)', ()
     ).toBe(true);
     await settle();
     expect((await drive(engine.setCeiling(50, 'ui'))).ok).toBe(true);
-    const back = await drive(engine.setBench({ A: { presentation: 'tc', settings: {} } }, 'ui'));
+    const high = { presentation: 'tc' as const, settings: { physicalMinimum: 85 } };
+    const back = await drive(engine.setBench({ A: high }, 'ui'));
     expect(back.ok ? '' : back.reason).toContain('physical minimum of 85');
+    // The default is the measured 1, which any ceiling can hold.
+    expect(
+      (await drive(engine.setBench({ A: { presentation: 'tc', settings: {} } }, 'ui'))).ok,
+    ).toBe(true);
     engine.dispose();
   });
 });

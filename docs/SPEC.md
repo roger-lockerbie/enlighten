@@ -23,13 +23,13 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 
 **R14. Both tape types.**
 
-- R14.1 The simulator starts with two devices that match the bench: address 0 as a DA5-L in C2 with tape A, and address 1 as a DA5-L in C5 with tape B.
+- R14.1 The simulator starts with two devices that match the bench: address 0 as a DA5-L in C2 with tape A, and address 1 as a DA5-L in C5 with tape B. Driver B presents as the bench measured it: colour temperature beside three RGBWAF channels, lighting its whites or its colours (ADR 0025).
 - R14.2 The visualiser can have up to six mounts. Each mount chooses a tape type and binds to an address. Addresses beyond the bench's two exist in the simulator only, and are marked "simulated only" in Hardware and Both.
 
 **Inventory.**
 
 - D1 A scan finds addresses 0 to 63 with QUERY CONTROL GEAR PRESENT, asks the same of gear without a short address, then reads device types, colour type features, RGBWAF channel count and assigned colours, colour temperature limits, physical minimum, MIN, MAX, power-on and system-failure levels, fade time and rate, extended fade time, the dimming curve, gear features, all 16 scene levels and group membership.
-- D2 The app chooses how to drive each address from what it reports: colour temperature commands if the gear is Tc capable, RGBWAF channel control otherwise. It never assumes.
+- D2 The app chooses how to drive each address from what it reports: colour temperature commands if the gear is Tc capable, RGBWAF channel control otherwise. It never assumes. Amended by ADR 0025: gear that reports Tc and RGBWAF channels both takes either from the console and the engine, and lights by the colour type last activated. The Playground shows such gear one control at a time, with a choice of whites or colours. A look, a sequence step and an effect each carry their own kind of colour, and such gear takes either.
 - D3 Commissioning (address assignment) is behind the `reset` unlock and a confirmation that names what will change.
 
 ## 2. The app and its security
@@ -59,7 +59,7 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 - R6.3 Raising needs a confirmation that states the old and new values. Scripts, sequences, effects, switches and imports cannot raise it.
 - R6.4 The top bar shows the ceiling and, for each address, whether the driver's MAX LEVEL matches it: verified, pending or mismatch.
 - R6.5 A ceiling below a driver's physical minimum is refused, with the lowest value that driver can hold.
-- R6.6 For RGBWAF gear, arc fraction times the sum of channel fractions is held to the ceiling. This part exists only in the app.
+- R6.6 For RGBWAF gear, arc fraction times the sum of channel fractions is held to the ceiling. This part exists only in the app. Gear that reports Tc and RGBWAF channels both lights one colour type at a time. Where the app knows the colour (the simulator), the side that is lit counts alone: the whites as one channel, or the sum of the channels. Where it does not (a hardware connection), the gear counts as the brighter of its two sides (ADR 0025).
 
 **S1. Gear safety profile.**
 
@@ -95,7 +95,7 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 
 - S4.1 The Panic button is in the top bar on every page and is never covered by a dialog or the console. Dialogs are opened without the browser's modal state, with their own focus trap, so the button stays clickable. The app never uses element fullscreen, and the Permissions-Policy sets `fullscreen=()`.
 - S4.2 Escape pressed twice within 500 ms triggers panic from anywhere, including the console and open dialogs. The console command `panic` does the same.
-- S4.3 Panic empties the queue, stops every runner, and sends TERMINATE then broadcast OFF. On hardware the OFF is on the bus within 100 ms of the key press when the bus is idle, and after at most the one frame already on the wire when it is busy. Everything queued, in the app and in the server, is dropped and not sent.
+- S4.3 Panic empties the queue, stops every runner, and sends TERMINATE then broadcast OFF. On hardware the OFF follows at most the one frame already on the wire. Through the hasseb the server waits for TERMINATE's report before it writes OFF, so the OFF is written about 180 ms after the stop starts when the bus is idle, and about 490 ms after when a send-twice frame is in flight (ADR 0026, by the delays measured on the bench). The 100 ms this clause used to ask for cannot be met through the hasseb in this order. The owner kept the order (2026-12-22). Everything queued, in the app and in the server, is dropped and not sent.
 - S4.4 After panic the app is latched: nothing is sent until the user chooses Resume. The top bar shows the latch.
 - S4.5 If the bus worker does not confirm within 250 ms, the page ends it, which makes the server send OFF.
 - S4.6 While the page is visible it sends the bus worker a heartbeat every second. If a visible page misses 3 seconds of heartbeats, the worker stops every runner, because a hung page cannot offer Panic. A hidden page sends none and is not held to this, so long sequences keep running (S5).
@@ -421,7 +421,7 @@ CLOSE reasons: 1 silence for 3 seconds, 2 protocol error (wrong length, unknown 
 
 RESULT status: 0 sent with no reply expected, 1 no reply from gear, 2 reply (data is the byte), 3 framing error, 4 the hasseb did not answer in time, 5 refused (flags did not match the server's own decoding, or the frame is not a known command), 6 dropped (queued when a stop happened, and not sent).
 
-The server sends one frame at a time and waits for its report or a timeout before the next. It accepts at most 8 queued SEND messages and refuses more. The hasseb timeout is 250 ms.
+The server sends one frame at a time and waits for its report or a timeout before the next. It accepts at most 8 queued SEND messages and refuses more. The hasseb timeout is 0.4 s for a frame and 0.7 s for a send-twice frame, and every frame asks the hasseb for a report (ADR 0026).
 
 The stop is the same in every case: drop the queue, answering each queued SEND with status 6, let the frame already on the hasseb finish (its report or the timeout) so frames stay in order, then send TERMINATE and broadcast OFF, then STOPPED. After a PANIC the session stays open. It happens on PANIC, on close, on 3 seconds without a message, and on exit (SIGINT, SIGTERM and SIGHUP). After a stop for silence the server sends CLOSE with the reason and closes. The app keeps sending PING while it is latched after panic.
 

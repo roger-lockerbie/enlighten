@@ -26,6 +26,9 @@ DALI drivers have 16 scene slots each. A slot holds a level, and on a colour dri
 
 The app stores the level and colour in the driver and reads the level back. The row then says what the driver holds.
 
+> [!WARNING] Untried on hardware (HW-09)
+> On the bench the DA5-L keeps a colour in a slot when the colour is handed to it directly before the store, and the console's `scene store` was changed to do that. A look written from this page on 2026-12-23 kept its level and not its colour, and why is not yet known. Until it is, set the colour again after recalling a slot on hardware, or store the slot from the console with the look showing: send the colour again first (`tc` or `rgb`), then `scene <addr> store <n>`.
+
 ![The slots of a driver: 1 the state, 2 Write, 3 Recall](../img/looks-slots.png)
 
 "Recall" (3) sends the driver to it.
@@ -47,7 +50,7 @@ A mismatch is not an error. It is the app telling you that the library and the d
 
 ## One look, several drivers
 
-A look is not tied to one driver, but its colour has to be of a kind the driver takes: a look with a colour temperature fits tape A, and one with channel levels fits tape B. Write a warm white look to slot 0 of tape A and a matching channel mix to slot 0 of tape B, and "Recall on several drivers" brings both to it with one command. Each driver goes to what its own slot holds.
+A look is not tied to one driver, but its colour has to be of a kind the driver takes: a look with a colour temperature fits either tape, and one with channel levels fits tape B only. Write a warm white look to slot 0 of both tapes, and "Recall on several drivers" brings both to it with one command. Each driver goes to what its own slot holds.
 
 "On" can be every driver or a group. A group is made in the console: `group 0 add 1` and `group 1 add 1` put both tapes in group 1, and `scan` then brings the app's inventory up to date.
 

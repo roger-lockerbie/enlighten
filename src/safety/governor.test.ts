@@ -6,10 +6,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { broadcast, group, short, unaddressed, type Address } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
 import { framesFor, framesForAll, rgbwafCommands, tcCommands } from '../dali/sequences.ts';
-import { asSubmit, makeBench, type Bench } from '../../tests/harness/bench.ts';
+import { asSubmit, FLOOR_85, makeBench, type Bench } from '../../tests/harness/bench.ts';
 import { DEFAULT_CEILING_ARC, Governor, isApproved } from './governor.ts';
 import { RULES } from './rules.ts';
 import type { Source, Transaction, Verdict } from './types.ts';
+import { benchA, channelsB } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
 import { COMMANDS, spec } from '../dali/commands.ts';
 
@@ -30,12 +31,14 @@ function judge(b: Bench, cmds: readonly Command[], source: Source = 'ui'): Verdi
   return b.governor.judge(tx(cmds, source), b.clock.now() + 5000);
 }
 
+/** The bench with channels on B, and the floor at arc 85: these tests set ceilings below a floor. */
+const oldFloor = () => Simulator.bench({ a: benchA(FLOOR_85), b: channelsB(FLOOR_85) });
 const allowed = (v: Verdict) => v.kind !== 'refuse';
 const reason = (v: Verdict) => (v.kind === 'refuse' ? v.reason : '');
 
 let b: Bench;
 beforeEach(async () => {
-  b = makeBench();
+  b = makeBench({ sim: oldFloor() });
   await b.ready();
   await b.clock.advance(5000);
 });
@@ -112,7 +115,7 @@ describe('registers', () => {
     expect(b.governor.dtrView()).toEqual([7, 8, 9]);
   });
   it('a command that reads an unknown register is refused', () => {
-    const g = new Governor({ target: 'simulator', shadow: Simulator.bench() });
+    const g = new Governor({ target: 'simulator', shadow: Simulator.benchWithChannels() });
     expect(reason(g.judge(tx([c('SET_MAX_LEVEL', A)], 'profile'), 0))).toMatch(
       /DTR0, which is unknown/,
     );
@@ -490,7 +493,11 @@ describe('the hardware target', () => {
     expect(reason(second)).toMatch(/hard step/);
   });
   it('broadcasts count a phantom driver while the inventory is stale', () => {
-    const g = new Governor({ target: 'hardware', shadow: Simulator.bench(), connectedAt: -10_000 });
+    const g = new Governor({
+      target: 'hardware',
+      shadow: Simulator.benchWithChannels(),
+      connectedAt: -10_000,
+    });
     g.observe(
       {
         frame: framesFor(c('OFF', broadcast))[0] ?? {
@@ -540,7 +547,7 @@ describe('the safety profile (S1)', () => {
     expect([g?.maxLevel, g?.powerOnLevel, g?.systemFailureLevel]).toEqual([220, 0, 255]);
   });
   it('a linear curve is a mismatch and the address stays unverified', async () => {
-    const sim = Simulator.bench();
+    const sim = Simulator.benchWithChannels();
     const r = new (await import('../sim/rig.ts')).Rig(sim);
     r.set('DT6_SELECT_DIMMING_CURVE', 0, 1);
     const h = makeBench({ sim });
@@ -549,7 +556,7 @@ describe('the safety profile (S1)', () => {
     expect(h.governor.addressInfo(1)?.verified).toBe(true);
   });
   it('a ceiling below the physical minimum is refused by the profile', async () => {
-    const h = makeBench({ ceilingArc: 60 });
+    const h = makeBench({ ceilingArc: 60, sim: oldFloor() });
     const { applySafetyProfile, scan } = await import('./profile.ts');
     const res = await h.drive(
       (async () => {
@@ -562,7 +569,7 @@ describe('the safety profile (S1)', () => {
     expect(res.unconfirmed.length).toBe(2);
   });
   it('MIN LEVEL above the ceiling is lowered first', async () => {
-    const sim = Simulator.bench();
+    const sim = oldFloor();
     const r = new (await import('../sim/rig.ts')).Rig(sim);
     r.set('SET_MIN_LEVEL', 0, 240);
     const h = makeBench({ sim });

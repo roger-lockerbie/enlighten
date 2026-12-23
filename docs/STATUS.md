@@ -2,7 +2,9 @@
 
 ## Where the build is up to
 
-Stages 0 to 11 are merged. The repo is public under Apache-2.0, and v0.1.0 was released on 2026-11-26 from `8d66815`, with the owner's yes to the licence, the public switch and the tag. Stage 12 (hardware day) is next. After it, between stages, the console gained help for every DALI command and `explain` (ADR 0023), merged as PR 25 on 2026-11-26. Version 0.2.0 carries it, tagged at the owner's request. Stage 11b (user documentation, ADR 0024) is PR 27, and version 0.3.0 carries it, tagged at the owner's request on 2026-11-27.
+Stages 0 to 11 are merged. The repo is public under Apache-2.0, and v0.1.0 was released on 2026-11-26 from `8d66815`, with the owner's yes to the licence, the public switch and the tag. Between stages, the console gained help for every DALI command and `explain` (ADR 0023), merged as PR 25 on 2026-11-26. Version 0.2.0 carries it, tagged at the owner's request. Stage 11b (user documentation, ADR 0024) is PR 27, and version 0.3.0 carries it, tagged at the owner's request on 2026-11-27.
+
+Stage 12 (hardware day) is in progress on the branch `stage-12-hardware-day`, not pushed. The hasseb and both drivers are on the bench, and the first bench session was on 2026-12-22. The fixes it led to have passed `pnpm verify` and both reviews, and none has been tried on the hardware yet. A second bench session is next: see "Next" at the end.
 
 ## Done in Stage 0
 
@@ -18,9 +20,7 @@ Stages 0 to 11 are merged. The repo is public under Apache-2.0, and v0.1.0 was r
 
 ## Open items
 
-- Private repo `roger-lockerbie/enlighten` exists, with Dependabot alerts on. PR 1 (Stage 0) is merged.
-- CodeQL is written but skips while the repo is private, because code scanning needs a paid plan there. It runs once the repo is public in Stage 11.
-- The `main` ruleset is not set: rulesets on a private repo need GitHub Pro. Add it in Stage 11. Until then, merge only with a green `verify`.
+- The repo is public, with Dependabot alerts, CodeQL and the `main` and `v*` rulesets on (Stage 11).
 - Commits use the GitHub noreply email.
 
 ## Stage 1 (research), merged
@@ -454,6 +454,76 @@ Not done, and why:
 - **Development tools updated** (PR 29, 2026-11-27): fast-check 4.10.3, typescript-eslint 8.73.0 and prettier-plugin-svelte 4.2.0, which re-laid 28 Svelte files with no change to what they draw. Not in a release: v0.3.0 was built before it.
 - **The spike branch is a tag.** `spike/stage-2-stack` was deleted, and its one commit, `9730a32`, is kept as the tag `archive/spike-stage-2` (ADR 0002 cites that commit).
 
+## Stage 12 (hardware day), in progress
+
+Branch `stage-12-hardware-day`, on Fable by the owner's choice (the plan said Opus). The owner runs it in two passes: first with no tapes connected, then with them. Started 2026-12-22.
+
+Decided by the owner before the stage: the WebHID transport is dropped, because a bench computer (a Raspberry Pi) will run the server. A stage after this one adds the Pi, LAN access and a bridge to an ENTTEC OCTO. Its ADR will replace the loopback-only and SSH parts of ADR 0003.
+
+Pass 1 so far, with no tapes. These are raw findings, not yet written into `docs/research`:
+
+- **The hasseb, part 1.** 04CC:0802, vendor string "hasseb", no product or serial string, device version 1.00, full speed. Report descriptor `0600ff0901a101150026ff007508950a09018102950a09019102c0`: usage page 0xFF00, usage 1, no report ID, 10 bytes in and 10 out, polled every 32 ms. Firmware 2.3. About 28 to 31 idle reports a second, each `aa 00 00 00 03 00 ...`.
+- **The version reply carries sequence number 0,** whatever the request carried. The server waited for its own number and so would never have attached. Fixed in `server/hasseb.py`, with the fake and a test changed to match.
+- **Transmission reports do echo the sequence number.** A reply has status 2 and length 1 in byte 4 (not 8). An empty address gives status 1.
+- **Connecting the app writes the safety profile** (MAX LEVEL, POWER ON LEVEL, SYSTEM FAILURE LEVEL) before part 2 can read them. `tools/read_as_shipped.py` reads the drivers first, with queries only.
+- **Both drivers, as shipped,** at addresses 0 and 1: device types 6 and 8, part 102 version 2.0, status 164 (lamp on, reset state, power cycle seen), actual level 254, physical minimum 1, MIN 1, MAX 254, POWER ON 254, SYSTEM FAILURE 254, fade time 0 and fade rate 7, extended fade 0, no groups, every scene MASK, standard dimming curve, fast fade 0 with a minimum of 1, automatic activation on, colour temperature limits 160 to 400 mirek with the physical limits the same, no assigned colours, firmware 2.1 and hardware 1.0 in memory bank 0.
+- **Driver A (C2)** reports colour type features 2: Tc only. Its colour is 400 mirek.
+- **Driver B (C5)** reports colour type features 98: Tc capable and three RGBWAF channels, not five. Its colour is 304 mirek, its RGBWAF values all read 255 (MASK), and RGBWAF control reads 192.
+- **Speed.** The script's 487 frames took 96.5 s: about 200 ms a frame, far slower than the simulator assumes. Part 3 has to find out why before anything is tuned.
+
+- **Part 3, timing.** The hasseb reports on a 160 ms cycle, five of its 32 ms USB polls. A single frame's report comes 121 to 173 ms after the write, whether a command, an answered query or an empty address. A send-twice frame's comes a cycle later, 294 to 323 ms. Throughput with every frame confirmed is 6.3 frames a second, and the server's 20 ms gap does not change it.
+- **No report for a frame marked "no reply expected".** The server waited for one on every frame, so every command would have timed out. Fixed: the server asks for a report on every frame, and the fake is silent as the real unit is. A command sent with no report can be followed at once, but 1 of 175 was lost or late in one test.
+- **The server's 250 ms limit was shorter than a send-twice report.** The safety profile stopped on A0 at its first run. Fixed: 0.4 s for a single frame and 0.7 s for a send-twice frame.
+- **The firmware can lock up.** Send-twice frames written back to back with no gap lost reports, and after that the hasseb took frames and reported nothing, the firmware version included, until its USB was replugged. The server waits for each report and then 20 ms, and those runs were clean.
+- **The server crashes as it exits on macOS** (segmentation fault, exit code 139), after the stop has been sent. Not fixed yet.
+- **The app on hardware.** After the fixes the owner connected in Chrome: the scan found A0 and A1, the safety profile was written and read back, and the top bar showed 2/2 verified. MAX LEVEL reads 219 on A0. A send-twice command stores on the DA5-L.
+- **POWER ON LEVEL 0 works.** The DA5-L accepts 0, keeps it through a power cycle of 10 s, and comes up at level 0.
+
+Pass 2, with the tapes, so far:
+
+- **First power-up with tapes:** both stayed dark.
+- **Tape A (C2):** `tc` at 2700 K, 6000 K and 4000 K at 10% did as asked, and `off` was at once. Tape B stayed dark throughout.
+- **Tape B (C5) has two colour types that exclude each other.** Colour temperature drives the two whites. SET TEMPORARY RGB DIMLEVEL with ACTIVATE drives red, green and blue, each on its own channel in that order, and puts the whites out. Colour status then reads 128 (RGBWAF active). SET TEMPORARY WAF DIMLEVEL changes nothing. A `tc` puts the colours out and brings the whites back. So in C5 the whites and the colours cannot be lit together.
+- **The app drives an address one way only** (SPEC D2, `chooseDrive`): `rgb 1 ...` is refused with "A1 does not report RGBWAF channels", because the driver also reports Tc. The governor allows the DALI commands by name. To fix in this stage.
+- **A reply's note looked wrong (it was not, see the fixes below):** `tc 1 3000K 10%` says "clamped: Level lowered so the colour mix stays under the ceiling" and shows the level asked for, 170.
+- **Scripts page:** after Run, the keyboard focus stays on the Run button, so Enter at a pause tries to run the script again. Running a script should move the focus to the console (the owner's request).
+- **The four stops work on real light:** the Panic button, Escape twice, closing the tab and Ctrl-C on the server each put the tape out at once, and the reconnect after each worked.
+- **The app's hardware check ran on hardware:** every automatic step of parts 2 and 3 finished and agrees with `tools/read_as_shipped.py`. The app measures 6 commands and 6 queries a second. Unplugging the hasseb left the tape at its level, the app named the fault, and it found the hasseb again when replugged and asked the lights question again. A power cycle with tapes on showed no flash. Not run yet: `p2-store-tc-limit`, `p3-store-gear-features`, `p4-power-on-colour`, `p4-max-below-level`, `p4-panic-in-flight`.
+- **The check's wording misled the owner:** the restore text of `p4-system-failure-fade` says "Write the safety profile again", which reads as the check's own step of that name. It should name the button at the top of the Devices page.
+- **A lost bus changes the colour.** With SYSTEM FAILURE LEVEL 255 the level holds, but tape A went from 167 mirek to 400 mirek, its warmest, when the bus supply was pulled, and stayed there. The driver keeps a failure colour of its own, 400 mirek as shipped, and the profile never sets it.
+- **Storing 65535 as the failure colour fixes it.** SET TEMPORARY COLOUR TEMPERATURE with DTR0 and DTR1 at 255, then SET SYSTEM FAILURE LEVEL 255: after that the bus pull left tape A at 167 mirek and level 170. The profile should do this for colour gear. Done by hand on A0 only so far.
+- **Lowering MAX LEVEL pulls the output down at once.** `p4-max-below-level` on A0: level 200, MAX LEVEL 150, read 150 at once and after 2 s. The owner saw a step, not a fade. `maxLowerPullsDown: true` is confirmed.
+- **Panic with a send-twice frame in flight keeps the order.** The server's trace shows SET FADE TIME reported, then TERMINATE and OFF. The check records the transaction as dropped and `inFlight: false` although the frame went out, because its read-backs were dropped.
+- **A send-twice frame is reported twice,** with one sequence number: once for each copy. The second report's byte 8 holds the second byte of whatever frame was written since. The server moves on at the first report, about 140 ms before the second copy is done. Settings have all stored, so the hasseb queues the next frame, but the server should wait for the second report.
+- **After that check step the app refused a colour change on A0:** "its fade settings have not all been read back". Panic had dropped the read-back. `fade 0` cleared it. The check should read the fades again after itself, and the refusal should say how to clear it.
+- **The power-on colour is kept.** With tape A last at 167 mirek, a power cycle, ACTIVATE and a level brought it up at 370 mirek, the profile's warm colour. The light came on with the level, not the ACTIVATE.
+
+Fixes made after that bench session, each with tests, not yet tried on the bench:
+
+- **Server:** it waits for a send-twice frame's second report, and closes the hasseb before it exits (for the macOS crash).
+- **Safety profile:** it stores 65535, "no change", as the failure colour on gear that reports Tc. The simulator applies a stored failure colour at failure level 255, as the driver does.
+- **Tape B both ways (ADR 0025):** `takes()` lets an address take any colour control its gear reports, so `rgb 1` works from the console and the engine. The simulator's C5 as Tc beside RGB lights one side at a time. The mix rule counts such gear as its brighter side.
+- **The "wrong" note was right.** On Hardware the ceiling counts a colour driver as every channel full, so tape B's level was lowered, and the reply showed the level asked for. The note now gives the level sent. With the mix rule's change tape B is held to a third of the ceiling (arc 179, about 13%), not a quarter.
+- **Bus timing (ADR 0026):** on hardware the scheduler tells the governor a frame arrived when its result came back, and the hardware governor predicts later frames at the hasseb's pace. Nothing is delayed.
+- **Small fixes:** Run on the Scripts page moves the keyboard to the console. The fade read-back refusal says how to clear it. The panic in flight step reports `inFlight: true` when the frame had started, and says how to read the fades back. The check's restore text names the Devices page button.
+- **Docs:** ADR 0025 and ADR 0026, the measured sections of `docs/research/hasseb.md` and `docs/research/da5-l.md`, SPEC D2, R6.6 and section 9, and the manual's lines on tape B and the ceiling.
+
+Reviews at the close of this work: `security-reviewer` passed it with follow-ups (no critical or high, two medium, five low). Fixed: the scheduler now holds to the pace the governor predicts with (M2), the "deaf after RESET" checks use the earliest time a frame can have gone out (L1), `tools/read_as_shipped.py` sends only what is on its list and hides serial numbers by default (L2, L3), the lock-up is in the threat model and the manual (L4), and the server's stop counts any report but a timeout as sent and closes the hasseb for good under the bus lock (L5). M1 is open, below. `dali-reviewer` also passed it with follow-ups (no critical or high, four medium, four low). Fixed: a simulator setting for a stored 65535 while RGB is lit, the reported colour type follows the light, the failure colour is loaded and stored in one transaction, and P-rate now runs through a transport wired as the hardware connection is. Left for the second bench session: whether a store clears the temporary colour. `docs/SECURITY_FINDINGS.md` has every finding as S12.
+
+Left open, for the owner:
+
+- **Panic's OFF through the hasseb: the owner kept TERMINATE then OFF** (2026-12-22, S12-M1). SPEC S4.3, the manual (HW-01) and ADR 0026 state the figures in place of the 100 ms: about 180 ms idle, about 490 ms with a send-twice frame in flight, by the measured delays. Timing it on the bench is still to do.
+
+- **The simulated bench is the measured C5** (2026-12-22, ADR 0025 amendment 1). The owner confirmed the drivers stay in C2 and C5. Tape B's simulated driver reports colour temperature beside three channels and lights one side at a time, and the Tc limits are 160 to 400 mirek. The Playground has a "Whites" or "Colours" choice for it, and looks, scenes, sequences and effects take either kind of colour. On the simulator the ceiling counts the side that is lit. `first-light` uses colour temperature for tape B's whites. The five-channel driver stays as `Simulator.benchWithChannels()` for the tests of channel-only gear.
+- **5C (five addresses, one for each output) is not built.** It is the only light type that could light white and colour together. The next bench session has a 10 minute trial: switch driver B to 5C at the buttons, run `tools/read_as_shipped.py`, note the addresses it takes and whether MAX LEVEL and POWER ON LEVEL survive, then switch back to C5. If the units have it, it is its own stage, before or after the Raspberry Pi stage.
+- **The drivers' Tc limits do not match tape A's whites.** Both drivers report 160 to 400 mirek (2500 to 6250 K). Tape A's whites are 2700 and 6500 K. A driver mixes between its own limits, so asking for 3000 K gives about 3290 K in the visualiser, and would on the bench if the mixing is linear. Storing the tape's limits in the driver (STORE COLOUR TEMPERATURE Tc LIMIT) would fix it. The hardware check's `expert` step `p2-store-tc-limit` tries whether the driver takes that store. For the owner: whether the app should offer to store them.
+- **For the next bench session, new:** driver B at a white with fade time 4 s, then `rgb`: a step or a fade (`colourTypeChange`). Masked colours on driver B (test plan part 5).
+- **Both reviews of the measured tape B passed with follow-ups** (S12-E1 to E15 in `docs/SECURITY_FINDINGS.md`). Open for the owner: the simulator's physical minimum and three other defaults differ from what the drivers reported (E10), a stored power-on level can carry a full colour mix past the ceiling (E5, older), and on hardware the Playground's side choice follows a shadow that does not know the side (E8).
+- **The design pages do not warn** when a sequence or effect needs more than the 6 frames a second the hasseb carries.
+- **The manual's hardware ledger has not been walked.** That follows the second bench session.
+
+Still to do in this stage: `pnpm e2e` (the owner's server holds its port), a second bench session (the two `expert` steps, which white is which on tape A, parts 5, 7 and 8, the failure colour on driver B with RGB active, whether a store clears the temporary colour, the exit crash, the fast path with no reports), the walk of the ledger, and the stage close.
+
 ## Tests known to fail now and then in CI
 
 None of these has shown a fault in the app. Each failed once or twice on a CI runner, passed on a rerun with nothing changed, and passes locally.
@@ -466,7 +536,10 @@ None of these has shown a fault in the app. Each failed once or twice on a CI ru
 
 ## Next
 
-- On hardware day: whether the `rate` unlock gets a control for the swing limit.
-- The flaky mounts test above.
-- The owner's decisions on S9-P1 and S9-T1, and the hidden-tab check by hand.
-- Stage 12 (hardware day) on Opus, whenever the hasseb arrives.
+Limits that come from the bench hardware itself are kept in `docs/HARDWARE_LIMITS.md`, for the review of what to use in the house. Add to it after every bench session.
+
+- **The second bench session of Stage 12 is done (2026-12-23).** Every part of `docs/BENCH_SESSION_2.md` was run. The measurements are in `docs/research/da5-l.md` and `docs/research/hasseb.md`, the limits for the house review in `docs/HARDWARE_LIMITS.md`, and what the session showed to be wrong in the app, the simulator and the tools in `docs/SECURITY_FINDINGS.md` as S12-G1 to G13. Passed: a lost bus on whites, both sides of tape B, Both mode with no divergence, Panic, and all 12 fade measurements. Found: a masked colour load switches tape B's side, a scene keeps a colour only when it is handed over, fades run as the standard says, the drivers dim below 1%, and the units offer 5C. The work that followed is done for G1 to G4, G9, G10 and G11. Still open: why a look written from the Looks page lost its colour (G5), one lost colour hand-over (G6), allowing fades on hardware (G8, after Stage 12 with S12-E8), and storing a tape's real colour range (G13, the owner's decision). `docs/TEST_PLAN.md` part 9 is the short list for the next time the bench is on. The security and DALI reviews of this work found no way past the rate guard. What they did find is S12-H1 to H12 in `docs/SECURITY_FINDINGS.md`: eight fixed, one accepted, and four left open with reasons.
+- **Then Stage 12 closes** with driver B as C5: walk the manual's hardware ledger, `pnpm verify`, push and PR when the owner asks.
+- **Decided by the owner on 2026-12-23:** the simulator takes the drivers' measured values after the second bench session (S12-E10), a stored power-on colour above the ceiling is accepted for this stage and fixed after it (S12-E5), and the Playground's side choice on hardware waits for the stage that relaxes the hardware rules (S12-E8). Still open: whether the `rate` unlock gets a control for the swing limit.
+- **Older, still open:** the owner's decisions on S9-P1 and S9-T1, the hidden-tab check by hand, and the flaky mounts test above.
+- **After Stage 12:** the 5C decision (its own stage if the trial shows the drivers support it), then the bench computer stage: a Raspberry Pi on the bench reached over the LAN by HTTPS, with the ENTTEC OCTO behind it. That stage replaces the loopback and SSH parts of ADR 0003 and drops WebHID, each with an ADR. The two do not depend on each other.

@@ -23,7 +23,7 @@ from typing import Callable
 from dali.command import Command
 
 from . import frames
-from .hasseb import CMD_SEND, CMD_VERSION, PREAMBLE
+from .hasseb import CMD_SEND, CMD_VERSION, PREAMBLE, TIMEOUT_TWICE_S, TWICE_DONE_S
 
 MASK = 0xFF
 YES = 0xFF
@@ -434,11 +434,13 @@ class FakeHasseb:
         if kind == CMD_VERSION:
             if self.quirk == "no-answer":
                 return
-            self._push(bytes([PREAMBLE, CMD_VERSION, seq, self.firmware[0], self.firmware[1], 0, 0, 0, 0, 0]))
+            # As the real unit answers: the sequence number of a version report is 0.
+            self._push(bytes([PREAMBLE, CMD_VERSION, 0, self.firmware[0], self.firmware[1], 0, 0, 0, 0, 0]))
             return
         if kind != CMD_SEND:
             return
         a, b = report[7], report[8]
+        report_twice = bool(report[6])
         count, answer = self.bus.deliver(a, b)
         if report[6]:
             count, answer = self.bus.deliver(a, b)
@@ -450,17 +452,20 @@ class FakeHasseb:
             self.wrong_sent = True
             self._push(bytes([PREAMBLE, CMD_SEND, (seq + 7) % 255 + 1, 2, 1, 0x55, 0, 0, 0, 0]))
         if not report[4]:
-            status, length, data = 1, 0, 0
-        elif count == 0:
-            status, length, data = 1, 0, 0
+            return  # As the real unit: no report for a frame that did not ask for one.
+        if count == 0:
+            status, length, data = 1, 1, 0
         elif count == 1 and answer is not None:
             status, length, data = 2, 1, answer
         else:
             status, length, data = 3, 0, 0
         report = bytes([PREAMBLE, CMD_SEND, seq, status, length, data, 0, 0, 0, 0])
         if late:
-            # The answer comes after the server's 250 ms timeout, so the server must drop it.
-            threading.Timer(0.3, self._push, (report,)).start()
+            # The answer comes after the server's timeout, so the server must drop it.
+            threading.Timer(TIMEOUT_TWICE_S + 0.05, self._push, (report,)).start()
+        elif report_twice:
+            # As the real unit: the report that ends a send-twice frame comes after its second copy.
+            threading.Timer(TWICE_DONE_S + 0.02, self._push, (report,)).start()
         else:
             self._push(report)
 

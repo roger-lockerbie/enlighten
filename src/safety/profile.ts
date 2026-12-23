@@ -182,11 +182,13 @@ export interface ProfileResult {
 
 /** Warm colour temperature for the stored power-on colour, in mirek (2700 K). */
 export const WARM_MIREK = 370;
+/** 65535 (MASK) as a stored colour temperature: the colour does not change. */
+export const NO_CHANGE_MIREK = 0xffff;
 
 /**
  * Write and read back the gear safety profile (SPEC S1.1): MIN LEVEL lowered if it is above the
  * ceiling, MAX LEVEL at the ceiling, POWER ON LEVEL 0 with a warm colour on DT8 gear, and SYSTEM
- * FAILURE LEVEL 255. Verified only when every read-back matches and the curve is standard.
+ * FAILURE LEVEL 255 with "no change" as its colour on Tc gear. Verified only when every read-back matches and the curve is standard.
  */
 export async function applySafetyProfile(
   n: number,
@@ -226,6 +228,12 @@ export async function applySafetyProfile(
       );
     await send(submit, [{ id: 'DTR0', value: ceiling }, q('SET_MAX_LEVEL', a)], src, 'MAX LEVEL');
     const colour = info?.colour;
+    // Gear with whites and colours (the DA5-L in C5) is asked which side is lit before any colour is
+    // loaded: once one is, the status names the loaded side (da5-l.md, second bench session).
+    const both = types.includes(8) && colour?.tc === true && colour.channels > 0;
+    const side = both
+      ? await ask(submit, [q('DT8_QUERY_COLOUR_STATUS', a)], src, 'which side is lit')
+      : undefined;
     if (types.includes(8) && colour !== undefined) {
       if (colour.tc)
         await send(submit, tcCommands(a, WARM_MIREK, false), src, 'warm power-on colour');
@@ -248,12 +256,32 @@ export async function applySafetyProfile(
       src,
       'POWER ON LEVEL',
     );
+    // A colour driver keeps a failure colour beside the failure level, and uses it when the bus
+    // goes even at level 255. 65535 as that colour means no change, which the DA5-L honours
+    // (hardware day). It is loaded and stored in one transaction, so nothing can use the temporary
+    // colour up between the two (Stage 12 DALI review).
+    //
+    // Gear with RGBWAF channels and no Tc gets no such load: nothing on the bench is of that kind.
+    // If its driver keeps the temporary colour through a store, the warm power-on mix above is
+    // stored as its failure colour too. Whether a store clears the temporary colour is not known.
+    const noChange =
+      types.includes(8) && colour?.tc === true ? tcCommands(a, NO_CHANGE_MIREK, false) : [];
     await send(
       submit,
-      [{ id: 'DTR0', value: 255 }, q('SET_SYSTEM_FAILURE_LEVEL', a)],
+      [...noChange, { id: 'DTR0', value: 255 }, q('SET_SYSTEM_FAILURE_LEVEL', a)],
       src,
       'SYSTEM FAILURE LEVEL',
     );
+    // If that store leaves the "no change" of the whites loaded, the next level command would take
+    // lit colours to the whites. A "no change" of the colours is left in its place (Stage 12 DALI
+    // review). Where the side could not be read, nothing more is sent.
+    if (side !== undefined && (side & 0x80) !== 0 && (side & 0x20) === 0)
+      await send(
+        submit,
+        rgbwafCommands(a, [255, 255, 255, 255, 255, 255], false),
+        src,
+        'leave the colours as they are',
+      );
 
     const rb = {
       min: await ask(submit, [q('QUERY_MIN_LEVEL', a)], src, 'read back MIN'),

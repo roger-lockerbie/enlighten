@@ -26,7 +26,7 @@ import {
 import type { Simulator, SimUnit } from '../sim/simulator.ts';
 import { Da5l, RESET_DEAF_MS } from '../sim/gear.ts';
 import { da5l, type Da5lProfile } from '../sim/profile.ts';
-import { maxArcForMix, measure, mixSum, WORST_FACTS, type ColourFacts } from './mix.ts';
+import { maxArcForMix, measure, mixSum, WORST_FACTS, type ColourFacts, type Side } from './mix.ts';
 import { PHANTOM, predictEvents, ROOM, scopeOf } from './rate/trace.ts';
 import { swingLimit, violations, withExtra, type Extra, type Violation } from './rate/guard.ts';
 import {
@@ -357,6 +357,18 @@ interface Unknown extends Extra {
 }
 
 /** A frozen deep copy, so what was approved is what is sent. */
+/** What the mix rule did to a transaction's levels, with the level that goes out when there is one. */
+function loweredNote(asked: Transaction, sent: Transaction): string {
+  const levels = new Set<number>();
+  sent.frames.forEach((f, k) => {
+    if (f !== asked.frames[k]) levels.add(f.frame.b);
+  });
+  const [only] = levels;
+  return levels.size === 1 && only !== undefined
+    ? `Level lowered to ${String(only)} so the colour mix stays under the ceiling.`
+    : 'Level lowered so the colour mix stays under the ceiling.';
+}
+
 function freeze(tx: Transaction): Transaction {
   const frames = tx.frames.map((f) =>
     Object.freeze({ ...f, frame: Object.freeze({ ...f.frame }) }),
@@ -898,7 +910,8 @@ export class Governor {
       const f = this.factsFor(u);
       // 255 keeps the level, and the measure counts a masked channel (255) as full.
       const lvl = Math.min(level, this.ceiling);
-      if (measure(arcToFraction(lvl), f, t.ch) > arcToFraction(this.ceiling) + 1e-9) {
+      // A stored channel colour lights the channels when it is recalled.
+      if (measure(arcToFraction(lvl), f, t.ch, 'rgbwaf') > arcToFraction(this.ceiling) + 1e-9) {
         return no('the pending colour at that level would pass the ceiling.');
       }
     }
@@ -925,6 +938,16 @@ export class Governor {
     const known = n !== null && this.info.get(n)?.colourKnown === true;
     // An unknown colour has no channels to read, and the measure counts a missing channel as full.
     return known ? u.gear.colourAt(t).ch : [];
+  }
+
+  /**
+   * The side gear with Tc and channels both lights by, when the colour is known: the shadow follows
+   * each ACTIVATE. Unknown, as it always is on hardware, the measure takes the brighter side.
+   */
+  private sideOf(u: SimUnit, t: number): Side | undefined {
+    const n = u.gear.shortAddress;
+    const known = n !== null && this.info.get(n)?.colourKnown === true;
+    return known ? u.gear.colourAt(t).active : undefined;
   }
 
   /**
@@ -1003,6 +1026,9 @@ export class Governor {
     const facts = this.factsFor(u);
     const bps = [...new Set([from, to, ...u.gear.breakpoints(from, to)])].sort((a, b) => a - b);
     const times = new Set<number>(bps);
+    // Just after each breakpoint as well: a change of colour type takes hold as its fade starts, so
+    // the start itself still shows the side that was lit before.
+    for (const b of bps) if (b + 0.001 < to) times.add(b + 0.001);
     // A level fading up while the mix fades down can peak between breakpoints, so look inside too.
     let a: number | undefined;
     for (const b of bps) {
@@ -1015,7 +1041,10 @@ export class Governor {
     // Every time is inside the range: breakpoints come from it, and the rest lie between them.
     let max = 0;
     for (const t of times) {
-      max = Math.max(max, measure(u.gear.arcFractionAt(t), facts, this.colourOf(u, t)));
+      max = Math.max(
+        max,
+        measure(u.gear.arcFractionAt(t), facts, this.colourOf(u, t), this.sideOf(u, t)),
+      );
     }
     return max;
   }
@@ -1045,11 +1074,7 @@ export class Governor {
         if (after > this.maxMeasure(this.shadow, u.id, from, to) + 1e-9) worse = true;
       }
       if (over.length === 0) {
-        return {
-          ok: true,
-          tx: current,
-          note: current === tx ? '' : 'Level lowered so the colour mix stays under the ceiling.',
-        };
+        return { ok: true, tx: current, note: current === tx ? '' : loweredNote(tx, current) };
       }
       // Lower each DAPC that reaches an over-ceiling unit to the level its mix allows.
       const frames = planned.map((p) => {
@@ -1060,7 +1085,7 @@ export class Governor {
         let cap = value;
         for (const u of over) {
           if (!u.gear.hears(p.cmd.address)) continue;
-          const sum = mixSum(this.factsFor(u), this.colourOf(u, to));
+          const sum = mixSum(this.factsFor(u), this.colourOf(u, to), this.sideOf(u, to));
           cap = Math.min(cap, maxArcForMix(this.ceiling, sum));
         }
         if (cap >= value || cap < 1) return f;
@@ -1486,7 +1511,7 @@ export class Governor {
           if (refaded.has(n))
             return `${only}, and this sets a fade setting with it: send that on its own first`;
           if (f.fadeTime === undefined || f.extendedFade === undefined || f.fastFade === undefined)
-            return `${only}, and its fade settings have not all been read back`;
+            return `${only}, and its fade settings have not all been read back: read them first (in the console, fade ${String(n)})`;
           if (f.fadeTime !== 0) return `${only}, so set its fade time to 0 first`;
           if (f.extendedFade !== 0) return `${only}, so set its extended fade time to 0 first`;
           // The app never writes the fast fade time (SPEC section 5), so it cannot clear it either.
@@ -1730,6 +1755,9 @@ export class Governor {
     this.lastSent = f.frame;
     this.lastAt = sent.at;
     const fault = result.kind === 'fault';
+    // Whether gear deaf after a RESET could hear the frame is judged by the earliest it can have
+    // gone out. Everything else takes the latest (ADR 0026, Stage 12 security review L1).
+    const heardAt = sent.earliest ?? sent.at;
     // The shadow's own answer, before anything is learned from the hardware's (SPEC R1.5).
     const shadowReply = this.shadowFedByTransport
       ? undefined
@@ -1742,7 +1770,7 @@ export class Governor {
 
     // Registers.
     if (sp.sets !== undefined)
-      this.dtr[sp.sets] = fault || sent.at < this.deafUntil ? undefined : cmd.value;
+      this.dtr[sp.sets] = fault || heardAt < this.deafUntil ? undefined : cmd.value;
     for (const r of sp.gearWrites) this.dtr[r] = undefined;
 
     // Extra rate-guard events for unknown and phantom gear: the same ones judge counted.
@@ -1756,7 +1784,7 @@ export class Governor {
           ? undefined
           : list.findLast((x) => x.tx === sent.tx && x.scope === e.scope),
       sent.tx,
-      !fault,
+      !fault && heardAt >= this.deafUntil,
     );
     // Gear in an unknown state may move for as long as its longest fade (ADR 0016).
     for (const n of targets) {
@@ -1771,7 +1799,7 @@ export class Governor {
       }
     }
     const off = cmd.id === 'OFF';
-    if (off && !fault && sent.at >= this.deafUntil) {
+    if (off && !fault && heardAt >= this.deafUntil) {
       // A broadcast OFF, panic's among them, stops everything that may be moving.
       const reached = a?.kind === 'broadcast' ? [...this.unsureMoving.keys()] : targets;
       for (const n of reached) if (this.unsureMoving.has(n)) this.markOff(n, sent.at);
@@ -1783,7 +1811,7 @@ export class Governor {
     for (const e of this.unknownEvents(cmd, sent.at)) {
       const n = addressOfScope(e.scope);
       if (n === undefined) continue;
-      if (off && !fault && sent.at >= this.deafUntil) this.markOff(n, sent.at);
+      if (off && !fault && heardAt >= this.deafUntil) this.markOff(n, sent.at);
       else this.markMoving(n, sent.at, cmd.id);
     }
     this.synthetic = this.synthetic.filter((e) => e.hardUntil >= sent.at - HISTORY_MS - 1000);
@@ -1797,7 +1825,7 @@ export class Governor {
       cmd.id === 'OFF' &&
       this.resetOff !== undefined &&
       a?.kind === 'short' &&
-      sent.at >= this.deafUntil
+      heardAt >= this.deafUntil
     ) {
       // Only an OFF the gear could hear ends the follow-up. One sent while the gear is still deaf
       // after the RESET leaves it at full, and the follow-up OFF must still skip the guard
@@ -1916,7 +1944,7 @@ export class Governor {
           // not known, and it fades for as long as the gear's fade (ADR 0019 amendment 1).
           const sure = a === undefined ? [] : this.surelyReached(a);
           if (this.target !== 'hardware') break;
-          if (!fault && (sure === 'all' || sure.includes(n)) && sent.at >= this.deafUntil)
+          if (!fault && (sure === 'all' || sure.includes(n)) && heardAt >= this.deafUntil)
             this.tempClear.set(n, true);
           this.colourSettling.set(n, this.movingUntil(n, sent.at, cmd.id));
           break;
@@ -2041,6 +2069,11 @@ export class Governor {
     // From now to the end of every fade: a level and a mix fading together can peak later.
     const to = Math.max(at, u.gear.settlesAt()) + 1;
     return this.maxMeasure(this.shadow, u.id, at, to) > arcToFraction(this.ceiling) + 1e-9;
+  }
+
+  /** True when nothing waits in this gear: an ACTIVATE reached it and no colour was loaded since. */
+  temporaryClear(n: number): boolean {
+    return this.tempClear.get(n) === true;
   }
 
   /** Gear facts as a person would see them: for the UI and the tests. */

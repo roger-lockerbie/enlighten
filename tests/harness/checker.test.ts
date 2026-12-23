@@ -9,9 +9,11 @@ import { Rig } from '../../src/sim/rig.ts';
 import { Simulator } from '../../src/sim/simulator.ts';
 import { rateProblems, TraceRecorder } from './checker.ts';
 
+// R1 is C5 with five RGBWAF channels, all lit. The case was built on a C5 that lit its whites and
+// its colours together, which the Tc form no longer does (hardware day), so its sums need all five.
 function bench(): { sim: Simulator; rig: Rig } {
   const sim = Simulator.of([
-    { id: 'R1', profile: da5l('C5', 'tc', { physicalMinimum: 1 }), opts: { shortAddress: 1 } },
+    { id: 'R1', profile: da5l('C5', 'rgbwaf', { physicalMinimum: 1 }), opts: { shortAddress: 1 } },
     { id: 'R2', profile: da5l('C1', 'tc', { physicalMinimum: 1 }), opts: { shortAddress: 2 } },
     { id: 'R0', profile: da5l('C2', 'tc', { physicalMinimum: 1 }), opts: { shortAddress: 0 } },
   ]);

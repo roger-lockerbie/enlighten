@@ -56,8 +56,17 @@ test('raising needs the new value typed, and Panic stays clickable over the dial
 
 test('a refused ceiling says why', async ({ page }) => {
   const w = await openApp(page);
+  // The measured DA5-L goes down to arc 1, so no ceiling is below it. A simulated driver that stops
+  // at arc 85 (about 1%) refuses a ceiling under that.
+  await goTo(page, 'Devices');
+  const floor = page
+    .getByTestId('sim-settings')
+    .getByTestId('setting-physicalMinimum')
+    .getByRole('spinbutton');
+  await floor.fill('85');
+  await floor.press('Tab');
+  await expect(page.getByTestId('sim-message')).toContainText('rebuilt', { timeout: 60_000 });
   await page.getByTestId('ceiling').click();
-  // Below the drivers' physical minimum (arc 85, about 1%).
   await enter(page, 'ceiling-percent', '0.5');
   await page.getByRole('button', { name: 'Lower now' }).click();
   await expect(page.getByTestId('ceiling-message')).toContainText(

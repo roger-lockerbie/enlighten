@@ -12,6 +12,7 @@ import {
   storeCommands,
   type Drive,
   type Look,
+  type Side,
 } from '../design/look.ts';
 import type { Submit } from '../safety/profile.ts';
 import type { Source } from '../safety/types.ts';
@@ -32,11 +33,25 @@ export async function writeSlot(
   slot: number,
   look: Look,
   drive: Drive,
+  both = false,
 ): Promise<void> {
   const a = short(address);
   const label = `store ${where(address, slot)}`;
+  // Gear with whites and colours is asked which side is lit, so the "no change" left behind is of
+  // that side and the next level command does not change sides (Stage 12 DALI review).
+  let lit: Side | undefined;
+  if (both) {
+    const st = (
+      await answers(submit, [{ id: 'DT8_QUERY_COLOUR_STATUS', address: a }], source, label)
+    ).at(-1);
+    if (typeof st !== 'number')
+      throw new StepError(`${where(address, slot)}: the driver did not say which side is lit.`);
+    lit = (st & 0x80) !== 0 ? 'rgbwaf' : 'tc';
+  }
   // One transaction: the store, the read-back, and the temporary colour left as "no change".
-  const back = (await answers(submit, storeCommands(a, slot, look, drive), source, label)).at(-1);
+  const back = (await answers(submit, storeCommands(a, slot, look, drive, lit), source, label)).at(
+    -1,
+  );
   if (back !== look.arc)
     throw new StepError(
       `${where(address, slot)} reads back ${typeof back === 'number' ? String(back) : 'nothing'}, not ${String(look.arc)}.`,

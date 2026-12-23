@@ -44,22 +44,23 @@ On every change to Hardware or Both, and on every reconnect, the app forgets wha
 In Both, each difference between what the simulator predicted and what the driver answered goes to the divergence log on the Bus monitor page.
 
 > [!WARNING] Untried on hardware (HW-05)
-> The simulator's DA5-L is built from documents. A driver in C5 is assumed to present five RGBWAF channels. If it presents colour temperature beside RGB, the app drives it as it reports, and the simulator's setting is changed to match.
+> The simulator's DA5-L is built from documents. The real driver in C5 reports colour temperature beside three colour channels (first day on hardware, ADR 0025). It lights its whites under a colour temperature and its colours under RGB, never both, and a white or amber channel value does nothing. The console drives it either way: `tc` for the whites, `rgb` for the colours. The Playground gives it a "Whites" or "Colours" choice, and looks, sequences and effects take either kind of colour. The simulated bench has been changed to match.
 
 ## What keeps the lights safe if something stops
 
-| If                                              | Then                                                                                                                                                                                      |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The page is closed or reloaded                  | The server sends TERMINATE and OFF                                                                                                                                                        |
-| The connection falls silent for 3 seconds       | The same, and the connection closes. A page that is stuck but still connected is not silent: close its tab                                                                                |
-| The server is stopped, with Ctrl-C              | The same                                                                                                                                                                                  |
-| The connection drops                            | The app shows "Hardware: disconnected", stops running work, and sends nothing to the simulator in its place                                                                               |
-| The bus loses power, or the hasseb is unplugged | Nothing can be sent. Each driver goes to its stored SYSTEM FAILURE LEVEL, which the profile sets to "no change", so a lit tape stays lit. The drivers' mains supply is then the only stop |
+| If                                              | Then                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The page is closed or reloaded                  | The server sends TERMINATE and OFF                                                                                                                                                                                                                                                                        |
+| The connection falls silent for 3 seconds       | The same, and the connection closes. A page that is stuck but still connected is not silent: close its tab                                                                                                                                                                                                |
+| The server is stopped, with Ctrl-C              | The same                                                                                                                                                                                                                                                                                                  |
+| The connection drops                            | The app shows "Hardware: disconnected", stops running work, and sends nothing to the simulator in its place                                                                                                                                                                                               |
+| The bus loses power, or the hasseb is unplugged | Nothing can be sent. Each driver goes to its stored SYSTEM FAILURE LEVEL, which the profile sets to "no change", so a lit tape stays lit at its level. On the bench a tape lit by its whites kept its colour, and tape B lit by its colours turned white. The drivers' mains supply is then the only stop |
+| The hasseb stops answering                      | Seen once, on the first day on hardware: the hasseb took frames and reported nothing until its USB was replugged. A stop is then reported as not confirmed. Switch the drivers off at the mains, then replug the hasseb                                                                                   |
 
 Keep two things within reach of the bench: the server's terminal, where Ctrl-C turns the lights off, and the drivers' mains supply, which needs no software.
 
 > [!WARNING] Untried on hardware (HW-06)
-> The server's OFF on silence and on exit has been tested against the fake hasseb. What the DA5-L does when the bus loses power, and when it returns, is not known.
+> The server's OFF on silence and on exit put real tapes out on both bench days. A bus loss of about two seconds was tried on 2026-12-23 with the safety profile written: tape A, and tape B on its whites, kept their level and colour, and nothing changed when the bus came back. Tape B lit red kept its level and turned white as the bus went, and stayed white when it came back. A longer loss, and a loss while a fade is running, have not been tried.
 
 ## The holding rules
 
@@ -67,10 +68,10 @@ Until real gear has been tried, Hardware and Both hold to stricter rules than th
 
 Two things follow that the rules do not say outright.
 
-|                            |                                                                                                                                                                                                                                                                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The ceiling on colour gear | On Hardware and Both the app does not know which colour a driver holds, so the ceiling counts every channel as full. Tape B has five, so its level is held to about a fifth of the ceiling: arc 161, about 8%, at the default. The reply says "Level lowered so the colour mix stays under the ceiling" |
-| `first-light`              | Does not run on hardware yet. Its level to both tapes at once, and its levels before a colour, are refused. [The guide](../guide/14-hardware.md#a-first-few-lines) has the same checks by hand                                                                                                          |
+|                            |                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The ceiling on colour gear | On Hardware and Both the app does not know which colour a driver holds, so the ceiling counts every channel as full. The real tape B reports three beside its whites, and lights one side at a time, so its level is held to about a third of the ceiling: arc 179, about 13%, at the default. The reply says "Level lowered to 179 so the colour mix stays under the ceiling" |
+| `first-light`              | Does not run on hardware yet. Its level to both tapes at once, and its levels before a colour, are refused. [The guide](../guide/14-hardware.md#a-first-few-lines) has the same checks by hand                                                                                                                                                                                 |
 
 ## The hardware check
 

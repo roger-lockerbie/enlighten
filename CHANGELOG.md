@@ -4,7 +4,49 @@ All notable changes to this project are recorded here. The format follows Keep a
 
 ## Unreleased
 
+The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both tapes. ADR 0025 and ADR 0026 record what was found.
+
+### Measured
+
+- The second bench session (2026-12-23): how low the drivers dim at 16 kHz and 2 kHz, what a masked colour load does, what a scene keeps, how level, colour temperature and RGB fades run, what a lost bus does to a lit colour, and what a driver reports in 5C. Recorded in `docs/research/da5-l.md`, with the limits for the house build in `docs/HARDWARE_LIMITS.md` and the faults it showed as S12-G1 to G13.
+
+### Fixed
+
+- The simulated DA5-L follows the second bench session. Its lowest level is arc 1 (0.1%), not 85. A colour load of "no change" with ACTIVATE takes driver B to the side that was loaded, and a lost bus takes a lit colour to the whites. A saved workspace that set none of these picks up the new defaults.
+- `scene store` in the console keeps the colour that is lit, not only the level. It reads the colour and hands it to the driver before the store, which is how the DA5-L keeps a colour in a scene.
+- A driver found lit when the app first connects on hardware is switched off once it is verified. A scan asked for later leaves the lights alone.
+- With a real hasseb the server no longer ends with a segmentation fault on Ctrl-C. Untried on hardware: the fix skips Python's exit after the stop is done.
+- `scene store` refuses, with the reason, where it cannot read the lit colour for sure: a colour loaded and not activated, a fade running, or a channel with no level. On hardware, set the fade to 0 first.
+- Writing a look to a slot, or writing the safety profile again, no longer takes tape B from its colours to its whites at the next level.
+- The simulated DA5-L takes no WAF load in C5, and its colour status names a loaded colour's side, as on the bench. Two new simulator settings hold the other readings.
+- The property tests send colour loads of "no change" to driver B, and a hardware test shows each one counted as a hard step.
+
+- The hardware server works with the real hasseb, firmware 2.3. It asks for a report on every frame, matches the firmware version reply by its kind, waits 0.4 s for a frame and 0.7 s for a send-twice frame, waits for a send-twice frame's second report, and closes the device before it exits.
+- The safety profile stores "no change" as the failure colour on colour temperature gear. Before, a lost bus kept the level and moved the tape to the driver's own failure colour.
+- `rgb` works on a driver that reports colour temperature and RGBWAF channels both, as the DA5-L does in C5. It was refused.
+- Run on the Scripts page moves the keyboard to the console, so Enter answers a script's pause.
+- On Hardware and Both the governor is told a frame arrived when the hasseb reported it, not one frame time after it was handed over.
+
 ### Changed
+
+- The simulated bench matches the bench: tape B's driver reports colour temperature beside three colour channels and lights its whites or its colours, and both drivers' colour temperature limits are 160 to 400 mirek.
+- The Playground gives tape B a "Whites" or "Colours" choice. Looks, scenes, sequences and effects take either kind of colour on it.
+- On the simulator the ceiling counts the side of tape B that is lit. On hardware it still counts the brighter side with every channel full.
+- `first-light` lights tape B's whites by colour temperature.
+- A workspace saved before this, or a simulator set-up the browser stored, still gives tape B the five-channel driver. "Back to the defaults" on the simulator settings page gives the measured one.
+- Hue drift and accent tint are refused on a driver lit by its whites.
+- The spec and the manual state how long panic's OFF takes through the hasseb: about 180 ms when the bus is idle and about 490 ms with a send-twice frame in flight. They used to say 100 ms, which this hasseb cannot meet. The order stays TERMINATE then OFF.
+- The simulator's C5 driver presented as colour temperature beside RGB lights its whites or its colours, never both, as the real driver does. The simulated bench still presents tape B with five channels.
+- The ceiling counts a driver that reports colour temperature and channels both as its brighter side. On Hardware tape B is held to a third of the ceiling, not a quarter.
+- A lowered level's note gives the level that went out, and the refusal for fade settings not read back says how to read them.
+- The hardware check's "Panic while a send-twice frame is in flight" step records that the frame was in flight, and its restore texts name what to press.
+
+### Added
+
+- `tools/read_as_shipped.py`, which reads the drivers with queries only, before the app writes its safety profile.
+- `tools/fade_bench.py`, which measures how the drivers fade. The app refuses those fades on hardware until they are measured, so the script sends them round it, under limits of its own: a short list of commands, the two bench addresses, no level above 10%, and 2 seconds between changes of light.
+
+### Dependencies
 
 - fast-check 4.10.3, typescript-eslint 8.73.0 and prettier-plugin-svelte 4.2.0. The new formatter plugin lays out Svelte files differently, so 28 of them are re-laid with no change to what they draw.
 

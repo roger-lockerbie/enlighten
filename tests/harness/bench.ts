@@ -4,9 +4,10 @@
  */
 import { flushMicrotasks, VirtualClock } from '../../src/bus/clock.ts';
 import { Scheduler, type FrameSink, type TxResult } from '../../src/bus/scheduler.ts';
-import { withFloors, type BusTiming } from '../../src/bus/timing.ts';
+import { HASSEB_PACE, withFloors, type BusTiming } from '../../src/bus/timing.ts';
 import type { TxFrame } from '../../src/dali/sequences.ts';
 import { Router } from '../../src/engine/router.ts';
+import type { Transport } from '../../src/engine/transport.ts';
 import { Governor } from '../../src/safety/governor.ts';
 import {
   applySafetyProfile,
@@ -82,6 +83,9 @@ export interface Bench {
   reconnect(): void;
 }
 
+/** Drivers that stop at 1% (arc 85), as the manual says: for tests of a ceiling set below the floor. */
+export const FLOOR_85 = { physicalMinimum: 85 } as const;
+
 export function makeBench(
   opts: {
     sim?: Simulator;
@@ -89,6 +93,13 @@ export function makeBench(
     ceilingArc?: number;
     timing?: Partial<BusTiming>;
     start?: number;
+    /**
+     * Wire the connection as the engine wires a hardware one (ADR 0026): the governor predicts at
+     * the hasseb's pace, the scheduler keeps to it and reports each frame at its result, and the
+     * transport takes 0 to 400 ms over a frame, which goes out at some point inside that time. The
+     * number seeds those delays.
+     */
+    hasseb?: number;
   } = {},
 ): Bench {
   const clock = new VirtualClock(opts.start ?? 1000);
@@ -102,25 +113,65 @@ export function makeBench(
     if (router === undefined) throw new Error('The bench has no connection.');
     return router;
   });
+  // A small seeded generator (mulberry32), so a failing run can be played again.
+  let seed = (opts.hasseb ?? 0) >>> 0;
+  const random = (): number => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const slowly = (go: () => Promise<SendResult>): Promise<SendResult> => {
+    const whole = random() * 400;
+    const before = random() * whole;
+    const start = clock.now();
+    return new Promise((resolve) => {
+      clock.at(start + before, () => {
+        void go().then((r) => {
+          clock.at(Math.max(clock.now(), start + whole), () => {
+            resolve(r);
+          });
+        });
+      });
+    });
+  };
+  const routed: Transport =
+    opts.hasseb === undefined
+      ? transport
+      : {
+          kind: transport.kind,
+          state: () => transport.state(),
+          connect: () => transport.connect(),
+          disconnect: () => transport.disconnect(),
+          send: (f: TxFrame) => slowly(() => transport.send(f)),
+          sendPanic: (f: TxFrame) => slowly(() => transport.sendPanic(f)),
+        };
   const connect = () => {
     // On hardware the shadow is a separate model that knows nothing at connect (SPEC R1.1a).
     const shadow = target === 'hardware' ? new Simulator([]) : sim;
     const governor = new Governor({
       target,
       shadow,
-      timing,
+      timing: opts.hasseb === undefined ? timing : { ...timing, ...HASSEB_PACE },
       connectedAt: clock.now(),
       ...(opts.ceilingArc === undefined ? {} : { ceilingArc: opts.ceilingArc }),
     });
     router = new Router({
-      transport,
+      transport: routed,
       clock,
       issuer: governor,
       onRefused: () => {
         sink.unapproved = true;
       },
     });
-    const scheduler = new Scheduler({ clock, sink, gate: governor, timing });
+    const scheduler = new Scheduler({
+      clock,
+      sink,
+      gate: governor,
+      timing,
+      ...(opts.hasseb === undefined ? {} : { observeAtResult: true, pace: HASSEB_PACE }),
+    });
     return { governor, scheduler };
   };
   let conn = connect();

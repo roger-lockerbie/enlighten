@@ -133,8 +133,9 @@ describe('the simulated bench', () => {
       [1, true, 'verified'],
     ]);
     expect(s.devices[0]?.facts?.drive).toBe('tc');
-    expect(s.devices[1]?.facts?.drive).toBe('rgbwaf');
-    expect(s.devices[1]?.facts?.assigned).toHaveLength(6);
+    // Driver B reports colour temperature and three channels (ADR 0025).
+    expect(s.devices[1]?.facts?.drive).toBe('tc');
+    expect(s.devices[1]?.facts?.colour).toMatchObject({ tc: true, channels: 3 });
     expect(s.devices[0]?.facts?.tcLimits?.coolest).toBeGreaterThan(0);
     expect(s.inventoryStale).toBe(false);
     engine.dispose();
@@ -213,6 +214,33 @@ describe('hardware and Both', () => {
     expect(engine.snapshot().operatorCanSee).toBe(false);
     // The operator cannot see the lights: no rate unlock this session.
     expect(engine.unlock('rate', 'ui', true).ok).toBe(false);
+    engine.dispose();
+  });
+
+  it('switches off a driver found lit on connecting, and leaves lights alone on a later scan (S12-G11)', async () => {
+    const hwSim = Simulator.bench({ at: 0 });
+    // Tape B lit at full before the app connects, as after a change of light type on the bench.
+    new Rig(hwSim, 0).to('DAPC', 1, 254);
+    const { engine, settle, drive, clock } = setup({ hwSim });
+    await settle();
+    expect(hwSim.byShortAddress(1)?.gear.levelAt(clock.now())).toBe(254);
+    expect((await drive(engine.setTarget('hardware', 'ui'))).ok).toBe(true);
+    await settle();
+    expect(engine.snapshot().devices.map((d) => d.verified)).toEqual([true, true]);
+    expect(hwSim.byShortAddress(1)?.gear.levelAt(clock.now())).toBe(0);
+    expect(hwSim.byShortAddress(0)?.gear.levelAt(clock.now())).toBe(0);
+    // A scan asked for while a tape is lit does not switch it off.
+    await clock.advance(5000);
+    // On hardware a colour goes before a level (ADR 0019), so the tape is lit with both.
+    expect(
+      (await drive(engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 150 }, 'ui'))).ok,
+    ).toBe(true);
+    await settle();
+    await clock.advance(5000);
+    expect(hwSim.byShortAddress(0)?.gear.levelAt(clock.now())).toBe(150);
+    expect((await drive(engine.rescan('ui'))).ok).toBe(true);
+    await settle();
+    expect(hwSim.byShortAddress(0)?.gear.levelAt(clock.now())).toBe(150);
     engine.dispose();
   });
 

@@ -271,6 +271,53 @@ In this order. Steps 1 to 3 decide whether the WebHID transport is usable, and c
 13. On Linux, test the udev rule above.
 14. Note whether the device has a serial number string.
 
+## 8. Measured on hardware day (2026-12-22)
+
+One unit, on macOS, read with `ioreg`, python-dali 0.16 and the hardware server. ADR 0026 has the decisions that follow.
+
+| What                              | Measured                                                                                                                                            |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IDs and strings                   | 04CC:0802, vendor string "hasseb", no product string, no serial string, device version 1.00, full speed                                             |
+| Report descriptor                 | `0600ff0901a101150026ff007508950a09018102950a09019102c0`: usage page 0xFF00, usage 1, no report ID, 10 bytes in and 10 out                          |
+| USB polling                       | Every 32 ms. About 28 to 31 idle reports a second, each `aa 00 00 00 03 00 ...`                                                                     |
+| Firmware                          | 2.3. The version reply does not carry the request's sequence number                                                                                 |
+| Transmission report               | Carries the frame's sequence number. A reply has status 2 and length 1 in byte 4. An empty address gives status 1                                   |
+| "No reply expected" (byte 4 is 0) | No report at all. The server therefore asks for a report on every frame                                                                             |
+| Time to a frame's report          | 121 to 173 ms after the write, on a 160 ms cycle, for a command, an answered query and an empty address alike                                       |
+| Send-twice                        | Two reports with one sequence number, one for each copy. The second comes 294 to 323 ms after the write                                             |
+| Throughput                        | 6.3 frames a second with every frame confirmed. A gap of 0 or 20 ms between frames makes no difference                                              |
+| Frames with no report asked       | Can follow one another at once. 1 of 175 was lost or late in one test. Not relied on                                                                |
+| A lock-up                         | Send-twice frames written back to back with no wait lost reports. The unit then took frames and reported nothing, version included, until replugged |
+| Unplug and replug                 | The server reports the fault, and finds the unit again when it is replugged                                                                         |
+| Cables                            | Two of three micro-USB cables carried power only. The three LEDs light on power alone, so they do not show that the unit is on the bus              |
+
+The descriptor has a vendor usage page and no report ID, so Chrome would likely have exposed its reports over WebHID. The question is closed another way: the owner dropped the WebHID transport, because a bench computer will run the server.
+
+Not measured: the gap between the two copies of a send-twice frame on the wire (checklist step 9), sniffing (step 10), and the bus supply current.
+
+## 9. The LEDs, from hasseb's manual and schematic
+
+Source: `instructions.pdf` (hasseb DALI Master Instructions Manual V2.4, 7 November 2019) and `schematics.pdf` (USB Dali Master, KiCad), both inside `dali2.zip` from https://hasseb.fi/dali/, read 2026-12-23.
+
+The manual lists four LEDs:
+
+| LED | Manual                          | Schematic                                                                          |
+| --- | ------------------------------- | ---------------------------------------------------------------------------------- |
+| PWR | On when the device is powered   | On the 5 V rail, which comes from USB. It does not show the 24 V supply or the bus |
+| ACT | Blinks at a one second interval | Driven by the microcontroller                                                      |
+| TX  | Shows transmitted data          | Driven by the microcontroller                                                      |
+| RX  | Shows received data             | Driven by the microcontroller                                                      |
+
+What follows from the two documents:
+
+- No LED shows the bus voltage or the 24 V supply directly. The bus supply is a separate regulator fed from the barrel jack, and the bus is isolated from the microcontroller by two optocouplers.
+- The microcontroller runs from USB. The manual says that without the external supply it is powered from USB and the bus is not powered. So switching or unplugging the 24 V supply does not restart the firmware. Only unplugging USB does.
+- ACT is a firmware blink, so it shows the firmware's timer is running. It does not show that the unit is answering.
+
+Seen on the bench, and not explained by the documents: in normal use three LEDs are lit, one of them blinking. On 2026-12-23 the unit stopped answering scans with one of the usual LEDs dark (PWR lit, ACT blinking). Switching the 24 V supply off and on did not help. Moving the USB plug to another port did. That fits the firmware lock-up in section 8, which also needed a replug, and it fits a fault in the USB port or dock. Which LED was dark (TX or RX) was not noted. Whether RX is lit steadily when the bus is powered and idle is a guess, not in the manual.
+
+Rule for the bench: if the hasseb stops answering, unplug and replug its USB first, then restart the server.
+
 ## Unknowns
 
 | Unknown                                                                 | Settled by                                  |

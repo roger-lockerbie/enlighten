@@ -67,6 +67,21 @@ export function colourFeatures(byte: number): ColourFeatures {
   };
 }
 
+/**
+ * Whether an address takes a colour control. Gear may report Tc and RGBWAF channels both, as the
+ * DA5-L does in C5: it then takes either, and lights its whites or its colours by the last one
+ * activated (ADR 0025). `drive` stays the one the app uses when it has to pick.
+ */
+export function takes(
+  facts: Pick<DriverFacts, 'drive' | 'colour'> | undefined,
+  control: 'tc' | 'rgbwaf',
+): boolean {
+  if (facts === undefined) return false;
+  if (facts.drive === control) return true;
+  if (facts.drive === 'level' || facts.colour === undefined) return false;
+  return control === 'tc' ? facts.colour.tc : facts.colour.channels > 0;
+}
+
 /** SPEC D2: colour temperature when the gear says it is Tc capable, RGBWAF channels otherwise. */
 export function chooseDrive(
   deviceTypes: readonly number[],

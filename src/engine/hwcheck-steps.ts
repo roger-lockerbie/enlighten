@@ -198,7 +198,7 @@ export const CHECK_STEP_INFO: readonly CheckStepInfo[] = [
     id: 'p4-panic-in-flight',
     part: 4,
     title: 'Panic while a send-twice frame is in flight',
-    how: 'The app sends a configuration command (sent twice) and panics as soon as that frame is handed to the transport. Check in the server --trace output that TERMINATE and OFF came after the configuration frame, never between its two copies. The result records whether the frame went out or was dropped. Resume afterwards.',
+    how: 'The app sends a configuration command (sent twice) and panics as soon as that frame is handed to the transport. Check in the server --trace output that TERMINATE and OFF came after the configuration frame, never between its two copies. The result records that the frame was in flight and whether the read-back after it went out or was dropped. Clear panic afterwards, and read the fade settings back if the result says to.',
     kind: 'confirm',
   },
   {

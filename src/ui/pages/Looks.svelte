@@ -22,6 +22,7 @@
   import { MAX_NAME } from '../../design/schema.ts';
   import { lookText } from '../../design/text.ts';
   import type { Channels, FadeSetting } from '../../engine/engine.ts';
+  import { takes } from '../../engine/inventory.ts';
   import FadePicker from '../components/FadePicker.svelte';
   import StatusChip from '../components/StatusChip.svelte';
   import Toggle from '../components/Toggle.svelte';
@@ -64,16 +65,24 @@
   /** Take the level and colour a driver shows now. */
   function capture(address: number): void {
     const l = snap?.light.find((x) => x.address === address);
-    const drive = devices.find((d) => d.address === address)?.facts?.drive ?? 'level';
+    const f = devices.find((d) => d.address === address)?.facts;
+    const drive = f?.drive ?? 'level';
     if (l === undefined) return;
     arc = Math.round(l.target);
+    // A driver that takes both shows its whites or its colours, whichever was activated last.
+    const byChannels =
+      drive === 'rgbwaf' ||
+      (f !== undefined && drive === 'tc' && takes(f, 'rgbwaf') && l.colourType === 'rgbwaf');
+    const count = f?.colour?.channels ?? 6;
     colour =
-      drive === 'tc' && l.mirek > 0
+      drive === 'tc' && !byChannels && l.mirek > 0
         ? { kind: 'tc', mirek: Math.round(l.mirek) }
-        : drive === 'rgbwaf'
+        : byChannels
           ? {
               kind: 'rgbwaf',
-              channels: l.channels.map((v) => Math.round(v)) as unknown as Channels,
+              channels: l.channels.map((v, i) =>
+                i < count ? Math.round(v) : 255,
+              ) as unknown as Channels,
             }
           : { kind: 'none' };
   }
@@ -113,6 +122,7 @@
   const address = $derived(chosen ?? devices[0]?.address);
   const device = $derived(devices.find((d) => d.address === address));
   const drive = $derived(device?.facts?.drive);
+  const alsoChannels = $derived(device?.facts !== undefined && takes(device.facts, 'rgbwaf'));
   let pick = $state<Record<number, string>>({});
 
   const CHIP = {
@@ -438,7 +448,8 @@
                         {#each lib.looks as l (l.name)}
                           <option
                             value={l.name}
-                            disabled={drive !== undefined && lookFits(l, drive) !== undefined}
+                            disabled={drive !== undefined &&
+                              lookFits(l, drive, alsoChannels) !== undefined}
                           >
                             {l.name}
                           </option>

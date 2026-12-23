@@ -17,10 +17,12 @@
   import ColourPicker from '../components/ColourPicker.svelte';
   import FadePicker from '../components/FadePicker.svelte';
   import PairedSlider from '../components/PairedSlider.svelte';
+  import Segmented from '../components/Segmented.svelte';
   import StatusChip, { type ChipKind } from '../components/StatusChip.svelte';
   import Toggle from '../components/Toggle.svelte';
   import { channelName, percent } from '../format.ts';
   import type { AppState } from '../state.svelte.ts';
+  import { takes } from '../../engine/inventory.ts';
 
   let { app, device, light }: { app: AppState; device: DeviceView; light: LightView | undefined } =
     $props();
@@ -34,6 +36,12 @@
   const coolest = $derived(facts?.tcLimits?.coolest ?? 154);
   const warmest = $derived(facts?.tcLimits?.warmest ?? 370);
   const count = $derived(facts?.colour?.channels ?? 0);
+  // A driver that takes colour temperature and RGBWAF channels both lights its whites or its
+  // colours, whichever was activated last (ADR 0025). The panel shows one control at a time.
+  const both = $derived(facts !== undefined && drive === 'tc' && takes(facts, 'rgbwaf'));
+  let side = $state<'tc' | 'rgbwaf' | undefined>(undefined);
+  let sideOf: 'tc' | 'rgbwaf' | undefined;
+  const control = $derived(both ? (side ?? light?.colourType ?? 'tc') : drive);
 
   // What the controls show. In Live mode they follow the gear between edits. In Commit mode they hold
   // what has been set until Apply.
@@ -49,6 +57,11 @@
   $effect(() => {
     const l = light;
     if (l === undefined) return;
+    // When the driver changes side, by any hand, the panel follows it.
+    if (l.colourType !== sideOf) {
+      sideOf = l.colourType;
+      side = undefined;
+    }
     const quiet = performance.now() - editedAt > 1500;
     if (!synced || (live && quiet)) {
       arc = Math.round(l.target);
@@ -110,8 +123,8 @@
       address: n,
       arc,
       ...(fade === undefined ? {} : { fade }),
-      ...(drive === 'tc' ? { mirek } : {}),
-      ...(drive === 'rgbwaf' ? { channels: channels as unknown as Channels } : {}),
+      ...(control === 'tc' ? { mirek } : {}),
+      ...(control === 'rgbwaf' ? { channels: channels as unknown as Channels } : {}),
     });
     if (ok) {
       fade = undefined;
@@ -169,14 +182,19 @@
     };
   }
 
+  const channelList = $derived(
+    Array.from({ length: count }, (_, i) =>
+      channelName(i, facts?.assigned?.[i]).toLowerCase(),
+    ).join(', '),
+  );
   const presents = $derived(
-    drive === 'tc'
-      ? 'Presents as colour temperature (Tc).'
-      : drive === 'rgbwaf'
-        ? `Presents as RGBWAF, ${String(count)} channels: ${Array.from({ length: count }, (_, i) =>
-            channelName(i, facts?.assigned?.[i]).toLowerCase(),
-          ).join(', ')}.`
-        : 'Level only.',
+    both
+      ? `Presents as colour temperature (Tc) and as RGBWAF, ${String(count)} channels: ${channelList}. It lights its whites or its colours, not both.`
+      : drive === 'tc'
+        ? 'Presents as colour temperature (Tc).'
+        : drive === 'rgbwaf'
+          ? `Presents as RGBWAF, ${String(count)} channels: ${channelList}.`
+          : 'Level only.',
   );
 
   const fadeTime = $derived(
@@ -281,7 +299,21 @@
     </button>
   </div>
 
-  {#if drive === 'tc'}
+  {#if both}
+    <Segmented
+      label="Light by"
+      options={[
+        { value: 'tc', label: 'Whites' },
+        { value: 'rgbwaf', label: 'Colours' },
+      ]}
+      value={control === 'rgbwaf' ? 'rgbwaf' : 'tc'}
+      onchange={(v: 'tc' | 'rgbwaf') => {
+        side = v;
+      }}
+      testid={`side-${String(n)}`}
+    />
+  {/if}
+  {#if control === 'tc'}
     <PairedSlider
       label="Colour temperature"
       value={mirek}
@@ -306,7 +338,7 @@
       onenter={live ? undefined : () => void apply()}
       testid={`tc-${String(n)}`}
     />
-  {:else if drive === 'rgbwaf'}
+  {:else if control === 'rgbwaf'}
     <ColourPicker
       {channels}
       {count}

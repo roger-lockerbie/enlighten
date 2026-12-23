@@ -376,7 +376,9 @@ export function readWorkspace(
     const parts: string[] = [];
     if (d.alias !== undefined) parts.push(`name "${d.alias}"`);
     if (d.presentation !== undefined)
-      parts.push(`simulated as ${d.presentation === 'tc' ? 'Tc' : 'RGBWAF'}`);
+      parts.push(
+        `simulated as ${d.presentation === 'tc' ? 'Tc' : 'RGBWAF channels only (not as the bench measured)'}`,
+      );
     if (d.settings !== undefined) {
       const n = Object.keys(d.settings).length;
       parts.push(

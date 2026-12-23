@@ -53,7 +53,7 @@ export interface ServerTransportOptions {
 export const PING_MS = 1000;
 /** How long to wait for WELCOME. */
 export const CONNECT_TIMEOUT_MS = 3000;
-/** How long to wait for a frame's result: the server's 250 ms hasseb timeout with room to spare. */
+/** How long to wait for a frame's result: the server's hasseb timeout (0.7 s at most) with room to spare. */
 export const RESULT_TIMEOUT_MS = 2000;
 /** How long to wait for STOPPED after PANIC. */
 export const STOP_TIMEOUT_MS = 2000;

@@ -6,6 +6,7 @@
 import type { Driver } from '../design/plan.ts';
 import type { LookColour } from '../design/look.ts';
 import type { Channels, DeviceView, LightView } from './engine.ts';
+import { takes } from './inventory.ts';
 
 export function driversFrom(devices: readonly DeviceView[], light: readonly LightView[]): Driver[] {
   const out: Driver[] = [];
@@ -15,12 +16,15 @@ export function driversFrom(devices: readonly DeviceView[], light: readonly Ligh
     if (f === undefined || !d.verified) continue;
     const l = light.find((x) => x.address === d.address);
     const count = f.colour?.channels ?? 0;
+    // Gear driven by Tc that has channels as well shows whichever was activated last.
+    const both = f.drive === 'tc' && takes(f, 'rgbwaf');
+    const byChannels = f.drive === 'rgbwaf' || (both && l?.colourType === 'rgbwaf');
     const colour: LookColour =
       l === undefined
         ? { kind: 'none' }
-        : f.drive === 'tc' && l.mirek > 0
+        : f.drive === 'tc' && !byChannels && l.mirek > 0
           ? { kind: 'tc', mirek: Math.round(l.mirek) }
-          : f.drive === 'rgbwaf'
+          : byChannels
             ? {
                 kind: 'rgbwaf',
                 // A channel the driver does not have is "no change", whatever the model holds there.
@@ -32,6 +36,7 @@ export function driversFrom(devices: readonly DeviceView[], light: readonly Ligh
     out.push({
       address: d.address,
       drive: f.drive,
+      ...(both ? { channels: true } : {}),
       groups: d.groups ?? f.groups ?? 0,
       minArc: f.minLevel ?? f.physicalMinimum ?? 1,
       auto: ((f.gearFeatures ?? 0) & 1) === 1,

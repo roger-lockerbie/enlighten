@@ -66,27 +66,29 @@ The second line sets colour and level together.
 
 ## Colour
 
-Tape B has red, green and blue, and two whites. Its panel has a colour picker.
+Tape B has red, green and blue, and two whites. Its driver lights the whites or the colours, never both, so its panel has a choice: "Whites" shows a colour temperature slider, as on tape A, and "Colours" shows a colour picker. The tape changes side when you send a colour of the other kind. With the same level, that change is a step in the light, and the rate guard counts it as one.
 
-![An RGB driver: 1 colour or raw channels, 2 hue, 3 the whites](../img/playground-colour.png)
+![Tape B's panel on its colours: 1 colour or raw channels, 2 hue, 3 whites or colours](../img/playground-colour.png)
 
-| Control          | Does                                                             |
-| ---------------- | ---------------------------------------------------------------- |
-| Colour (1)       | Hue and saturation, in the picker or the sliders (2)             |
-| White, Amber (3) | The two white channels. On this tape "amber" is the second white |
-| Raw channels     | Each channel as a number from 0 to 254                           |
+| Control             | Does                                                               |
+| ------------------- | ------------------------------------------------------------------ |
+| Colour (1)          | Hue and saturation, in the picker or the sliders (2)               |
+| Whites, Colours (3) | Which side of the tape the panel drives                            |
+| White, Amber        | Sliders for a driver with white channels. Tape B's driver has none |
+| Raw channels        | Each channel as a number from 0 to 254                             |
 
 ```console
 level 1 20%
 rgb 1 200 60 0
-rgb 1 #204060 w 30
+rgb 1 #204060
+tc 1 3000K
 ```
 
-`rgb` sets the colour and leaves the level alone, so put some light on first.
+`rgb` sets the colour and leaves the level alone, so put some light on first. The last line puts tape B back on its whites.
 
 A screen cannot show LED colours at full saturation. The real tape will look more vivid than the picker.
 
-The ceiling counts colour too. For this driver, the level times the sum of the channels is held to the ceiling, so five channels at full do not add up to five times the light.
+The ceiling counts colour too. On the colours, the level times the sum of the channels is held to the ceiling, so three channels at full do not add up to three times the light. On the whites, the level alone is held. On the simulator the app knows which side is lit and counts that side. On hardware it does not, and counts the brighter side with every channel full.
 
 ## Colour first, then level
 

@@ -149,11 +149,13 @@ describe('typed console lines', () => {
   it('refuses a colour where the driver does not report it (SPEC D2)', async () => {
     const t = setup();
     await t.settle();
-    const { r, out } = await t.type('tc 1 2700K');
+    const { r, out } = await t.type('rgb 0 1 2 3');
     expect(r.ok).toBe(false);
     expect(out[0]).toMatch(/^refused: /);
-    const g = await t.type('tc all 2700K');
-    expect(g.out[0]).toMatch(/^refused: A1 does not report colour temperature control\.$/);
+    const g = await t.type('rgb all 1 2 3');
+    expect(g.out[0]).toMatch(/^refused: A0 does not report RGBWAF channels\.$/);
+    // Driver B reports colour temperature and channels both, so it takes either (ADR 0025).
+    expect((await t.type('tc all 2700K')).r.ok).toBe(true);
   });
 
   it('stores a scene and reads it back, and lists the scenes', async () => {
@@ -161,7 +163,7 @@ describe('typed console lines', () => {
     await t.settle();
     await t.type('level 0 100');
     const s = await t.type('scene 0 store 3');
-    expect(s.out).toEqual(['A0 scene 3 holds 100 (1.5%), read back']);
+    expect(s.out).toEqual(['A0 scene 3 holds 100 (1.5%), read back, with the colour that is lit']);
     const l = await t.type('scene 0 list');
     expect(l.out).toHaveLength(16);
     expect(l.out[3]).toBe('scene  3: 100 (1.5%)');
@@ -386,7 +388,7 @@ describe('scripts', () => {
   it('stops at a refused step and names its line', async () => {
     const t = setup();
     await t.settle();
-    const { r } = await runAll(t, 'bad', 'level 0 50\ntc 1 2700K\noff 0');
+    const { r } = await runAll(t, 'bad', 'level 0 50\nrgb 0 1 2 3\noff 0');
     expect(r?.ok).toBe(false);
     expect(t.lines().slice(-2)).toEqual([
       expect.stringMatching(/^refused: /),
@@ -570,7 +572,6 @@ describe('explain (ADR 0023)', () => {
       'fade 0 4s',
       'fade 0 rate 7',
       'fade 1',
-      'scene 0 store 3 90',
       'scene 0 recall 3',
       'scene 0 remove 3',
       'scene 1 list',
@@ -630,18 +631,105 @@ describe('explain (ADR 0023)', () => {
     expect(out[3]).toBe('2 commands, 2 frames on the bus. Nothing was sent.');
   });
 
-  it('says what it cannot know: the level a scene store would read', async () => {
+  it('says what it cannot know: the level and the colour a scene store would read', async () => {
     const t = setup();
     await t.settle();
     const { r, out } = await t.type('explain scene 0 store 5');
     expect(r.ok).toBe(true);
     expect(rows(out)).toEqual([
       'query-actual-level 0',
+      'query-status 0',
+      `${nameOf('DT8_QUERY_COLOUR_STATUS')} 0`,
       'dtr0 0',
       'set-scene 0 5',
       'query-scene-level 0 5',
     ]);
     expect(out).toContain('DTR0 then carries the level that was read. It is shown as 0 here.');
+    expect(out).toContain(
+      'The colour that is lit is then read and handed over before the store. It is not known here.',
+    );
+    // With the level given, the colour is still read.
+    const given = await t.type('explain scene 0 store 5 90');
+    expect(rows(given.out)).toEqual([
+      'query-status 0',
+      `${nameOf('DT8_QUERY_COLOUR_STATUS')} 0`,
+      'dtr0 90',
+      'set-scene 0 5',
+      'query-scene-level 0 5',
+    ]);
+  });
+
+  it('a scene stored from the console keeps the colour that is lit (S12-G4)', async () => {
+    const t = setup();
+    await t.settle();
+    // Tape A: colour temperature.
+    await t.type('tc 0 2700K 10%');
+    await t.clock.advance(5000);
+    const from = t.simTransport.log.length;
+    const a = await t.type('scene 0 store 3');
+    expect(a.out).toEqual(['A0 scene 3 holds 170 (10.1%), read back, with the colour that is lit']);
+    const ids = t.heard(from).map((c) => c.id);
+    // The colour is loaded directly before the store, and activated after it so nothing waits.
+    expect(ids.slice(ids.indexOf('DT8_SET_TEMPORARY_TC'))).toEqual([
+      'DT8_SET_TEMPORARY_TC',
+      'DTR0',
+      'SET_SCENE',
+      'QUERY_SCENE_LEVEL',
+      'ENABLE_DEVICE_TYPE',
+      'DT8_ACTIVATE',
+    ]);
+    await t.clock.advance(5000);
+    await t.type('tc 0 6000K');
+    await t.clock.advance(5000);
+    expect((await t.type('scene 0 recall 3')).r.ok).toBe(true);
+    await t.clock.advance(5000);
+    expect((await t.type('query 0 tc')).out).toEqual(['colour temperature 370 mirek (2703K)']);
+    // Tape B on its colours: the channel levels are read and handed over.
+    await t.type('tc 1 4000K 10%');
+    await t.clock.advance(5000);
+    await t.type('rgb 1 200 10 0');
+    await t.clock.advance(5000);
+    const b = await t.type('scene 1 store 4');
+    expect(b.out).toEqual(['A1 scene 4 holds 170 (10.1%), read back, with the colour that is lit']);
+    await t.clock.advance(5000);
+    await t.type('tc 1 4000K');
+    await t.clock.advance(5000);
+    expect((await t.type('scene 1 recall 4')).r.ok).toBe(true);
+    await t.clock.advance(5000);
+    expect((await t.type('query-colour-status 1')).out).toEqual(['colour status 128 [0x80]']);
+  });
+
+  it('a scene store refuses where the lit colour cannot be read for sure (Stage 12 reviews)', async () => {
+    const t = setup();
+    await t.settle();
+    await t.type('tc 1 4000K 10%');
+    await t.clock.advance(5000);
+    // A colour loaded by hand and not activated: the status would name its side, not the lit one.
+    await t.type('dtr0 254');
+    await t.type('dtr1 0');
+    await t.type('dtr2 0');
+    await t.type('set-temporary-rgb-dim-level 1');
+    await t.clock.advance(5000);
+    const waits = await t.type('scene 1 store 4');
+    expect(waits.r.ok).toBe(false);
+    expect(waits.out).toEqual([
+      'A colour may be loaded in the driver and not activated, so the colour that is lit cannot be read. Send a colour first (tc or rgb), then store.',
+    ]);
+    expect(t.sim.unit('B')?.gear.snapshot().scenes[4]).toBe(255);
+    // The whites are still lit: the refused store moved nothing.
+    expect(t.sim.unit('B')?.gear.colourAt(t.clock.now()).active).toBe('tc');
+    // A fade that is running is not cut short by a store.
+    await t.type('tc 0 2700K 10%');
+    await t.clock.advance(5000);
+    await t.type('fade 0 8s');
+    await t.clock.advance(5000);
+    await t.type('tc 0 6000K');
+    await t.clock.advance(2000);
+    const fading = await t.type('scene 0 store 3');
+    expect(fading.r.ok).toBe(false);
+    expect(fading.out).toEqual(['A fade is running. Store the scene once it has finished.']);
+    await t.clock.advance(20_000);
+    expect((await t.type('query 0 tc')).out).toEqual(['colour temperature 167 mirek (5988K)']);
   });
 
   it('explains RESET without the reset unlock, and resets nothing', async () => {
@@ -811,6 +899,7 @@ function fakeHost(results: RequestResult[], devices: DeviceView[] = []) {
       intent.kind === 'commands'
         ? { commands: [...intent.commands], notes: [] }
         : 'not built by this fake',
+    colourWaits: () => false,
     devices: () => devices,
     ceilingArc: () => 200,
     dtr: () => [220, undefined, undefined],

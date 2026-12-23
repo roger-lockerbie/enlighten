@@ -232,7 +232,9 @@ const only = (
   drive: Driver['drive'],
   what: string,
 ): string | undefined => {
-  const other = drivers.find((d) => d.drive !== drive);
+  const other = drivers.find(
+    (d) => d.drive !== drive && !(drive === 'rgbwaf' && d.drive === 'tc' && d.channels === true),
+  );
   return other === undefined ? undefined : `A${String(other.address)} does not take ${what}.`;
 };
 
@@ -381,11 +383,23 @@ function tinted(base: Channels, add: readonly [number, number, number]): Channel
   return [ch(0), ch(1), ch(2), 255, 255, 255];
 }
 
+/**
+ * A driver that takes channels beside its colour temperature lights its whites or its colours
+ * (ADR 0025). On its whites it has no colour to tint: the tint alone would leave it nearly dark.
+ */
+const onWhites = (drivers: readonly Driver[]): string | undefined => {
+  const d = drivers.find((x) => x.drive === 'tc' && x.colour.kind !== 'rgbwaf');
+  return d === undefined
+    ? undefined
+    : `A${String(d.address)} is lit by its whites. Set a colour on it first: this effect moves around the colour it shows.`;
+};
+
 const baseChannels = (d: Driver): Channels =>
   d.colour.kind === 'rgbwaf' ? d.colour.channels : [0, 0, 0, 255, 255, 255];
 
 const hueDrift: Build = (v, drivers) => {
-  const wrong = only(drivers, 'rgbwaf', 'RGBWAF channel levels') ?? lit(drivers);
+  const wrong =
+    only(drivers, 'rgbwaf', 'RGBWAF channel levels') ?? lit(drivers) ?? onWhites(drivers);
   if (wrong !== undefined) return bad(wrong);
   const t = get(v, 'interval') * 1000;
   const a = get(v, 'amount');
@@ -418,7 +432,8 @@ const hueDrift: Build = (v, drivers) => {
 export const TINT_LEVELS_PER_STEP = 6;
 
 const accentTint: Build = (v, drivers) => {
-  const wrong = only(drivers, 'rgbwaf', 'RGBWAF channel levels') ?? lit(drivers);
+  const wrong =
+    only(drivers, 'rgbwaf', 'RGBWAF channel levels') ?? lit(drivers) ?? onWhites(drivers);
   if (wrong !== undefined) return bad(wrong);
   const size = get(v, 'strength') * TINT_LEVELS_PER_STEP;
   const hue = (get(v, 'hue') * Math.PI) / 180;

@@ -80,9 +80,15 @@ bus.send(Off(A))
 
 bus.send(DAPC(B, FULL))
 for name, mix in (("red", (FULL, 0, 0, 0, 0, 0)), ("green", (0, FULL, 0, 0, 0, 0)),
-                  ("blue", (0, 0, FULL, 0, 0, 0)), ("first white channel", (0, 0, 0, FULL, 0, 0)),
-                  ("second white channel", (0, 0, 0, 0, FULL, 0))):
+                  ("blue", (0, 0, FULL, 0, 0, 0))):
     bus.run_sequence(rgbwaf(B, *mix))
     step(f"7. Tape B {name} only.")
+# In C5 the driver reports colour temperature beside three colour channels, and lights its whites
+# or its colours, never both (measured on the bench). Its whites take a colour temperature.
+# 400 and 160 mirek are the limits the driver reports: each lights one white alone.
+bus.run_sequence(SetDT8ColourValueTc(B, 400))
+step("7. Tape B warm white only. The colours go out: the driver lights its whites or its colours.")
+bus.run_sequence(SetDT8ColourValueTc(B, 160))
+step("7. Tape B cool white only.")
 bus.send(Off(B))
 print("\nDone. Both tapes off.")

@@ -57,6 +57,11 @@ export const SETTING_EDIT: Readonly<Record<keyof Da5lSettings, SettingEdit>> = {
   rgbwafControl: range(0, 255),
   c2Terminals: { kind: 'fixed' },
   c5Whites: choice('w-warm-a-cool', 'w-cool-a-warm'),
+  maskedTcStored: choice('to-tc', 'keeps-type'),
+  maskedLoad: choice('switches-type', 'no-change'),
+  temporaryAfterStore: choice('kept', 'cleared'),
+  colourStatusNames: choice('loaded', 'lit'),
+  colourTypeChange: choice('step', 'fade'),
   factoryPowerOnLevel: range(0, 255),
   factorySystemFailureLevel: range(0, 255),
   factoryMaxLevel: range(1, 254),
@@ -131,12 +136,15 @@ export function parseUnitSetup(input: unknown): UnitSetup | string {
   return { presentation, settings };
 }
 
-/** The bench's two units (SPEC R14.1): A is a DA5-L in C2, B a DA5-L in C5. */
+/**
+ * The bench's two units (SPEC R14.1): A is a DA5-L in C2, B a DA5-L in C5. B presents as the bench
+ * measured it: Tc beside three RGBWAF channels (ADR 0025).
+ */
 export type BenchUnit = 'A' | 'B';
 
 export const DEFAULT_SETUP: Readonly<Record<BenchUnit, UnitSetup>> = {
   A: { presentation: 'tc', settings: {} },
-  B: { presentation: 'rgbwaf', settings: {} },
+  B: { presentation: 'tc', settings: {} },
 };
 
 /**
@@ -177,9 +185,12 @@ export const EXTRA_MIN_ADDRESS = 2;
 /** The stable name of the extra unit at an address. */
 export const extraId = (address: number): string => `X${String(address)}`;
 
-/** The profile an extra unit is built from: C2 presents Tc and C5 presents RGBWAF, as the bench's do. */
+/**
+ * The profile an extra unit is built from, as the bench's are: C2 presents Tc, and C5 presents Tc
+ * beside three RGBWAF channels (ADR 0025).
+ */
 export function extraProfile(extra: ExtraUnit): Da5lProfile {
-  return da5l(extra.lightType, extra.lightType === 'C2' ? 'tc' : 'rgbwaf');
+  return da5l(extra.lightType, 'tc');
 }
 
 /** Check a list of extra units from anywhere. Returns them in address order, or a reason. */

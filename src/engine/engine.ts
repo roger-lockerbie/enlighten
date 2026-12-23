@@ -8,7 +8,7 @@
  */
 import type { Cancel, Clock } from '../bus/clock.ts';
 import { Scheduler, type BusRecord, type Gate, type TxResult } from '../bus/scheduler.ts';
-import { withFloors, type BusTiming } from '../bus/timing.ts';
+import { HASSEB_PACE, withFloors, type BusTiming } from '../bus/timing.ts';
 import { addressText, short, type Address } from '../dali/address.ts';
 import {
   commandText,
@@ -71,9 +71,9 @@ import {
   type ConsoleHost,
   type ConsoleLine,
 } from './console.ts';
-import { readFacts, type DriverFacts } from './inventory.ts';
+import { readFacts, takes, type DriverFacts } from './inventory.ts';
 import { Router } from './router.ts';
-import { send, StepError, toSubmitted, txOf } from './submit.ts';
+import { ask, send, StepError, toSubmitted, txOf } from './submit.ts';
 import { lookFits, type Edit, type Look } from '../design/look.ts';
 import { planSequence, rowCommands, type Plan, type PlanRow } from '../design/plan.ts';
 import { planEffect, type EffectDef } from '../design/effects.ts';
@@ -189,6 +189,8 @@ export interface LightView {
   readonly target: number;
   readonly mirek: number;
   readonly channels: readonly number[];
+  /** Which the gear lights by now, on gear that takes both: its whites (Tc) or its channels. */
+  readonly colourType?: 'tc' | 'rgbwaf';
   readonly fadeTime: number;
   readonly extendedFade: number;
   readonly fastFade: number;
@@ -583,7 +585,8 @@ export class Engine {
     const governor = new Governor({
       target: kind,
       shadow: kind === 'simulator' ? this.sim : new Simulator([]),
-      timing: this.timing,
+      // On hardware the governor predicts later frames at the hasseb's pace (ADR 0026).
+      timing: kind === 'hardware' ? { ...this.timing, ...HASSEB_PACE } : this.timing,
       ceilingArc: this.ceiling,
       shadowFedByTransport: kind === 'simulator',
       connectedAt: this.clock.now(),
@@ -624,6 +627,8 @@ export class Engine {
       sink: router,
       gate,
       timing: this.timing,
+      observeAtResult: kind === 'hardware',
+      ...(kind === 'hardware' ? { pace: HASSEB_PACE } : {}),
       onFrame: (r) => {
         if (ref.conn !== undefined) this.onFrame(ref.conn, r);
       },
@@ -747,7 +752,7 @@ export class Engine {
     this.connection = 'ready';
     this.askCanSee = true;
     this.emit();
-    void this.inventory(conn);
+    void this.inventory(conn, true);
     return OK;
   }
 
@@ -927,14 +932,19 @@ export class Engine {
   }
 
   /** Scan, write the safety profile, and read everything each driver reports (SPEC D1, S1.1). */
-  private async inventory(conn: Conn): Promise<Outcome> {
+  private async inventory(conn: Conn, connecting = false): Promise<Outcome> {
     const r = await this.runJob(conn, 'scan', 'Scan and safety profile', async (job, submit) => {
-      await this.inventoryIn(conn, job, submit);
+      await this.inventoryIn(conn, job, submit, connecting);
     });
     return r.ok ? OK : no(r.reason);
   }
 
-  private async inventoryIn(conn: Conn, job: Job, submit: Submit): Promise<void> {
+  private async inventoryIn(
+    conn: Conn,
+    job: Job,
+    submit: Submit,
+    connecting = false,
+  ): Promise<void> {
     const found = await scan(conn.governor, submit);
     conn.found = found;
     conn.scanned = true;
@@ -944,11 +954,36 @@ export class Engine {
       if (job.aborted) return;
       conn.profiles.set(n, await applySafetyProfile(n, conn.governor, submit));
       this.emit();
+      if (connecting) await this.offIfLit(n, submit);
     }
     for (const n of found) {
       if (job.aborted) return;
       conn.facts.set(n, await readFacts(n, conn.governor, submit));
       this.emit();
+    }
+  }
+
+  /**
+   * A driver found lit on a new hardware connection is switched off, straight after its safety
+   * profile and before a person has had time to set it. A new connection starts from nothing: the
+   * app does not know what lit the driver. It may be power applied at factory settings, a change of
+   * light type, which left tape B at full (second bench session, S12-G11), or this app before a
+   * change of target. A comfort step, so a refusal or a silent driver is passed over. A scan asked
+   * for later never does this.
+   */
+  private async offIfLit(n: number, submit: Submit): Promise<void> {
+    const a = short(n);
+    try {
+      const level = await ask(
+        submit,
+        [{ id: 'QUERY_ACTUAL_LEVEL', address: a }],
+        'profile',
+        'level',
+      );
+      if (level === undefined || level === 0) return;
+      await send(submit, [{ id: 'OFF', address: a }], 'profile', 'off: lit on connecting');
+    } catch (e) {
+      if (!(e instanceof StepError)) throw e;
     }
   }
 
@@ -1313,7 +1348,7 @@ export class Engine {
     if (!Number.isInteger(address) || address < 0 || address > 63) return 'An address is 0 to 63.';
     const facts = conn.facts.get(address);
     if (facts === undefined) return `A${String(address)} has not been read yet.`;
-    if (facts.drive !== drive)
+    if (!takes(facts, drive))
       return drive === 'tc'
         ? `A${String(address)} does not report colour temperature control.`
         : `A${String(address)} does not report RGBWAF channels.`;
@@ -1786,6 +1821,13 @@ export class Engine {
   }
 
   /** The engine as the console's executor sees it, for one job. */
+  /** True when a temporary colour may be loaded in a driver and not yet activated. */
+  private colourWaits(n: number): boolean {
+    if (this.target !== 'simulator') return this.hwConn?.governor.temporaryClear(n) !== true;
+    const gear = this.sim.byShortAddress(n)?.gear;
+    return gear !== undefined && gear.snapshot().temp.type !== 'none';
+  }
+
   private consoleHost(job: Job): ConsoleHost {
     const stopped = () => job.aborted;
     return {
@@ -1795,6 +1837,7 @@ export class Engine {
       },
       compile: (intent) => this.compile(intent),
       devices: () => this.deviceViews(),
+      colourWaits: (n) => this.colourWaits(n),
       ceilingArc: () => this.ceiling,
       dtr: () => this.dtrView(),
       target: () => this.target,
@@ -2252,12 +2295,22 @@ export class Engine {
   /** Write a look to one slot of one driver, and check the level it reads back. */
   async sceneWrite(address: number, slot: number, look: Look, source: Source): Promise<Outcome> {
     if (!isPerson(source)) return no('Only a person writes a look to a driver.');
-    const drive = this.active()?.facts.get(address)?.drive;
-    if (drive === undefined) return no(`A${String(address)} has not been read yet. Scan first.`);
-    const unfit = lookFits(look, drive);
+    const facts = this.active()?.facts.get(address);
+    const drive = facts?.drive;
+    if (facts === undefined || drive === undefined)
+      return no(`A${String(address)} has not been read yet. Scan first.`);
+    const unfit = lookFits(look, drive, takes(facts, 'rgbwaf'));
     if (unfit !== undefined) return no(unfit);
     return this.sceneJob(`Look "${look.name}" to A${String(address)}`, (_conn, submit) =>
-      writeSlot(submit, source, address, slot, look, drive),
+      writeSlot(
+        submit,
+        source,
+        address,
+        slot,
+        look,
+        drive,
+        drive === 'tc' && takes(facts, 'rgbwaf'),
+      ),
     );
   }
 
@@ -2576,6 +2629,7 @@ export class Engine {
         target: u.gear.finalLevel(),
         mirek: colour.tc,
         channels: [...colour.ch],
+        ...(colour.active === undefined ? {} : { colourType: colour.active }),
         fadeTime: st.fadeTime,
         extendedFade: st.extendedFade,
         fastFade: st.fastFade,

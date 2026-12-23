@@ -48,14 +48,14 @@ test('a refused step stops the script and names its line', async ({ page }) => {
   await goTo(page, 'Scripts');
   await page.getByTestId('script-new').click();
   await page.getByTestId('script-name').fill('bad colour');
-  await page.getByTestId('script-text').fill('level 1 100\ntc 1 2700K\noff 1');
+  await page.getByTestId('script-text').fill('level 0 100\nrgb 0 1 2 3\noff 0');
   await expect(page.getByTestId('script-parse')).toContainText('It parses: 3 steps');
   await page.getByTestId('script-save').click();
   await expect(page.getByTestId('script-message')).toContainText('Saved bad colour.');
   await page.getByTestId('script-run').click();
   const log = consoleLog(page);
   await expect(log).toContainText('bad colour stopped at line 2.', { timeout: 30_000 });
-  await expect(log).not.toContainText('+ 3: off 1');
+  await expect(log).not.toContainText('+ 3: off 0');
   await noProblems(w);
 });
 
@@ -81,5 +81,28 @@ test('an import is shown with its errors and never runs, and an oversized one is
   await typeLine(page, 'run "my script"');
   await expect(consoleLog(page)).toContainText('line 2: Unknown command "frob".');
   await expect(consoleLog(page)).not.toContainText('Running my script');
+  await noProblems(w);
+});
+
+test('Run on the Scripts page puts the keyboard in the console, so Enter answers the pause', async ({
+  page,
+}) => {
+  const w = await openApp(page);
+  await goTo(page, 'Scripts');
+  await page.getByRole('button', { name: 'Run in the console' }).click();
+  await expect(consoleLog(page)).toContainText('Running first-light');
+  await expect(page.locator('#console-input')).toBeFocused();
+  await expect(page.getByTestId('console-status')).toContainText(
+    '1. Both DALI tapes should be on, at the ceiling.',
+    { timeout: 30_000 },
+  );
+  // Enter goes on to the next step. It does not run the script a second time.
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('console-status')).toContainText('2. Both should be off.', {
+    timeout: 30_000,
+  });
+  await expect(consoleLog(page)).not.toContainText('already running');
+  await page.keyboard.press('Control+c');
+  await expect(consoleLog(page)).toContainText('first-light stopped: Ctrl-C.');
   await noProblems(w);
 });

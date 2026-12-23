@@ -12,7 +12,7 @@ import {
   tcCommands,
   type TxFrame,
 } from '../dali/sequences.ts';
-import { asSubmit, makeBench } from '../../tests/harness/bench.ts';
+import { asSubmit, FLOOR_85, makeBench } from '../../tests/harness/bench.ts';
 import { da5l } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
 import { Governor } from './governor.ts';
@@ -41,7 +41,7 @@ const reason = (v: { kind: string; reason?: string }) =>
   v.kind === 'refuse' ? (v.reason ?? '') : '';
 
 function bare(target: 'simulator' | 'hardware' = 'simulator') {
-  return new Governor({ target, shadow: Simulator.bench(), connectedAt: -10_000 });
+  return new Governor({ target, shadow: Simulator.benchWithChannels(), connectedAt: -10_000 });
 }
 
 function tell(g: Governor, cmd: Command, result: SendResult, at = 100) {
@@ -215,7 +215,7 @@ describe('rules on the edges', () => {
     );
   });
   it('colour commands to a group need every member to support them', async () => {
-    const b = makeBench();
+    const b = makeBench({ sim: Simulator.benchWithChannels() });
     await b.ready();
     expect(reason(b.governor.judge(tx(tcCommands(broadcast, 250, false)), b.clock.now()))).toMatch(
       /not every addressed gear reports Tc/,
@@ -241,7 +241,9 @@ describe('rules on the edges', () => {
     expect(b.governor.fingerprint()).toMatch(/resetOff/);
   });
   it('a DAPC is lowered as far as it goes when the light is already over, and 0 and 255 are left alone', async () => {
-    const b = makeBench();
+    const b = makeBench({
+      sim: Simulator.bench({ a: da5l('C2', 'tc', FLOOR_85), b: da5l('C5', 'tc', FLOOR_85) }),
+    });
     await b.ready();
     await b.run(tx(rgbwafCommands(B, [254, 254, 254, 254, 254, 255])));
     await b.clock.advance(3000);
@@ -265,7 +267,11 @@ describe('rules on the edges', () => {
     );
   });
   it('light changes wait 2 s after a hardware connect', () => {
-    const g = new Governor({ target: 'hardware', shadow: Simulator.bench(), connectedAt: 1000 });
+    const g = new Governor({
+      target: 'hardware',
+      shadow: Simulator.benchWithChannels(),
+      connectedAt: 1000,
+    });
     expect(g.judge(tx([c('OFF', A)]), 1500).kind).not.toBe('refuse');
     const v = g.judge(tx([c('DAPC', A, 100)]), 1500);
     expect(reason(v)).toMatch(/just after connecting/);
@@ -350,11 +356,16 @@ describe('the safety profile on other light types', () => {
 
 describe('lowering the ceiling under a colour mix', () => {
   it('switches off a mix that cannot fit, waiting for the rate guard', async () => {
-    const sim = Simulator.bench({ a: da5l('C2', 'rgbwaf'), b: da5l('C5', 'tc') });
+    const sim = Simulator.bench({
+      a: da5l('C2', 'rgbwaf', FLOOR_85),
+      b: da5l('C5', 'tc', FLOOR_85),
+    });
     const b = makeBench({ sim });
     await b.ready();
     await b.clock.advance(2100);
-    await b.run(tx([c('DAPC', B, 112)]));
+    // All three colours at full: three times the light of one, and no level low enough to fit it.
+    await b.run(tx([...rgbwafCommands(B, [254, 254, 254, 0, 0, 0]), c('DAPC', B, 112)]));
+    expect(sim.unit('B')?.gear.levelAt(b.clock.now() + 3000)).toBe(112);
     const wait = (ms: number) =>
       new Promise<void>((r) => {
         b.clock.at(b.clock.now() + ms, r);
@@ -366,7 +377,9 @@ describe('lowering the ceiling under a colour mix', () => {
     expect(sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(0);
   });
   it('fails cleanly below the physical minimum', async () => {
-    const b = makeBench();
+    const b = makeBench({
+      sim: Simulator.bench({ a: da5l('C2', 'tc', FLOOR_85), b: da5l('C5', 'tc', FLOOR_85) }),
+    });
     await b.ready();
     const wait = () => Promise.resolve();
     const r = await b.drive(

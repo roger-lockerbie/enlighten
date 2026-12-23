@@ -137,7 +137,7 @@ describe('sendFresh', () => {
 
 describe('lowering the ceiling when the governor will not take a MAX LEVEL write', () => {
   it('still sends the hold alone, and the light lands under the ceiling', async () => {
-    const b = makeBench({ target: 'simulator', sim: Simulator.bench({ at: 1000 }) });
+    const b = makeBench({ target: 'simulator', sim: Simulator.benchWithChannels({ at: 1000 }) });
     await b.ready();
     await b.clock.advance(3000);
     const lit = await b.run({
@@ -182,7 +182,7 @@ describe('lowering the ceiling when the governor will not take a MAX LEVEL write
 
 describe('lowering the ceiling when the light goes out before the hold alone', () => {
   it('sends no hold for gear a person turned off meanwhile', async () => {
-    const b = makeBench({ target: 'simulator', sim: Simulator.bench({ at: 1000 }) });
+    const b = makeBench({ target: 'simulator', sim: Simulator.benchWithChannels({ at: 1000 }) });
     await b.ready();
     await b.clock.advance(3000);
     const lit = await b.run({
@@ -223,7 +223,7 @@ describe('lowering the ceiling when the light goes out before the hold alone', (
 
 describe('lowering the ceiling during an open-ended hold', () => {
   it('waits for the hold through its quarter-second retries and sends both drivers as one', async () => {
-    const b = makeBench({ target: 'simulator', sim: Simulator.bench({ at: 1000 }) });
+    const b = makeBench({ target: 'simulator', sim: Simulator.benchWithChannels({ at: 1000 }) });
     await b.ready();
     await b.clock.advance(3000);
     for (const n of [0, 1]) {

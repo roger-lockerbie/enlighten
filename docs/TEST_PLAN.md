@@ -14,7 +14,7 @@ What is tested, how, and to what target. Test IDs are the ones `docs/SPEC.md` se
 | Frame time                                              | 4 ms of GPU time at 1440 by 900 with six mounts, on the reference laptop      |
 | Radiosity solve                                         | 2 s or less per mount at 5,000 patches, on the reference laptop               |
 | Bus timing                                              | Never under 29.1 ms a command, 42.1 ms a query, 56.7 ms a send-twice pair     |
-| Panic on hardware                                       | OFF on the bus within 100 ms when idle                                        |
+| Panic on hardware                                       | OFF written about 180 ms after the stop when idle (S4.3, ADR 0026)            |
 | Hidden-tab sequence                                     | A 30-minute plan ends within 2 s of its planned time                          |
 
 The reference laptop is an Apple M1 Pro until the client's machine is known.
@@ -170,6 +170,8 @@ A checklist, run in order with the bench powered and both tapes unrolled. The ap
 
 ### Part 2: read both drivers, before sending any level
 
+Stage 12 note: the app writes its safety profile when it connects, so the app cannot read the drivers as shipped. Run `server/.venv/bin/python -m tools.read_as_shipped` first, with the server stopped. It sends queries only.
+
 - [ ] Device types, including QUERY NEXT DEVICE TYPE if the answer is 255.
 - [ ] Colour type features: Tc capable, xy capable, RGBWAF channel count. This settles how C2 and C5 present colour.
 - [ ] Assigned colour for channels 0 to 5.
@@ -212,6 +214,10 @@ Since ADR 0022 the app refuses a faded level on colour gear, and both bench driv
 - [ ] A new level mid-fade, and DAPC 255 mid-fade.
 - [ ] DAPC 0 with a fade time.
 - [ ] A colour change with a 4 s fade. Watch, and poll the fade-running bit. The holding rules of ADR 0019 refuse this from the app: see part 8 for how it is run.
+- [ ] On driver B at a white, with a 4 s fade time, send an RGB colour: whether the change of side is a step or a fade (`colourTypeChange`). Run as the item above is.
+- [ ] How low the light goes (S12-E10): at arc levels 85, 43 and 1 on each tape, in a dim room, whether the tape is lit at 1 and whether each step looks dimmer. The manual says 1% (level 85) and the drivers report a physical minimum of 1.
+- [ ] Masked colours on driver B: with RGB lit, load a Tc of 65535 and send a level. With the whites lit, load RGB all 255 and ACTIVATE, then WAF alone and ACTIVATE. Whether the lit side changes in any of the three.
+- [ ] Switch driver B to the 5C light type at the buttons and run `tools/read_as_shipped.py`: whether the unit has it, the addresses it takes, and whether MAX LEVEL and POWER ON LEVEL survive the switch. Switch back to C5 and read again.
 - [ ] A colour temperature outside the limits.
 - [ ] Temporary colour before and after ACTIVATE (selector 208).
 - [ ] What SET SCENE stores as colour, with and without a temporary colour.
@@ -247,7 +253,7 @@ Since ADR 0022 the app refuses a faded level on colour gear, and both bench driv
 - [ ] Sunrise and colour temperature drift: does the colour move with the fade, or jump at the start of each (`colourFade`, S9-D10)?
 - [ ] Store a look with no colour in a slot, change the colour, and recall the slot: the colour should not change (S9-D12).
 - [ ] On driver B, which RGBWAF channel is which: the effects take 0 to 2 as red, green and blue, 3 as warm white and 4 as cool (S9-D5).
-- [ ] Time Panic to off while a check is running and while an effect runs across six simulated drivers in Both, on an idle machine, against S4.3's 100 ms (S9-I2).
+- [ ] Time Panic to off while a check is running and while an effect runs across six simulated drivers in Both, on an idle machine, against S4.3's figures (S9-I2).
 - [ ] The hidden-tab check of section 7, with the 30-minute sunrise running on the tapes in Both.
 - [ ] If driver A (C2) presents colour as RGBWAF rather than Tc, `first-light` stops at its first `tc 0` step, where `tools/first_light.py` would go on to tape B. Record it, and change the built-in script to match what the drivers report (DALI review S6-D10).
 - [ ] Every divergence is either fixed in the DA5-L profile or explained in the log. No special cases for hardware in the code.
@@ -256,7 +262,7 @@ Since ADR 0022 the app refuses a faded level on colour gear, and both bench driv
 
 On Hardware and Both the rate guard trusts nothing about the drivers that it has not sent (ADR 0019 amendments 1 and 2). That is a holding position, taken because the simulator stood in for drivers nobody had on a bench. This part finds out what the real DA5-L does. Each answer goes into `docs/research/da5-l.md` and into the simulator's profile, so the two agree, and each hardware rule it supports is then relaxed by its own ADR. Nothing here is relaxed on a guess.
 
-Run it with the tapes at a low level or covered. The steps are not built yet: the app's hardware check has steps for parts 2 to 4 only, and adding these is part of Stage 12. Most can go through the governor one at a time with the waits it asks for. Both bench drivers are colour gear, so since ADR 0022 every step that fades a level is among the ones refused, as well as the colour fades. A few are sequences the holding rules refuse outright, such as a colour change with a fade time, and no unlock lifts those rules. Those run from a python-dali script with the tapes covered, as IDENTIFY DEVICE does in part 5, unless Stage 12 adds a time-limited unlock for them by its own ADR. Each step below says nothing about which: decide it when the step is built.
+Run it with the tapes at a low level or covered. The steps are not built yet: the app's hardware check has steps for parts 2 to 4 only, and adding these is part of Stage 12. Most can go through the governor one at a time with the waits it asks for. Both bench drivers are colour gear, so since ADR 0022 every step that fades a level is among the ones refused, as well as the colour fades. A few are sequences the holding rules refuse outright, such as a colour change with a fade time, and no unlock lifts those rules. Those run from a python-dali script, as IDENTIFY DEVICE does in part 5 (`tools/fade_bench.py` has the first twelve: the level fades, the colour fades, the change between whites and colours on driver B, and the fade settings' read-back), unless Stage 12 adds a time-limited unlock for them by its own ADR. Each step below says nothing about which: decide it when the step is built.
 
 How to read and measure, from `dali-reviewer`'s closing pass:
 
@@ -308,6 +314,20 @@ Faults: what happens when something is lost?
 - [ ] The DA5-L's push-dim input, if wired: that the app sees the change on its next query (S8b-R3-10, S8b-R4-8).
 - [ ] 1,000 presence queries and 1,000 level queries to a driver that is there: count the lost replies and framing errors. The scan's three tries have no evidence behind them yet.
 - [ ] In Both, force a divergence during a level fade so the engine rescans on its own, and check the holding rules still refuse the next change (S8b-R3-2, S8b-R4-3).
+
+### Part 9: left over from the second bench session (2026-12-23)
+
+Short, and best run with the server started as `pnpm server --trace`, so every frame is on record.
+
+- [ ] Write a look with a colour temperature to a slot from the Looks page, move the tape to another colour, and recall the slot. If the colour does not come back, the trace shows what the page sent (S12-G5, HW-09).
+- [ ] The same store by hand, with and without a colour load of "no change" after SET SCENE, to see whether that last load is what loses the colour.
+- [ ] `scene 0 store 3` from the console with a colour lit, another colour, then `scene 0 recall 3`: the colour comes back, and nothing moves at the store (S12-G4). The same on tape B lit by its colours.
+- [ ] Load a temporary colour, send SET SCENE, then a level: whether the level brings the colour in tells whether SET SCENE clears the temporary colour (S12-G7).
+- [ ] Repeat the store by hand ten times and count the hand-overs that do not take (S12-G6).
+- [ ] Stop the server with Ctrl-C and read what the terminal prints: no segmentation fault (S12-G10).
+- [ ] Power driver B with the tape lit before the app connects, or change its light type: the tape goes dark when the app reaches 2/2 verified (S12-G11).
+- [ ] On tape B lit by its whites, send a WAF load alone and ACTIVATE: nothing changes (S12-H3). Both sessions tried it from the colours only.
+- [ ] Mix a colour in 5C, if 5C is to be supported: five levels in turn, and the same as a scene on all five addresses (`docs/HARDWARE_LIMITS.md`).
 
 What follows from the answers:
 

@@ -129,7 +129,7 @@ test('a driver whose MAX LEVEL does not take is shown as a mismatch', async ({ p
   await expect(page.getByTestId('device-1').getByTestId('profile-status')).toHaveText('mismatch', {
     timeout: 60_000,
   });
-  await expect(page.getByTestId('device-1')).toContainText('254');
+  await expect(page.getByTestId('device-1')).toContainText('254', { timeout: 60_000 });
   await expect(page.getByText(/A1: the safety profile is not verified\./)).toBeVisible();
   await expect(page.getByTestId('unverified')).toContainText('Not verified: A1.', {
     timeout: 60_000,

@@ -86,6 +86,20 @@ export interface SchedulerOptions {
   readonly sink: FrameSink;
   readonly gate: Gate;
   readonly timing?: Partial<BusTiming>;
+  /**
+   * Tell the gate each frame reached the gear when its result came back, not one frame time after
+   * it was handed over. For a transport that takes its own time, such as the hasseb: its result is
+   * the latest the frame can have gone out, so what the gate holds after a frame is never short
+   * (ADR 0026). The simulated bus knows the true time and leaves this off.
+   */
+  readonly observeAtResult?: boolean;
+  /**
+   * The pace the gate predicts with (ADR 0026): the next approved frame starts no sooner than this
+   * long, and its settling time, after the last one started. A transport that answers sooner than
+   * it was measured to cannot bring a later frame of a transaction forward of where it was judged.
+   * Panic's frames do not wait for it.
+   */
+  readonly pace?: Pick<BusTiming, 'frameMinMs' | 'twiceMinMs'>;
   /** Called with each frame once it is done. */
   readonly onFrame?: (r: BusRecord) => void;
   /** Called as each approved frame is handed to the sink, before its result. */
@@ -97,6 +111,10 @@ export class Scheduler {
   private readonly sink: FrameSink;
   private readonly gate: Gate;
   readonly timing: BusTiming;
+  private readonly observeAtResult: boolean;
+  private readonly pace: Pick<BusTiming, 'frameMinMs' | 'twiceMinMs'>;
+  /** The earliest the pace lets the bus count as free for an approved frame. Panic ignores it. */
+  private paceUntil = -Infinity;
   private readonly onFrame: ((r: BusRecord) => void) | undefined;
   private readonly onStart: ((frame: TxFrame, source: Source) => void) | undefined;
   private readonly interactive: Queued[] = [];
@@ -121,6 +139,8 @@ export class Scheduler {
     this.sink = o.sink;
     this.gate = o.gate;
     this.timing = withFloors(o.timing ?? DEFAULT_TIMING);
+    this.observeAtResult = o.observeAtResult === true;
+    this.pace = o.pace ?? {};
     this.onFrame = o.onFrame;
     this.onStart = o.onStart;
   }
@@ -210,7 +230,10 @@ export class Scheduler {
       if (f === undefined || at === undefined) break;
       // Never closer than the settle time to the end of the frame before, whatever the transport took.
       const go = await this.waitUntil(
-        Math.max(at.wireStart, this.freeAt + settleMs(f, k === 0, this.timing)),
+        Math.max(
+          at.wireStart,
+          Math.max(this.freeAt, this.paceUntil) + settleMs(f, k === 0, this.timing),
+        ),
       );
       if (!go || this.panics !== epoch || this.closed) {
         const reason = this.closed ? CLOSED_REASON : 'Panic dropped this transaction.';
@@ -218,6 +241,8 @@ export class Scheduler {
         return;
       }
       const wireStart = this.clock.now();
+      this.paceUntil =
+        wireStart + ((f.sendTwice ? this.pace.twiceMinMs : this.pace.frameMinMs) ?? 0);
       const sending = this.sink.send(f, verdict.approval);
       this.onStart?.(f, tx.source);
       this.inFlight = sending;
@@ -227,8 +252,11 @@ export class Scheduler {
       const settle = settleMs(f, k === 0, this.timing);
       this.freeAt = end;
       this.record(wireStart - settle, end);
-      const deliverAt = wireStart + FORWARD_FRAME_MS;
-      this.gate.observe({ frame: f, at: deliverAt, source: tx.source, tx: txId }, result);
+      const deliverAt = this.deliveredAt(wireStart);
+      this.gate.observe(
+        { frame: f, at: deliverAt, ...this.earliest(wireStart), source: tx.source, tx: txId },
+        result,
+      );
       this.onFrame?.({ frame: f, source: tx.source, wireStart, deliverAt, end, settle, result });
       results.push(result);
       if (result.kind === 'fault' || result.kind === 'refused') {
@@ -305,10 +333,24 @@ export class Scheduler {
       const end = Math.max(this.clock.now(), wireStart + wireMs(f, this.timing));
       this.freeAt = end;
       this.record(wireStart - settle, end);
-      const deliverAt = wireStart + FORWARD_FRAME_MS;
-      this.gate.observe({ frame: f, at: deliverAt, source: 'panic' }, result);
+      const deliverAt = this.deliveredAt(wireStart);
+      this.gate.observe(
+        { frame: f, at: deliverAt, ...this.earliest(wireStart), source: 'panic' },
+        result,
+      );
       this.onFrame?.({ frame: f, source: 'panic', wireStart, deliverAt, end, settle, result });
     }
+  }
+
+  /** When the gate is told a frame reached the gear. Called once the frame's result is in. */
+  private deliveredAt(wireStart: number): number {
+    const earliest = wireStart + FORWARD_FRAME_MS;
+    return this.observeAtResult ? Math.max(earliest, this.clock.now()) : earliest;
+  }
+
+  /** With a late time for `at`, the earliest the frame can have reached the gear. */
+  private earliest(wireStart: number): { earliest?: number } {
+    return this.observeAtResult ? { earliest: wireStart + FORWARD_FRAME_MS } : {};
   }
 
   private waitFor(t: number): Promise<void> {

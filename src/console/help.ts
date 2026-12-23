@@ -50,7 +50,7 @@ const TOPICS: Readonly<Record<string, readonly string[]>> = {
   ],
   scene: [
     'scene <addr> recall <n>   scene <addr> store <n> [<value>]   scene <addr> remove <n>   scene <addr> list',
-    'Scenes 0 to 15. store keeps the present level, or the one given, and reads it back.',
+    'Scenes 0 to 15. store keeps the present level, or the one given, with the colour that is lit, and reads the level back.',
     'Sends GO TO SCENE, DTR0 with SET SCENE, REMOVE FROM SCENE, or QUERY SCENE LEVEL.',
   ],
   group: [

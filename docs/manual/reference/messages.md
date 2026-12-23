@@ -29,10 +29,10 @@ What the app says when it turns something away, and what to do. The exact words 
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | `may hold a colour that is not activated, so set its colour before its level`                | Colour gear takes its colour first                           | `tc` or `rgb`, then the level                                                                                             |
 | `only in one step`, `set its fade time to 0 first`                                           | A level or colour to colour gear may not fade                | `fade <addr> 0s`, and let it read back                                                                                    |
-| `its fade settings have not all been read back`                                              | A read-back was lost                                         | `scan`, or `fade <addr>` to read them                                                                                     |
+| `its fade settings have not all been read back`                                              | A read-back was lost, or panic dropped it                    | `fade <addr>` to read them, as the refusal says, or `scan`                                                                |
 | `a light change goes to one short address at a time, and only OFF goes to a group or to all` | A change of light to a group or to all                       | Address each tape in turn                                                                                                 |
 | `colour may still be fading`, `is set only while its level is steady`                        | A colour or a level was sent while the other might be moving | Wait about 2 seconds                                                                                                      |
-| `Level lowered so the colour mix stays under the ceiling`                                    | The ceiling counts a colour driver as every channel full     | Nothing. It is the rule, not a fault                                                                                      |
+| `Level lowered to n so the colour mix stays under the ceiling`                               | The ceiling counts a colour driver as every channel full     | Nothing. It is the rule, not a fault. n is the level that went out                                                        |
 | `more than one hard step in 2 s`                                                             | One change of light every 2 seconds to an address            | Wait                                                                                                                      |
 | `fast fade time is not 0`                                                                    | The driver has a fast fade set, which this app never writes  | Another tool, or a RESET. A RESET sends the tape to full output, above the ceiling, for about 0.3 s: cover the tape first |
 | `Hardware: disconnected`, `Hardware: no hasseb`                                              | The server or the hasseb is not there                        | Reconnect in the banner. Check the server's terminal                                                                      |
@@ -42,17 +42,19 @@ What the app says when it turns something away, and what to do. The exact words 
 
 ## From the console
 
-| It says                                                    | Means                                                                                                                        |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `Unknown command`                                          | Not a command of either kind. `help -k <word>` to find one                                                                   |
-| `names commands for more than one device type`             | Put `dt6-` or `dt8-` in front                                                                                                |
-| `needs an address`                                         | Give one, or set a default with `use`                                                                                        |
-| `A script is running`, `A line is still running`           | Ctrl-C stops it                                                                                                              |
-| `cannot be used in a script`                               | The command is for a person at the console                                                                                   |
-| `explain covers commands that send DALI frames themselves` | `explain` does not list what `scan`, `cap`, `panic` and the like send                                                        |
-| `no reply`                                                 | No driver answered. The address may be empty                                                                                 |
-| `framing error`                                            | More than one driver answered at once: a query to a group or to all                                                          |
-| `fault:`                                                   | The transport failed. The frame may or may not have reached the bus, so the app treats what it could have changed as unknown |
+| It says                                                    | Means                                                                                                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Unknown command`                                          | Not a command of either kind. `help -k <word>` to find one                                                                                                         |
+| `names commands for more than one device type`             | Put `dt6-` or `dt8-` in front                                                                                                                                      |
+| `needs an address`                                         | Give one, or set a default with `use`                                                                                                                              |
+| `A script is running`, `A line is still running`           | Ctrl-C stops it                                                                                                                                                    |
+| `cannot be used in a script`                               | The command is for a person at the console                                                                                                                         |
+| `explain covers commands that send DALI frames themselves` | `explain` does not list what `scan`, `cap`, `panic` and the like send                                                                                              |
+| `no reply`                                                 | No driver answered. The address may be empty                                                                                                                       |
+| `A colour may be loaded in the driver and not activated`   | `scene store` reads the colour that is lit, and the driver cannot say it for sure while another colour waits. Send the colour again with `tc` or `rgb`, then store |
+| `A fade is running. Store the scene once it has finished`  | `scene store` hands the lit colour to the driver, which would stop a colour fade. On hardware it also needs the driver's fade at 0: `fade <addr> 0`                |
+| `framing error`                                            | More than one driver answered at once: a query to a group or to all                                                                                                |
+| `fault:`                                                   | The transport failed. The frame may or may not have reached the bus, so the app treats what it could have changed as unknown                                       |
 
 ## From the planner
 

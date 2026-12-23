@@ -39,6 +39,33 @@ describe('scene slots', () => {
     expect(b.engine.snapshot().jobs).toEqual([]);
   });
 
+  it('a write to tape B lit by its colours leaves it on its colours at the next level (Stage 12 DALI review)', async () => {
+    const b = await ready();
+    const side = () => b.sim.unit('B')?.gear.colourAt(b.clock.now()).active;
+    await b.drive(
+      b.engine.request(
+        { kind: 'apply', address: 1, channels: [254, 0, 0, 255, 255, 255], arc: 150 },
+        'ui',
+      ),
+    );
+    await b.clock.advance(5000);
+    expect(side()).toBe('rgbwaf');
+    for (const look of [rose, warm, plain]) {
+      expect(await b.drive(b.engine.sceneWrite(1, 6, look, 'ui'))).toEqual({ ok: true });
+      await b.clock.advance(5000);
+      await b.drive(b.engine.request({ kind: 'level', address: 1, arc: 160 }, 'ui'));
+      await b.clock.advance(5000);
+      expect(side()).toBe('rgbwaf');
+    }
+    // The safety profile written again does the same.
+    await b.drive(b.engine.reapplyProfile('ui'));
+    await b.clock.advance(5000);
+    await b.drive(b.engine.request({ kind: 'level', address: 1, arc: 150 }, 'ui'));
+    await b.clock.advance(5000);
+    expect(side()).toBe('rgbwaf');
+    expect(b.sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(150);
+  });
+
   it('recalls a slot by address, and the stored colour comes with the level', async () => {
     const b = await ready();
     await b.drive(b.engine.sceneWrite(0, 2, warm, 'ui'));
@@ -118,10 +145,8 @@ describe('scene slots', () => {
       ok: false,
       reason: 'This look has RGBWAF channel levels, and the driver does not take them.',
     });
-    expect(await b.drive(b.engine.sceneWrite(1, 0, warm, 'ui'))).toEqual({
-      ok: false,
-      reason: 'This look has a colour temperature, and the driver does not take one.',
-    });
+    // Driver B takes a colour temperature and channel levels both (ADR 0025).
+    expect(await b.drive(b.engine.sceneWrite(1, 0, warm, 'ui'))).toEqual({ ok: true });
     expect(await b.drive(b.engine.sceneWrite(9, 0, warm, 'ui'))).toEqual({
       ok: false,
       reason: 'A9 has not been read yet. Scan first.',

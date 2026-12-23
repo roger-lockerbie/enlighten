@@ -40,7 +40,9 @@ test('colour temperature shows kelvin and mirek, and colour and raw channels rea
   await expect(page.getByTestId('tc-0-feedback')).toContainText('Sent 333 mirek.');
   await expect(page.getByTestId('tape-0').getByTestId('tape-text')).toContainText('3003 K');
 
-  // RGBWAF: the hue and saturation sliders, then a raw channel.
+  // Tape B's colours: the hue and saturation sliders, then a raw channel. Its driver takes whites
+  // or colours, so the panel is switched to the colours first.
+  await page.getByTestId('side-1').getByRole('button', { name: 'Colours' }).click();
   const colour = page.getByTestId('colour-1');
   await colour.getByRole('slider', { name: /Saturation/ }).fill('100');
   await expect(page.getByTestId('colour-1-feedback')).toContainText('Sent channels 254 0 0', {
@@ -93,7 +95,8 @@ test('Commit sends nothing until Apply, then sends colour and level together', a
   await enter(page, 'level-0-right', '160');
   await page.getByTestId('level-0').getByRole('slider', { name: 'Level' }).press('Enter');
   await expect(page.getByTestId('tape-0').getByTestId('tape-text')).toContainText('7.7%');
-  // RGBWAF in Commit: the channels and the level go together on Apply.
+  // Colours in Commit: the channels and the level go together on Apply.
+  await page.getByTestId('side-1').getByRole('button', { name: 'Colours' }).click();
   const colour = page.getByTestId('colour-1');
   await colour.getByRole('button', { name: 'Raw channels' }).click();
   await colour.getByRole('slider', { name: 'Blue' }).fill('200');

@@ -22,7 +22,7 @@ Three ways to keep a piece of lighting design. All are stored in this browser, t
 | Colour | None, a colour temperature, or RGBWAF channel levels |
 | Fade   | None, or one of the driver's fade values             |
 
-A look is not tied to one driver, but a look with a colour fits only drivers that take that kind of colour: writing a colour temperature look to an RGBWAF driver is refused. The editor's "Take what a driver shows now" copies a driver's level and colour into the look. The slot map says, for each driver, which look is in which of its 16 scene slots.
+A look is not tied to one driver, but a look with a colour fits only drivers that take that kind of colour: writing a channel levels look to a colour temperature driver is refused. A driver that reports both, as tape B's does, takes either. The editor's "Take what a driver shows now" copies a driver's level and colour into the look. The slot map says, for each driver, which look is in which of its 16 scene slots.
 
 | Action               | Does                                                                    | Sends                                                                |
 | -------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------- |
@@ -89,11 +89,11 @@ A run times itself on the app's clock and holds a screen wake lock. A long run d
 
 An effect moves around the level a light is at, so a light that is off is turned away with the reason. Sunrise is the reverse: it starts from off, and a light that is on is turned away.
 
-| Effect                               | Needs                                    |
-| ------------------------------------ | ---------------------------------------- |
-| Colour temperature drift, Warm shift | A driver that takes a colour temperature |
-| Hue drift, Accent tint               | RGBWAF channels                          |
-| Two-tone                             | An even number of drivers                |
+| Effect                               | Needs                                                                                     |
+| ------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Colour temperature drift, Warm shift | A driver that takes a colour temperature                                                  |
+| Hue drift, Accent tint               | RGBWAF channels. On a driver that lights whites or colours, its colours must be lit first |
+| Two-tone                             | An even number of drivers                                                                 |
 
 The ranges are narrow on purpose. They are the ranges inside which the rate guard allows the effect, so a setting the sliders offer is one that runs.
 

@@ -87,8 +87,10 @@
             settings: setup.settings,
           })}
       >
-        <option value="tc">Tc (colour temperature)</option>
-        <option value="rgbwaf">RGBWAF channels</option>
+        <option value="tc">
+          {unit === 'B' ? 'Tc beside three RGB channels (as measured)' : 'Tc (colour temperature)'}
+        </option>
+        <option value="rgbwaf">RGBWAF channels only</option>
       </select>
     </label>
     <button

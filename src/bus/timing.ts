@@ -11,6 +11,13 @@ export interface BusTiming {
   readonly settleLaterMs: number;
   /** Reply window and backward frame, waited out whether or not gear answers. */
   readonly replyMs: number;
+  /**
+   * The least time the transport takes over one frame, when it is slower than the bus. Absent for
+   * the bus alone. Used to predict when later frames of a transaction go out, never to delay one.
+   */
+  readonly frameMinMs?: number;
+  /** The same for a send-twice pair. */
+  readonly twiceMinMs?: number;
 }
 
 /** A 16-bit forward frame: a start bit and 16 bits at 1200 bit/s. */
@@ -27,6 +34,14 @@ export const DEFAULT_TIMING: BusTiming = {
 };
 
 /**
+ * The hasseb USB DALI Master, firmware 2.3, as measured on hardware day (ADR 0026,
+ * docs/research/hasseb.md): its report for a frame came 121 to 173 ms after the write and for a
+ * send-twice pair 294 to 323 ms after, whatever the frame, so the bench carries about 6 frames a
+ * second. These are a little under the least seen, so a prediction is never later than the bench.
+ */
+export const HASSEB_PACE = { frameMinMs: 120, twiceMinMs: 290 } as const;
+
+/**
  * Floors no setting may go below: the priority 2 minimum for a first frame (29.1 ms a command), the
  * priority 1 minimum inside a transaction, and the earliest reply (5.5 ms) with a 7.5 ms backward frame.
  */
@@ -39,6 +54,12 @@ export function withFloors(t: Partial<BusTiming>): BusTiming {
     settleFirstMs: f(v.settleFirstMs, FLOOR_TIMING.settleFirstMs),
     settleLaterMs: f(v.settleLaterMs, FLOOR_TIMING.settleLaterMs),
     replyMs: f(v.replyMs, FLOOR_TIMING.replyMs),
+    ...(v.frameMinMs !== undefined && Number.isFinite(v.frameMinMs)
+      ? { frameMinMs: Math.max(0, v.frameMinMs) }
+      : {}),
+    ...(v.twiceMinMs !== undefined && Number.isFinite(v.twiceMinMs)
+      ? { twiceMinMs: Math.max(0, v.twiceMinMs) }
+      : {}),
   };
 }
 
@@ -47,7 +68,7 @@ export function wireMs(f: Pick<TxFrame, 'sendTwice' | 'expectReply'>, t: BusTimi
   let ms = FORWARD_FRAME_MS;
   if (f.sendTwice) ms += t.settleLaterMs + FORWARD_FRAME_MS;
   if (f.expectReply) ms += t.replyMs;
-  return ms;
+  return Math.max(ms, (f.sendTwice ? t.twiceMinMs : t.frameMinMs) ?? 0);
 }
 
 /**
