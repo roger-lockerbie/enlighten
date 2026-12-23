@@ -1,6 +1,6 @@
 <!--
   The banner line under the top bar (docs/UI.md section 2): states that need an answer. The panic
-  latch with Resume, a lost connection, the can-you-see question, an unverified driver, a stored
+  latch with Resume, a lost connection, tape B in the wrong light type, an unverified driver, a stored
   record set aside, and a saved ceiling above the default waiting to be confirmed.
 -->
 <script lang="ts">
@@ -50,6 +50,14 @@
         {snap.connectionReason ?? ''} Nothing is sent to the simulator in its place.
       </span>
       <button type="button" onclick={() => void app.call({ op: 'reconnect' })}>Reconnect</button>
+    </p>
+  {/if}
+  {#if snap?.tapeB.held && snap.tapeB.state !== 'checking' && snap.connection === 'ready'}
+    <p class="banner warn" role="status" data-testid="tape-b-held">
+      <span>
+        Tape B is left alone: its driver was not found in {snap.tapeB.type}, which the app is set
+        to. See Devices.
+      </span>
     </p>
   {/if}
   {#if unverified.length > 0}

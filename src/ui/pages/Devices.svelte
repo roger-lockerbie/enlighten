@@ -1,5 +1,5 @@
 <!--
-  Devices (docs/UI.md section 1): the inventory and what each driver reports, the safety profile for
+  Devices (docs/UI.md section 1): tape B's light type, the inventory and what each driver reports, the safety profile for
   each address, names, unlocks, commissioning, the simulator's settings, and the hardware check.
 -->
 <script lang="ts">
@@ -11,6 +11,7 @@
   import HardwareCheck from './HardwareCheck.svelte';
   import SimDrivers from './SimDrivers.svelte';
   import SimSettings from './SimSettings.svelte';
+  import TapeB from './TapeB.svelte';
 
   let { app }: { app: AppState } = $props();
 
@@ -55,6 +56,8 @@
   {#if snap === undefined}
     <p class="muted">Starting.</p>
   {:else}
+    <TapeB {app} />
+
     <section class="stack" aria-labelledby="inv-h">
       <h2 id="inv-h">Inventory</h2>
       <p class="muted">
@@ -104,7 +107,11 @@
             <tbody>
               {#each snap.devices as d (d.address)}
                 <tr data-testid={`device-${String(d.address)}`}>
-                  <th scope="row">A{d.address}</th>
+                  <th scope="row">
+                    {d.outputs === undefined
+                      ? `A${String(d.address)}`
+                      : `A${String(d.address)} to A${String(d.outputs.at(-1)?.address)}`}
+                  </th>
                   <td>
                     <input
                       type="text"
@@ -122,7 +129,7 @@
                       kind={d.ceiling}
                     />
                   </td>
-                  <td>{drivenBy(d.facts)}</td>
+                  <td>{drivenBy(d.facts, d.outputs)}</td>
                   <td>{d.facts?.deviceTypes.join(', ') ?? 'not read'}</td>
                   <td>{num(d.facts?.physicalMinimum)}</td>
                   <td>{num(d.facts?.minLevel)}</td>
@@ -133,7 +140,9 @@
                     {num(d.facts?.fadeTime)}, {num(d.facts?.fadeRate)}, {num(d.facts?.extendedFade)}
                   </td>
                   <td>
-                    {#if d.facts?.colour}
+                    {#if d.outputs !== undefined}
+                      by the five levels
+                    {:else if d.facts?.colour}
                       {d.facts.colour.tc ? 'Tc' : ''}{d.facts.colour.channels > 0
                         ? ` ${String(d.facts.colour.channels)} channels`
                         : ''}{d.facts.colour.xy ? ' xy' : ''}

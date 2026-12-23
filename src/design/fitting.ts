@@ -11,7 +11,12 @@ import { arcToFraction, fractionToArcFloor, STEP_RATIO } from '../dali/curve.ts'
 import type { Command } from '../dali/codec.ts';
 import { fadeCommands } from '../dali/sequences.ts';
 import type { Channels, FadeSetting } from '../engine/engine.ts';
-import { DEFAULT_SETTINGS, whiteShares, type OutputOrder } from '../sim/profile.ts';
+import {
+  DEFAULT_OUTPUTS_5C,
+  DEFAULT_SETTINGS,
+  whiteShares,
+  type OutputOrder,
+} from '../sim/profile.ts';
 import type { LookColour } from './look.ts';
 
 /** Five outputs that make one light. */
@@ -69,6 +74,17 @@ export function nearestArc(fraction: number): number {
   if (down >= FULL) return FULL;
   const low = arcToFraction(down);
   return fraction / low > Math.sqrt(STEP_RATIO) ? down + 1 : down;
+}
+
+/**
+ * The highest level a colour can be asked for with its outputs together under the ceiling. White and
+ * colour together add up, so a pastel reaches the ceiling at a lower level than a plain colour. Above
+ * this, every level gives the same light.
+ */
+export function highestArc(colour: LookColour, ceiling: number): number {
+  const sum = sharesOf(DEFAULT_OUTPUTS_5C, colour).reduce<number>((a, b) => a + b, 0);
+  if (sum <= 1) return ceiling;
+  return Math.max(1, fractionToArcFloor(arcToFraction(ceiling) / sum));
 }
 
 /**

@@ -18,6 +18,7 @@
     onmode,
     onchange,
     disabled = false,
+    whites = false,
     testid,
   }: {
     channels: readonly number[];
@@ -27,6 +28,8 @@
     onmode: (m: 'colour' | 'raw') => void;
     onchange: (ch: Channels, live: boolean) => void;
     disabled?: boolean;
+    /** The channels past blue are warm and cool white. */
+    whites?: boolean;
     testid?: string | undefined;
   } = $props();
 
@@ -169,7 +172,7 @@
   <div class="channels">
     {#each mode === 'raw' ? all : extra as i (i)}
       <label class="chan">
-        <span>{channelName(i, assigned?.[i])}</span>
+        <span>{channelName(i, assigned?.[i], whites)}</span>
         <input
           type="range"
           min="0"
@@ -237,7 +240,7 @@
   }
   .chan {
     display: grid;
-    grid-template-columns: 7rem 1fr 3rem;
+    grid-template-columns: 8.5rem 1fr 3rem;
     align-items: center;
     gap: var(--space-2);
   }

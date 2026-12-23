@@ -10,6 +10,7 @@
 import { arcToFraction, percentToArcNearest } from '../dali/curve.ts';
 import { kelvinToMirek } from '../dali/sequences.ts';
 import type { Channels } from '../engine/engine.ts';
+import { highestArc } from './fitting.ts';
 import type { Edit, LookColour } from './look.ts';
 import { planTimed, type Driver, type Plan, type PlanOptions, type TimedStep } from './plan.ts';
 
@@ -238,9 +239,13 @@ const only = (
   return other === undefined ? undefined : `A${String(other.address)} does not take ${what}.`;
 };
 
+/** How high a driver's light goes. A mix of white and colour on tape B in 5C is at the ceiling sooner. */
+const roomFor = (d: Driver, ceiling: number): number =>
+  d.fitting === undefined ? ceiling : highestArc(d.colour, ceiling);
+
 /** Up by `by` and back, or down and back when there is no room above. */
 function wave(d: Driver, by: number, ceiling: number): [number, number] | string {
-  if (d.arc + by <= ceiling) return [d.arc + by, d.arc];
+  if (d.arc + by <= roomFor(d, ceiling)) return [d.arc + by, d.arc];
   if (d.arc - by >= d.minArc) return [d.arc - by, d.arc];
   return `A${String(d.address)} has no room for a depth of ${String(by)} levels between its minimum and the ceiling.`;
 }
@@ -275,7 +280,7 @@ const twoTone: Build = (v, drivers, ceiling) => {
     const down = drivers[i + 1];
     if (up === undefined || down === undefined) break;
     const top = up.arc + by;
-    if (top > ceiling)
+    if (top > roomFor(up, ceiling))
       return bad(
         `A${String(up.address)} has no room to go up by ${String(by)} levels. Set it a little lower first.`,
       );
@@ -310,7 +315,7 @@ const swell: Build = (v, drivers, ceiling) => {
   const steps: TimedStep[] = [];
   for (const d of drivers) {
     const top = d.arc + get(v, 'overshoot');
-    if (top > ceiling)
+    if (top > roomFor(d, ceiling))
       return bad(
         `A${String(d.address)} is too near the ceiling to rise by ${String(get(v, 'overshoot'))} levels.`,
       );
@@ -330,7 +335,7 @@ const notification: Build = (v, drivers, ceiling) => {
   const steps: TimedStep[] = [];
   for (const d of drivers) {
     const top = d.arc + get(v, 'depth');
-    if (top > ceiling)
+    if (top > roomFor(d, ceiling))
       return bad(
         `A${String(d.address)} is too near the ceiling to pulse by ${String(get(v, 'depth'))} levels.`,
       );
@@ -492,7 +497,7 @@ const presence: Build = (v, drivers, ceiling) => {
   const steps: TimedStep[] = [];
   for (const [i, d] of drivers.entries()) {
     const top = d.arc + get(v, 'boost');
-    if (top > ceiling)
+    if (top > roomFor(d, ceiling))
       return bad(
         `A${String(d.address)} is too near the ceiling to brighten by ${String(get(v, 'boost'))} levels.`,
       );
@@ -576,7 +581,8 @@ export function planEffect(
   for (const n of def.targets) {
     const d = drivers.find((x) => x.address === n);
     if (d === undefined) notes.add(`No driver at A${String(n)}, so it is left out.`);
-    else aimed.push(d);
+    // A mix held at the ceiling is lower than it was asked for, and an effect moves from what shows.
+    else aimed.push({ ...d, arc: Math.min(d.arc, roomFor(d, ceiling)) });
   }
   if (aimed.length === 0) return bad('None of the drivers chosen is there.');
   const built = BUILD[def.type](def.params, aimed, ceiling);

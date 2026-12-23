@@ -49,8 +49,15 @@ export function driveText(d: DriveMode | undefined): string {
   }
 }
 
-/** How a driver is driven, from what it reports. Gear with Tc and channels both takes either. */
-export function drivenBy(facts: Parameters<typeof takes>[0] | undefined): string {
+/**
+ * How a driver is driven, from what it reports. Gear with Tc and channels both takes either. Tape B in
+ * 5C is several outputs driven as one light.
+ */
+export function drivenBy(
+  facts: Parameters<typeof takes>[0] | undefined,
+  outputs: readonly unknown[] = [],
+): string {
+  if (outputs.length > 0) return `${String(outputs.length)} plain dimmers, as one light`;
   if (facts?.drive === 'tc' && takes(facts, 'rgbwaf'))
     return 'Colour temperature or RGBWAF channels';
   return driveText(facts?.drive);
@@ -102,7 +109,10 @@ export function duration(ms: number): string {
 }
 
 /** The name of one RGBWAF channel from its assigned colour, or its letter when none is reported. */
-export function channelName(i: number, code: number | undefined): string {
+export function channelName(i: number, code: number | undefined, whites = false): string {
+  // On tape B, and in a design, the fourth and fifth channels are the two whites (ADR 0029).
+  if (whites && i === 3) return 'Warm white (W)';
+  if (whites && i === 4) return 'Cool white (A)';
   const fallback =
     ['Red', 'Green', 'Blue', 'White', 'Amber', 'Free colour'][i] ?? `Channel ${String(i)}`;
   if (code === undefined || code === 255 || code === 0) return fallback;

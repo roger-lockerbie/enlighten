@@ -1814,8 +1814,8 @@ export class Engine {
       this.setFeedback(
         key,
         this.clock.now(),
-        'sent',
-        b.light.arc > 0 ? 'It is there already.' : 'Kept for when the light is on.',
+        b.note === undefined ? 'sent' : 'clamped',
+        b.note ?? (b.light.arc > 0 ? 'It is there already.' : 'Kept for when the light is on.'),
       );
       return { ok: true };
     }

@@ -184,7 +184,10 @@ export class ConsoleState {
       history: this.historyLines,
       complete: (b, c) =>
         complete(b, c, {
-          addresses: (this.app.snap?.devices ?? []).map((d) => d.address),
+          // Tape B's outputs in 5C still answer to their own addresses here.
+          addresses: (this.app.snap?.devices ?? []).flatMap((d) =>
+            (d.outputs ?? [d]).map((o) => o.address),
+          ),
           aliases: this.aliases().map(([n]) => n),
           scripts: this.scriptNames(),
         }),

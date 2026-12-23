@@ -5,7 +5,6 @@
   ones included.
 -->
 <script lang="ts">
-  import { withFloors } from '../../bus/timing.ts';
   import {
     defaultParams,
     EFFECTS,
@@ -20,7 +19,7 @@
   import { driversFrom } from '../../engine/drivers.ts';
   import type { RunDef } from '../../engine/engine.ts';
   import NumberField from '../components/NumberField.svelte';
-  import { designOf } from '../design.svelte.ts';
+  import { designOf, paceOf } from '../design.svelte.ts';
   import PlanPreview from '../design/PlanPreview.svelte';
   import RunBar from '../design/RunBar.svelte';
   import BenchPreview from '../playground/BenchPreview.svelte';
@@ -35,7 +34,7 @@
   // As text first, so the plan is made again only when something about the drivers changes.
   const driversText = $derived(JSON.stringify(driversFrom(snap?.devices ?? [], snap?.light ?? [])));
   const drivers = $derived(JSON.parse(driversText) as Driver[]);
-  const timing = withFloors({});
+  const timing = $derived(paceOf(app));
 
   let type = $state<EffectId>('breathe');
   let params = $state<Record<string, number>>(defaultParams('breathe'));
@@ -205,12 +204,14 @@
           <p>
             {(cost.busShare * 100).toFixed(1)}% of the bus{made.value.periodMs === undefined
               ? ' while it runs'
-              : ''}.
+              : ''}, {snap.target === 'simulator'
+              ? 'at the pace of DALI itself'
+              : 'at the pace the hasseb was measured at'}.
           </p>
           <meter
             min="0"
             max="1"
-            value={cost.busShare}
+            value={Math.min(1, cost.busShare)}
             aria-label="Share of the bus this effect uses"
           ></meter>
           <ul class="small">
@@ -222,7 +223,7 @@
           </ul>
         </div>
         <h3>Preview</h3>
-        <PlanPreview plan={made.value} {auto} />
+        <PlanPreview plan={made.value} {auto} {timing} />
       {/if}
       <RunBar {app} def={run} {plan} name={def.name} />
     </section>

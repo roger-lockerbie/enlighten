@@ -16,6 +16,7 @@ import type { Channels, FadeSetting } from '../engine/engine.ts';
 import {
   colourBetween,
   fittingFade,
+  highestArc,
   levelCommands,
   levelsFor,
   MIDPOINT_FROM_MS,
@@ -245,7 +246,7 @@ export function planTimed(
     drivers.map((d) => [
       d.address,
       {
-        arc: d.arc,
+        arc: d.fitting === undefined ? d.arc : Math.min(d.arc, highestArc(d.colour, ceiling)),
         colour: d.colour,
         fade: undefined,
         ...(d.fitting === undefined
@@ -494,23 +495,29 @@ export function planFramesOf(
 }
 
 /**
- * Frames a second each address is sent over a plan, and the share of the bus the plan uses. Above 1
- * the plan needs more frames than the bus carries in its time, so its changes run late.
+ * Frames a second each address is sent over a plan, the share of the bus the plan uses, and the longest
+ * a change waits for the ones before it. A share above 1 means the plan needs more frames than the
+ * bus carries in its time, so its changes run late.
  */
 export function planCost(
   plan: Plan,
   auto: (address: number) => boolean,
   timing: BusTiming,
-): { perAddress: Map<number, number>; busShare: number } {
+): { perAddress: Map<number, number>; busShare: number; lagMs: number } {
   const span = Math.max(1, plan.periodMs ?? plan.endMs);
   const perAddress = new Map<number, number>();
   let busy = 0;
+  let free = 0;
+  let lagMs = 0;
   for (const row of plan.rows) {
     const frames = framesForAll(rowCommands(row, auto(row.address)));
     const times = planFrames(frames, 0, timing);
-    busy += times.at(-1)?.end ?? 0;
+    const takes = times.at(-1)?.end ?? 0;
+    busy += takes;
+    lagMs = Math.max(lagMs, free - row.atMs);
+    free = Math.max(free, row.atMs) + takes;
     perAddress.set(row.address, (perAddress.get(row.address) ?? 0) + frames.length);
   }
   for (const [a, n] of perAddress) perAddress.set(a, (n * 1000) / span);
-  return { perAddress, busShare: busy / span };
+  return { perAddress, busShare: busy / span, lagMs };
 }

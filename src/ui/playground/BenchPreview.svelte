@@ -18,7 +18,10 @@
   function describe(l: LightView): string {
     if (l.target <= 0 && l.level <= 0) return 'off';
     const level = `${percent(Math.round(l.level))}%`;
-    const tc = l.labels.some((t) => t === 'WW' || t === 'CW') && !l.labels.includes('R');
+    const tc =
+      l.colourType === undefined
+        ? l.labels.some((t) => t === 'WW' || t === 'CW') && !l.labels.includes('R')
+        : l.colourType === 'tc';
     const colour = tc
       ? `${String(Math.round(mirekToKelvin(l.mirek)))} K`
       : `channels ${l.channels.slice(0, l.labels.filter((t) => t !== 'unused').length).join(' ')}`;

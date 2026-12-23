@@ -15,7 +15,7 @@
   import type { RunDef } from '../../engine/engine.ts';
   import NumberField from '../components/NumberField.svelte';
   import Toggle from '../components/Toggle.svelte';
-  import { designOf } from '../design.svelte.ts';
+  import { designOf, paceOf } from '../design.svelte.ts';
   import LookFields from '../design/LookFields.svelte';
   import PlanPreview from '../design/PlanPreview.svelte';
   import RunBar from '../design/RunBar.svelte';
@@ -348,6 +348,7 @@
                   arc={s.arc}
                   colour={s.colour}
                   {ceiling}
+                  oneSide={app.prefs.tapeB.lightType === 'C5'}
                   onchange={(a: number, c: LookColour) => {
                     change(i, { arc: a, colour: c });
                   }}
@@ -383,7 +384,7 @@
         {:else if !made.ok}
           <p class="warn-text" data-testid="plan-problem">{made.reason}</p>
         {:else}
-          <PlanPreview plan={made.value} {auto} />
+          <PlanPreview plan={made.value} {auto} timing={paceOf(app)} />
         {/if}
         <RunBar {app} {def} {plan} name={current.name === '' ? 'Untitled' : current.name} />
       </section>

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TIMING,
   FLOOR_TIMING,
+  HASSEB_MEAN,
   HASSEB_PACE,
   frameMs,
   planFrames,
@@ -93,6 +94,12 @@ describe("a transport's own pace (ADR 0026)", () => {
   it('is under what the hasseb was measured at, so a prediction is never late', () => {
     expect(HASSEB_PACE.frameMinMs).toBeLessThan(121);
     expect(HASSEB_PACE.twiceMinMs).toBeLessThan(294);
+  });
+  it('prices a plan at the mean the hasseb was measured at: 160 ms a frame, 320 ms a pair', () => {
+    const mean = withFloors(HASSEB_MEAN);
+    expect(Math.abs(frameMs(plain, true, mean) - 160)).toBeLessThan(5);
+    expect(Math.abs(frameMs(plain, false, mean) - 160)).toBeLessThan(5);
+    expect(Math.abs(frameMs(twice, false, mean) - 320)).toBeLessThan(5);
   });
   it('spaces later frames of a plan and leaves the first where it was', () => {
     const at = planFrames([plain, plain, twice], 0, paced);

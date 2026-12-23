@@ -13,6 +13,8 @@
 
   const device = $derived(app.snap?.devices.find((d) => d.address === app.selected));
   const f = $derived(device?.facts);
+  /** Tape B in 5C has no assigned colours: the app decides what each output lights. */
+  const five = $derived(device?.outputs !== undefined);
   let message = $state('');
 
   /** Group membership is a 16-bit mask, one bit a group. */
@@ -58,7 +60,7 @@
     </div>
     <dl data-testid="inspector-values">
       <dt>Driven by</dt>
-      <dd>{drivenBy(f)}</dd>
+      <dd>{drivenBy(f, device.outputs)}</dd>
       <dt>Actual level</dt>
       <dd>{num(f?.level)}</dd>
       <dt>MAX LEVEL</dt>
@@ -85,7 +87,7 @@
         <dt>Tc limits</dt>
         <dd>{kelvin(f.tcLimits.warmest)} to {kelvin(f.tcLimits.coolest)}</dd>
       {/if}
-      {#if f?.colour !== undefined && f.colour.channels > 0}
+      {#if f?.colour !== undefined && f.colour.channels > 0 && !five}
         <dt>Assigned colours</dt>
         <dd>{assignedText(f.assigned)}</dd>
       {/if}

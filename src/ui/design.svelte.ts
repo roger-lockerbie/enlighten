@@ -2,9 +2,15 @@
  * The page's copy of the stored design (looks and the slot map), shared by the Looks, Sequences and
  * Effects pages. It loads once, on the first of those pages opened, and saves shortly after a change.
  */
+import { HASSEB_MEAN, withFloors, type BusTiming } from '../bus/timing.ts';
 import type { Library } from '../design/look.ts';
 import { defaultDesign, parseDesign, type Design } from '../design/stored.ts';
 import type { AppState } from './state.svelte.ts';
+
+/** The pace a plan is priced at: the hasseb's as measured when it is in use, or the bare bus. */
+export function paceOf(app: AppState): BusTiming {
+  return withFloors(app.snap === undefined || app.snap.target === 'simulator' ? {} : HASSEB_MEAN);
+}
 
 export class DesignState {
   value = $state<Design>(defaultDesign());

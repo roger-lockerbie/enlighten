@@ -6,6 +6,7 @@ import {
   colourBetween,
   FIRST_COLOUR,
   fittingFade,
+  highestArc,
   levelCommands,
   levelsFor,
   lightFrom,
@@ -78,6 +79,23 @@ describe('the levels of five outputs', () => {
     expect(levelsFor(order, { arc: 200, colour: mix(254, 0, 0, 0, 0, 0) }, 200).lowered).toBe(
       false,
     );
+  });
+
+  it('says the highest level a mix fits under the ceiling at', () => {
+    expect(highestArc(tc(300), 220)).toBe(220);
+    expect(highestArc(mix(254, 0, 0, 0, 0, 0), 220)).toBe(220);
+    expect(highestArc({ kind: 'none' }, 220)).toBe(220);
+    for (const colour of [
+      mix(254, 0, 0, 254, 0, 0),
+      mix(20, 24, 254, 222, 32, 0),
+      mix(254, 254, 254, 254, 254, 0),
+    ])
+      for (const ceiling of [1, 100, 220, 254]) {
+        const top = highestArc(colour, ceiling);
+        expect(top).toBeLessThanOrEqual(ceiling);
+        if (top > 1) expect(levelsFor(order, { arc: top, colour }, ceiling).lowered).toBe(false);
+        expect(levelsFor(order, { arc: top + 1, colour }, ceiling).lowered).toBe(true);
+      }
   });
 
   it('is dark at 0, and lit at the lowest level', () => {
