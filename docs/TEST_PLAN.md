@@ -315,6 +315,19 @@ Faults: what happens when something is lost?
 - [ ] 1,000 presence queries and 1,000 level queries to a driver that is there: count the lost replies and framing errors. The scan's three tries have no evidence behind them yet.
 - [ ] In Both, force a divergence during a level fade so the engine rescans on its own, and check the holding rules still refuse the next change (S8b-R3-2, S8b-R4-3).
 
+### Part 9: left over from the second bench session (2026-12-23)
+
+Short, and best run with the server started as `pnpm server --trace`, so every frame is on record.
+
+- [ ] Write a look with a colour temperature to a slot from the Looks page, move the tape to another colour, and recall the slot. If the colour does not come back, the trace shows what the page sent (S12-G5, HW-09).
+- [ ] The same store by hand, with and without a colour load of "no change" after SET SCENE, to see whether that last load is what loses the colour.
+- [ ] `scene 0 store 3` from the console with a colour lit, another colour, then `scene 0 recall 3`: the colour comes back, and nothing moves at the store (S12-G4). The same on tape B lit by its colours.
+- [ ] Load a temporary colour, send SET SCENE, then a level: whether the level brings the colour in tells whether SET SCENE clears the temporary colour (S12-G7).
+- [ ] Repeat the store by hand ten times and count the hand-overs that do not take (S12-G6).
+- [ ] Stop the server with Ctrl-C and read what the terminal prints: no segmentation fault (S12-G10).
+- [ ] Power driver B with the tape lit before the app connects, or change its light type: the tape goes dark when the app reaches 2/2 verified (S12-G11).
+- [ ] Mix a colour in 5C, if 5C is to be supported: five levels in turn, and the same as a scene on all five addresses (`docs/HARDWARE_LIMITS.md`).
+
 What follows from the answers:
 
 - [ ] Every answer that differs from the simulator's profile is fixed in the profile, with the source, and the simulator's tests are run again.

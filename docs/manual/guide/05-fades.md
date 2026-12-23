@@ -68,7 +68,7 @@ If you move a level back and forth quickly with no fade, the app starts to hold 
 A driver can fade for 16 minutes by itself. A night-time rise, a slow wind-down in the evening, a sunrise: each can be one or two commands, after which the driver does the work. If the computer sleeps or the browser tab is suspended mid-fade, the light keeps moving.
 
 > [!WARNING] Untried on hardware (HW-08)
-> How the DA5-L fades has not been observed: whether a fade up from off jumps to the minimum first, what a new command does to a fade that is running, and how long each setting takes on the bench. The simulator has a setting for each. Until they are seen on the bench, the app does not rely on fades on hardware at all.
+> The DA5-L's fades were measured on 2026-12-23 with a script that goes round the app. A level fade and a colour temperature fade take the time set (4 and 16 seconds were tried). A fade up from off starts with a visible first step, and a fade down to off is steppy as it ends. A new level during a fade turns it round and takes a fresh fade time. OFF during a fade is dark at once. A change between tape B's whites and its colours is always a jump, whatever fade is set. The other fade times, and DAPC sequences, have not been tried. The app still does not rely on fades on hardware: that rule is relaxed in a later change.
 
 ## What to keep from this chapter
 

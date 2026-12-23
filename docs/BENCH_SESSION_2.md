@@ -18,7 +18,7 @@ Every command line in parts 1 to 7 was rehearsed against a stand-in for the hass
 | Driver A's display shows light type C2 and address 00. Driver B: C5 and 01 | Everything below assumes it                                                                |
 | The hasseb is plugged in, with its bus power on                            | Three lit LEDs, one of them flashing, as last time                                         |
 | You can reach the server's terminal, the bus power and the 24 V supply     | Ctrl-C in the terminal turns the lights off. The supply is the stop that needs no software |
-| The room can be made dim for part 3                                        | Part 3 compares very low levels by eye                                                     |
+| The room can be made dim for part 3                                        | Part 3 compares the lowest levels by eye                                                   |
 
 The three stops, at any time: the red **Panic** button, **Escape twice**, or **Ctrl-C** in the server's terminal.
 

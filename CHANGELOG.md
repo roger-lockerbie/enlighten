@@ -12,6 +12,12 @@ The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both 
 
 ### Fixed
 
+- The simulated DA5-L follows the second bench session. Its lowest level is arc 1 (0.1%), not 85. A colour load of "no change" with ACTIVATE takes driver B to the side that was loaded, and a lost bus takes a lit colour to the whites. A saved workspace that set none of these picks up the new defaults.
+- `scene store` in the console keeps the colour that is lit, not only the level. It reads the colour and hands it to the driver before the store, which is how the DA5-L keeps a colour in a scene.
+- A driver found lit when the app first connects on hardware is switched off once it is verified. A scan asked for later leaves the lights alone.
+- With a real hasseb the server no longer ends with a segmentation fault on Ctrl-C. Untried on hardware: the fix skips Python's exit after the stop is done.
+- The property tests send colour loads of "no change" to driver B, and a hardware test shows each one counted as a hard step.
+
 - The hardware server works with the real hasseb, firmware 2.3. It asks for a report on every frame, matches the firmware version reply by its kind, waits 0.4 s for a frame and 0.7 s for a send-twice frame, waits for a send-twice frame's second report, and closes the device before it exits.
 - The safety profile stores "no change" as the failure colour on colour temperature gear. Before, a lost bus kept the level and moved the tape to the driver's own failure colour.
 - `rgb` works on a driver that reports colour temperature and RGBWAF channels both, as the DA5-L does in C5. It was refused.
