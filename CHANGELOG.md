@@ -4,6 +4,34 @@ All notable changes to this project are recorded here. The format follows Keep a
 
 ## Unreleased
 
+Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer slows the lights (ADR 0028 and ADR 0029).
+
+### Added
+
+- **Tape B's light type.** One setting on the Devices page, C5 or 5C, kept in the browser and in a workspace file. Looks, sequences, effects, mounts and names play in both with nothing changed. In 5C the driver's five outputs are driven as one light at address 1.
+- **White and colour together** in 5C, on the Playground and in looks, sequence steps and the console. In C5 the same design shows the nearest colour, and the app says so.
+- **A check of the real driver's light type** on connecting, on a scan and when the setting changes. While the two differ, tape B is left alone apart from OFF, and Devices gives the button steps.
+- In 5C the app says which address lights which colour, keeps the five outputs in group 15, and takes a colour fade of 4 s or longer by way of the colour half way.
+- A place to note the PWM frequency, which DALI can neither read nor set.
+- Effects and Sequences show the bus at the pace of the target in use, how long a change waits, and a warning when a plan needs more frames than the bus carries.
+- `tools/pace_bench.py` and `tools/bench_5c.py`, for bench session 3 (`docs/BENCH_SESSION_3.md`), with a workspace to import.
+- The simulator models the DA5-L in 5C, and the fake hasseb has tape B in either light type.
+
+### Changed
+
+- **The rate guard is one flash limit:** no more than three full flashes a second from any light or the room. The holds, waits, forced steps, fade refusals and the `rate` unlock are gone (the owner's decision, ADR 0028). Fades, sliders and all ten effects run on the real tapes, and commands to a group or to all are allowed.
+- A colour goes out with its level in one transaction. In C5 that is eight frames through the hasseb, about 1.3 s, where it took 4.6 s.
+- Hue drift and accent tint work beside white in 5C. In C5 they are still refused on a driver lit by its whites.
+- Workspace files are version 6 and preferences version 5. Older ones load with tape B in C5.
+
+### Fixed
+
+- A scene of a colour recalled on tape B kept its colour only until the next level. A "no change" colour left waiting in the driver after a slot write or the safety profile brought the other side back. It is cleared now, on both tapes.
+- An address that no longer answers a scan is no longer shown as verified.
+- An empty scene slot no longer makes the app forget the colour that is lit.
+
+## Stage 12, not yet released
+
 The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both tapes. ADR 0025 and ADR 0026 record what was found.
 
 ### Measured

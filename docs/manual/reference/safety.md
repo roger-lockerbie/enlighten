@@ -40,6 +40,7 @@ If the page hangs, the bus worker stops every script, sequence and effect after 
 | A turn               | A change that takes the light the other way by 10% or more of the brighter light                     |
 | Strong red           | Red that is 80% of a light's drive or more. Its coming and going is counted the same way, on its own |
 | Switching off        | Never held                                                                                           |
+| Tape B in 5C         | Its five outputs count as one light, however they are addressed                                      |
 | RESET, when unlocked | One in any 10 seconds                                                                                |
 
 This is the published threshold for flashing light (WCAG 2.3.1), and it is the only rule about how fast light may change. It is the same on every target. With no fade running, a change that comes 170 ms or more after the one before is never held, and small moves that add up to less than 10% are not counted.
@@ -65,7 +66,7 @@ On connect, after commissioning and after any RESET, the app writes a safety pro
 | MIN LEVEL            | Lowered to the physical minimum, only if it is above the ceiling | So MAX LEVEL can be set                                    |
 | Dimming curve        | Checked, not written: it must be the standard curve              | A linear curve would make an arc level mean far more light |
 
-A driver is verified only when every read-back matches. The top bar counts verified drivers, and each driver shows one of three states.
+A driver is verified only when every read-back matches. The top bar counts verified drivers, and each driver shows one of three states. In 5C the profile is written to each of tape B's five addresses. It counts as one driver, and is verified when all five are.
 
 | State    | Meaning                                                                   |
 | -------- | ------------------------------------------------------------------------- |
@@ -80,15 +81,15 @@ An unverified driver accepts DAPC, OFF, queries and DTR writes only. `profile` s
 
 ## Brightness ceiling
 
-|                  |                                                                                                                                           |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Default          | 40%, stored as arc level 220 (39.5%)                                                                                                      |
-| Set as           | Output %, rounded down to an arc level. The control shows both                                                                            |
-| Lowering         | At once. The governor uses it for the next command, MAX LEVEL is rewritten in every verified driver, and any tape above it is turned down |
-| Raising          | You confirm by typing the new value. A script, sequence, effect, switch or imported file cannot raise it                                  |
-| Lowest           | A driver's physical minimum. Lower is refused, with the lowest value that driver can hold                                                 |
-| Colour gear      | The arc level times the sum of the channel levels is held to the ceiling. Only the app can hold this part                                 |
-| A level above it | Sent as the ceiling, and the reply says `clamped`                                                                                         |
+|                  |                                                                                                                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Default          | 40%, stored as arc level 220 (39.5%)                                                                                                                                                                               |
+| Set as           | Output %, rounded down to an arc level. The control shows both                                                                                                                                                     |
+| Lowering         | At once. The governor uses it for the next command, MAX LEVEL is rewritten in every verified driver, and any tape above it is turned down                                                                          |
+| Raising          | You confirm by typing the new value. A script, sequence, effect, switch or imported file cannot raise it                                                                                                           |
+| Lowest           | A driver's physical minimum. Lower is refused, with the lowest value that driver can hold                                                                                                                          |
+| Colour gear      | The arc level times the sum of the channel levels is held to the ceiling. Only the app can hold this part. In 5C the levels of tape B's five outputs are added up in the same way, and a mix is lowered as a whole |
+| A level above it | Sent as the ceiling, and the reply says `clamped`                                                                                                                                                                  |
 
 Open it from the Ceiling button in the top bar, or use `cap` in the console: `cap` shows it, `cap 30%` or `cap 200` sets it.
 
@@ -109,11 +110,12 @@ An unlock lasts until the page reloads or you lock it. You type its name to conf
 
 The Hardware and Both targets hold to the same rules as the simulator. Fades, colours, groups, broadcast, live sliders and several drivers at once all work there. What differs:
 
-| What                                     | Effect                                                                                                                                                                                                                                                                                                                      |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The ceiling on colour gear               | A driver lit by its colours counts as every channel full until the app has set its colour, so its level is held to about a third of the ceiling with three channels. Setting a colour ends that. A scan, a fault, a RESET or a new address brings it back. A driver that says it is lit by its whites has the whole ceiling |
-| A scene the app did not store since then | Counts the same way, and is refused if its level could be above the ceiling at the brightest mix                                                                                                                                                                                                                            |
-| Gear the scan could not read             | Counts as changing with every command that reaches it, for the flash limit                                                                                                                                                                                                                                                  |
-| Speed                                    | The hasseb carries about 6 frames a second                                                                                                                                                                                                                                                                                  |
+| What                                     | Effect                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The ceiling on colour gear               | A driver lit by its colours counts as every channel full until the app has set its colour, so its level is held to about a third of the ceiling with three channels. This is tape B in C5: in 5C each output's level can be read, so it does not arise. Setting a colour ends that. A scan, a fault, a RESET or a new address brings it back. A driver that says it is lit by its whites has the whole ceiling |
+| A scene the app did not store since then | Counts the same way, and is refused if its level could be above the ceiling at the brightest mix                                                                                                                                                                                                                                                                                                               |
+| Tape B in the other light type           | While its driver is not in the light type the app is set to, nothing but OFF is sent to it. [Hardware](hardware.md#tape-bs-light-type) has the check                                                                                                                                                                                                                                                           |
+| Gear the scan could not read             | Counts as changing with every command that reaches it, for the flash limit                                                                                                                                                                                                                                                                                                                                     |
+| Speed                                    | The hasseb carries about 6 frames a second                                                                                                                                                                                                                                                                                                                                                                     |
 
 `help hardware` prints a short form of this in the console.

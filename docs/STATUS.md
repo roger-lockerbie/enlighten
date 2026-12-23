@@ -4,7 +4,7 @@
 
 Stages 0 to 11 are merged. The repo is public under Apache-2.0, and v0.1.0 was released on 2026-11-26 from `8d66815`, with the owner's yes to the licence, the public switch and the tag. Between stages, the console gained help for every DALI command and `explain` (ADR 0023), merged as PR 25 on 2026-11-26. Version 0.2.0 carries it, tagged at the owner's request. Stage 11b (user documentation, ADR 0024) is PR 27, and version 0.3.0 carries it, tagged at the owner's request on 2026-11-27.
 
-Stage 12 (hardware day) is merged as PR 47 (2026-12-24), after two bench sessions on 2026-12-22 and 2026-12-23. Stage 12b is next and not started: tape B as C5 or 5C, chosen in the app (`docs/STAGES.md`). See "Next" at the end.
+Stage 12 (hardware day) is merged as PR 47 (2026-12-24), after two bench sessions on 2026-12-22 and 2026-12-23. Stage 12b is built on the branch `stage-12b-light-type`: tape B as C5 or 5C, chosen in the app. It is done when the owner has run `docs/BENCH_SESSION_3.md` and the answers to its two questions are recorded. See "Stage 12b" below and "Next" at the end.
 
 ## Done in Stage 0
 
@@ -524,6 +524,26 @@ Left open, for the owner:
 
 Still to do in this stage: `pnpm e2e` (the owner's server holds its port), a second bench session (the two `expert` steps, which white is which on tape A, parts 5, 7 and 8, the failure colour on driver B with RGB active, whether a store clears the temporary colour, the exit crash, the fast path with no reports), the walk of the ledger, and the stage close.
 
+## Stage 12b (tape B as C5 or 5C), built, waiting for the bench
+
+Branch `stage-12b-light-type`, on Opus, planned in plan mode and approved by the owner on 2026-12-24.
+
+**The guard.** The owner decided that the guard must not cost lighting performance. The rate guard is replaced by one flash limit: three full flashes a second for each light and for the room (ADR 0028, `src/safety/rate/flash.ts`). The holds, waits, forced steps, fade refusals and the `rate` unlock are gone.
+
+**Tape B as one light (ADR 0029).**
+
+- One setting on Devices, C5 or 5C, with the output order and a note of the PWM frequency. In preferences version 5 and workspace version 6.
+- `src/design/fitting.ts` turns a level and a colour into five levels and back. `src/engine/five.ts` folds the five outputs into one light at address 1.
+- `src/engine/tape-b.ts` asks the real driver which light type it is in, and holds tape B until it matches the setting.
+- In 5C a look can light white and colour together. In C5 the same look shows the nearest colour, with a note.
+- Group 15 is the five outputs. Slots hold five levels, which are read back.
+
+**What was found on the way.** Tape B's driver reports each output's place in memory bank 0, location 0x1A. A "no change" colour left waiting in a driver explains a stored look that loses its colour, and is a likely cause of S12-G5.
+
+**Faster sending** waits on `tools/pace_bench.py` (bench session 3, part 1). The server waits for the hasseb's report on every frame, which gives about 6.3 frames a second. 174 of 175 frames sent without a report arrived on 2026-12-22, and many in a row have not been tried. If the test passes, a colour in 5C could take about 0.2 s in place of 0.8 s. If it does not, sending stays as it is.
+
+**Not done until the bench has been used:** the output order, one group command on five outputs, how a colour change and a pastel look in 5C, and the two answers for the client (HW-10, HW-12 to HW-16).
+
 ## Tests known to fail now and then in CI
 
 None of these has shown a fault in the app. Each failed once or twice on a CI runner, passed on a rerun with nothing changed, and passes locally.
@@ -540,7 +560,7 @@ Limits that come from the bench hardware itself are kept in `docs/HARDWARE_LIMIT
 
 - **The second bench session of Stage 12 is done (2026-12-23).** Every part of `docs/BENCH_SESSION_2.md` was run. The measurements are in `docs/research/da5-l.md` and `docs/research/hasseb.md`, the limits for the house review in `docs/HARDWARE_LIMITS.md`, and what the session showed to be wrong in the app, the simulator and the tools in `docs/SECURITY_FINDINGS.md` as S12-G1 to G13. Passed: a lost bus on whites, both sides of tape B, Both mode with no divergence, Panic, and all 12 fade measurements. Found: a masked colour load switches tape B's side, a scene keeps a colour only when it is handed over, fades run as the standard says, the drivers dim below 1%, and the units offer 5C. The work that followed is done for G1 to G4, G9, G10 and G11. Still open: why a look written from the Looks page lost its colour (G5), one lost colour hand-over (G6), allowing fades on hardware (G8, after Stage 12 with S12-E8), and storing a tape's real colour range (G13, the owner's decision). `docs/TEST_PLAN.md` part 9 is the short list for the next time the bench is on. The security and DALI reviews of this work found no way past the rate guard. What they did find is S12-H1 to H12 in `docs/SECURITY_FINDINGS.md`: eight fixed, one accepted, and four left open with reasons.
 - **Stage 12 is closed and merged** as PR 47 on 2026-12-24, with driver B as C5.
-- **Decided by the owner on 2026-12-23:** the simulator takes the drivers' measured values after the second bench session (S12-E10), a stored power-on colour above the ceiling is accepted for this stage and fixed after it (S12-E5), and the Playground's side choice on hardware waits for the stage that relaxes the hardware rules (S12-E8). Still open: whether the `rate` unlock gets a control for the swing limit.
+- **Decided by the owner on 2026-12-23:** the simulator takes the drivers' measured values after the second bench session (S12-E10), a stored power-on colour above the ceiling is accepted for this stage and fixed after it (S12-E5), and the Playground's side choice on hardware waits for the stage that relaxes the hardware rules (S12-E8). The `rate` unlock is gone (ADR 0028).
 - **Older, still open:** the owner's decisions on S9-P1 and S9-T1, the hidden-tab check by hand, and the flaky mounts test above.
-- **Next is Stage 12b** (added by the owner on 2026-12-24, on the newest Opus, in plan mode): a setting that switches tape B between C5 and 5C, with the engine sending the right commands for each so looks and effects need no change. The bench is there to find out whether DALI colour tape can do simple effects and which light type gives the better colours, and this stage makes that comparison possible. The light type and the PWM frequency are set on the driver's buttons, not over DALI. The light type can be read from a scan, so the app can tell the user when the driver and the setting differ. The branch `stage-12b-light-type` holds the plan so far. Build the stage on it.
+- **Next is bench session 3** (`docs/BENCH_SESSION_3.md`), run by the owner. It starts with ten minutes that settle whether frames can be sent faster. Then record the measurements, the two answers and any change of the output order, and build the faster sending if it passed.
 - **After Stage 12b:** the bench computer stage: a Raspberry Pi on the bench reached over the LAN by HTTPS, with the ENTTEC OCTO behind it. That stage replaces the loopback and SSH parts of ADR 0003 and drops WebHID, each with an ADR.

@@ -51,9 +51,11 @@ A mount is a tape in a place. Up to six. Select one in the list to change it in 
 | Opening height and depth, setback, lit width, LED to cover | The profile's dimensions, in mm                                                                     |
 | Start, Length                                              | Where the tape runs along the hall                                                                  |
 | Voltage drop at the far end                                | A percentage                                                                                        |
-| DALI address                                               | The driver the mount follows                                                                        |
+| DALI address                                               | The driver the mount follows. Tape B is address 1 in both of its light types                        |
 
 Each default says where it came from: a maker's drawing, or "assumed". A mount on an address with no driver draws unlit and says so. On Hardware and Both, a mount on a driver that exists in the simulator only says "simulated only".
+
+With tape B in 5C, a mount on address 1 shows its white and its colour together, as the driver lights them. In C5 it shows one or the other. Addresses 2 to 5 are then outputs of the same driver and not lights of their own, so a mount on one of them draws unlit.
 
 Presets replace the mounts and keep the hallway: skirting slot, mid-wall channel, high reveal up, high reveal down, both sides mirrored.
 

@@ -16,18 +16,18 @@ Wireframes are in `docs/wireframes/`. They show layout and content, not final st
 
 One window, no routes that need a server. Ten pages in a rail on the left:
 
-| Page        | Purpose                                                                                                        | Stage |
-| ----------- | -------------------------------------------------------------------------------------------------------------- | ----- |
-| Playground  | Drive one device or group with sliders and pickers. The bench preview sits below                               | 5     |
-| Looks       | The library of named looks, and each driver's 16 scene slots                                                   | 9     |
-| Sequences   | Build, preview and run timed plans. Night presets                                                              | 9     |
-| Effects     | Built-in effects with their parameters and bus cost                                                            | 9     |
-| Visualiser  | The hallway, mounts, cameras and the A/B view                                                                  | 7, 8  |
-| Switches    | Virtual plates and their mappings                                                                              | 10    |
-| Devices     | Inventory, the safety profile for each address, simulator profile settings, commissioning, the hardware check  | 4, 5  |
-| Bus monitor | Every frame, decoded, with timing, source and verdict. The divergence log                                      | 5     |
-| Settings    | Preferences, workspace export and import, key legend                                                           | 5     |
-| Scripts     | Built-in and stored scripts, an editor that shows parse errors by line, import, export, and Run in the console | 6     |
+| Page        | Purpose                                                                                                                            | Stage |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Playground  | Drive one device or group with sliders and pickers. The bench preview sits below                                                   | 5     |
+| Looks       | The library of named looks, and each driver's 16 scene slots                                                                       | 9     |
+| Sequences   | Build, preview and run timed plans. Night presets                                                                                  | 9     |
+| Effects     | Built-in effects with their parameters and bus cost                                                                                | 9     |
+| Visualiser  | The hallway, mounts, cameras and the A/B view                                                                                      | 7, 8  |
+| Switches    | Virtual plates and their mappings                                                                                                  | 10    |
+| Devices     | Tape B's light type, inventory, the safety profile for each address, simulator profile settings, commissioning, the hardware check | 4, 5  |
+| Bus monitor | Every frame, decoded, with timing, source and verdict. The divergence log                                                          | 5     |
+| Settings    | Preferences, workspace export and import, key legend                                                                               | 5     |
+| Scripts     | Built-in and stored scripts, an editor that shows parse errors by line, import, export, and Run in the console                     | 6     |
 
 Pages that a stage has not built yet are not shown. Stage 5 built Playground, Devices, Bus monitor and Settings, in that order in the rail, so Alt-1 to Alt-4 reach them. Stage 6 added Scripts fifth, reached with Alt-5 (ADR 0014). Stage 7 added the Visualiser sixth, reached with Alt-6 (ADR 0017). Stage 9 added Looks, Sequences and Effects seventh to ninth, reached with Alt-7 to Alt-9 (ADR 0020). That fills Alt-1 to Alt-9. Stage 10 added Switches tenth, reached with Alt-0 (ADR 0021). Its mapping editor sits in the page under each plate, not in the inspector. Devices, the Visualiser and the three Stage 9 pages load when one of them is first opened. The Playground drives one address per panel: a group as the target is not built yet (ADR 0013). The controls work the same on every target (ADR 0028): fades, a moving slider on a colour driver, and a colour with its level in one transaction. The governor holds a change back only for the flash limit, and the control then says "Waiting" with the reason.
 
@@ -35,11 +35,25 @@ Pages that a stage has not built yet are not shown. Stage 5 built Playground, De
 
 No wireframes were drawn for these pages. They are built from the playground's controls and the design system, and are described here as built (ADR 0020).
 
-- **Looks** has the library as a table, an editor for one look (name, the level slider, a choice of no colour, a colour temperature or RGBWAF channels, an optional fade, and buttons that take what a driver shows now), and the slots of one driver at a time. Each of the 16 rows shows the look the map has there, a chip (verified, mismatch or pending) with a line of text, "assumed" beside a stored colour, a choice of look with Write, and Recall and Empty. A look the driver cannot take is greyed in the choice. Below is a row that recalls one slot on every driver or on a group, with a fade to set first if wanted.
-- **Sequences** lists the built-in sequences and the saved ones. The editor has a name and the steps in order: a target, the level and colour (opened in place for one step at a time), minutes and seconds, and "With the step above". The preview shows what the planner left out or changed, a table of every change, and every frame with its time behind a disclosure.
-- **Effects** has one button for each of the ten effects, its settings as sliders with a number field beside each, the drivers it is aimed at as checkboxes numbered in the order chosen, the bus cost as a percentage with a meter and frames a second for each address, and the same preview.
+- **Looks** has the library as a table, an editor for one look (name, the level slider, a choice of no colour, a colour temperature or "Colour and white", an optional fade, and buttons that take what a driver shows now), and the slots of one driver at a time. Each of the 16 rows shows the look the map has there, a chip (verified, mismatch or pending) with a line of text, "assumed" beside a stored colour that cannot be read back, a choice of look with Write, and Recall and Empty. A look the driver cannot take is greyed in the choice. Below is a row that recalls one slot on every driver or on a group, with a fade to set first if wanted.
+- **Sequences** lists the built-in sequences and the saved ones. The editor has a name and the steps in order: a target, the level and colour (opened in place for one step at a time), minutes and seconds, and "With the step above". The preview shows what the planner left out or changed, how long a change waits for the ones before it, a table of every change, and every frame with its time behind a disclosure.
+- **Effects** has one button for each of the ten effects, its settings as sliders with a number field beside each, the drivers it is aimed at as checkboxes numbered in the order chosen, the bus cost as a percentage with the pace it is worked out at, a meter and frames a second for each address, and the same preview.
 - Sequences and Effects share one bar: Check, Run, Stop, Export CSV and Export JSON. A check's answer stays only while what it checked is unchanged. While something runs, the bar shows its name, the change it is on, the time so far and the planned length. When it ends, the bar says how: finished and how close to its planned end, stopped and why, or refused and by which rule. On Hardware and Both the bar says that nothing is checked ahead.
 - All three pages end with the bench preview, so a recall or a run can be watched without leaving the page.
+
+### Tape B's light type in Stage 12b
+
+The owner wants to compare the driver's two light types with one setting changed and nothing designed again (ADR 0029). No wireframe was drawn. The page says what it knows, and gives a person the steps for what DALI cannot do.
+
+- **Devices** opens with "Tape B's light type": a line on what the two types are, a segmented control with C5 and 5C, and beside it a chip (verified, pending or mismatch) with what was found, for example "Tape B's driver is in 5C, at addresses 1 to 5." On the simulator it says that the simulated driver follows the setting. When the driver differs, the button steps are a numbered list with the warning colour at its edge. "Check again" is there on Hardware and Both only.
+- In 5C the section also has "What each address lights": A1 to A5, each with a choice of red, green, blue, warm white or cool white. The address that had the colour chosen takes the other's, so each colour is there once. A line says the order is the one printed on the driver and waits on the bench.
+- "PWM frequency on the driver's display" is a menu of the driver's codes with their kHz, "not noted" at first, marked as a note that the app cannot check.
+- **Banner.** While tape B is held: "Tape B is left alone: its driver was not found in 5C, which the app is set to. See Devices."
+- **Inventory.** In 5C tape B is one row, "A1 to A5", driven as "5 plain dimmers, as one light", with "by the five levels" under Colour. The Playground has one panel for it and the inspector one entry.
+- **Playground.** In 5C the panel's choice is "Whites" or "Colour and white", where C5 has "Whites" or "Colours". The second has the two whites beside the colour field, named "Warm white (W)" and "Cool white (A)", in the raw channels too.
+- **Looks and Sequences.** "Colour and white" is offered in both light types, so a pastel can be designed in C5. In C5 a line under it says "This has white and colour together, which C5 cannot light at once: it shows the nearest colour. This is approximate. In 5C it shows both." The planner's notes say the same for a sequence or an effect, by address.
+- **The bus.** The Effects page ends its cost with "at the pace of DALI itself" on the simulator, or "at the pace the hasseb was measured at". The preview on Effects and Sequences has one of two lines when there is something to say. In the warning colour: "This needs 140% of the frames the bus carries in its time, so its changes run late. Fewer drivers or a slower setting brings it down." In muted text, from 0.2 s up: "The longest a change waits for the ones before it is" and the time.
+- **Simulated drivers.** The address offered for a new one starts at 6, clear of tape B's five.
 
 ### The Visualiser in Stage 7
 
@@ -68,7 +82,7 @@ Designed for a laptop at 1440 by 900 and up. No mobile layout.
 - **Main view**, fluid.
 - **Inspector**, 320 px, on the right. It shows detail for what is selected: a device's stored values on the Playground, a mount on the Visualiser, a button on Switches. It can be collapsed.
 - **Console drawer**, along the bottom of the main view and inspector. It opens to 220 px, can be dragged taller, and remembers its height.
-- **Banner**. One line under the top bar for states that need an answer: the panic latch with Resume, a lost connection, an unverified driver.
+- **Banner**. One line under the top bar for states that need an answer: the panic latch with Resume, a lost connection, tape B's driver not in the light type the app is set to, an unverified driver.
 
 ## 3. Components
 
@@ -78,7 +92,7 @@ All are keyboard reachable, have a visible focus ring, a role and an accessible 
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Paired slider     | A slider with two linked numeric fields: % and arc level, or K and mirek. Arrow keys step by one unit of the right-hand field. Markers show the driver's minimum and the ceiling. A clamped value shows what was sent and why                              |
 | Numeric field     | A number with its unit, a range, and Up and Down to step                                                                                                                                                                                                   |
-| Segmented control | For two to four exclusive choices: target, Live or Commit, Colour or Raw channels                                                                                                                                                                          |
+| Segmented control | For two to four exclusive choices: target, Live or Commit, Colour or Raw channels, C5 or 5C                                                                                                                                                                |
 | Colour picker     | A hue and saturation field, with separate sliders for the two whites and a raw channel view. It carries a note that screens cannot show LED colours at full saturation                                                                                     |
 | Fade picker       | A list of the values the driver has, grouped as standard and extended, with a line saying which the driver will use                                                                                                                                        |
 | Toggle, menu      | Native elements, styled                                                                                                                                                                                                                                    |

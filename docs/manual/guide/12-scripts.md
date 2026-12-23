@@ -17,7 +17,7 @@ run first-light
 
 It turns something on, tells you what you should see, and waits. Press Enter to go on, or Ctrl-C to stop. Every level in it is held to the ceiling.
 
-Its first step lights both tapes at once, with one command to all. [The last chapter](14-hardware.md#a-first-few-lines) says what to expect of it on the real bench.
+Its first step lights both tapes at once, with one command to all. [Chapter 14](14-hardware.md#a-first-few-lines) says what to expect of it on the real bench.
 
 ## Write one
 

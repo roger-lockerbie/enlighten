@@ -42,7 +42,7 @@ Every frame waits for the hasseb's report today, which holds the bench to about 
 
 This does not change the app yet. If the result is good, the app is changed to send this way, and a short session compares the two.
 
-## Part 2: C5 (35 minutes)
+## Part 2: C5 (40 minutes)
 
 **2a. Start.**
 
@@ -110,7 +110,20 @@ Give each a mark from 1 to 5, and a word where something bothers you:
 
 **2e. A slider.** On the **Playground**, with "Live" on, move tape B's level slider slowly up and down, then fast. Do the same with the hue in the colour field.
 
-**Report:** the marks, how the slider felt (does the tape follow, lag or step?), and anything the app refused or held back.
+**2f. A look kept in the driver.** Last time a look written from the Looks page lost its colour on tape A. The likely cause is fixed, and this checks it.
+
+1. On **Looks**, choose A0 and write "Warm white" to slot 1. Choose A1 and write "Plain blue" to slot 1.
+2. Light both tapes in another colour:
+
+   ```console
+   tc 0 5000K 20%
+   tc 1 5000K 20%
+   ```
+
+3. Back on **Looks**, recall slot 1 on A0, then on A1. Tape A should turn warm and tape B blue.
+4. Change the level of each a little on the **Playground**. The colours should stay.
+
+**Report:** the marks, how the slider felt (does the tape follow, lag or step?), whether the stored looks kept their colours, and anything the app refused or held back.
 
 ## Part 3: change tape B to 5C (10 minutes)
 

@@ -65,12 +65,21 @@ Fades run on every driver, on hardware as on the simulator, and any number of th
 
 If you do reach the limit, by switching a tape on and off as fast as the bus goes, the app says "waiting" with the reason and sends the change within about a second.
 
+## Fades between colours
+
+On tape A, and on tape B in C5, one driver fades from one colour to the other. In 5C tape B is five dimmers, and each fades its own output. White and colour can then cross over in a fade, which C5 cannot do. The cost is in the middle of the way: with red going down as blue comes up, both are dim half way.
+
+For that reason a sequence or an effect that fades tape B between two colours in 5C, over 4 seconds or longer, goes by way of the colour half way. You see it in the preview as two changes for one step. A fade you set by hand on the Playground is a single fade.
+
+> [!WARNING] Untried on hardware (HW-15)
+> No colour fade in 5C has been seen on the real tape, with the point half way or without it.
+
 ## Why long fades are worth having
 
 A driver can fade for 16 minutes by itself. A night-time rise, a slow wind-down in the evening, a sunrise: each can be one or two commands, after which the driver does the work. If the computer sleeps or the browser tab is suspended mid-fade, the light keeps moving.
 
 > [!WARNING] Untried on hardware (HW-08)
-> The DA5-L's fades were measured on 2026-12-23 with a script that goes round the app. A level fade and a colour temperature fade take the time set (4 and 16 seconds were tried). A fade up from off starts with a visible first step, and a fade down to off is steppy as it ends. A new level during a fade turns it round and takes a fresh fade time. OFF during a fade is dark at once. A change between tape B's whites and its colours is always a jump, whatever fade is set. The other fade times, and DAPC sequences, have not been tried. The app sends every one of them to a real driver when you ask.
+> The DA5-L's fades were measured on 2026-12-23 with a script that goes round the app. A level fade and a colour temperature fade take the time set (4 and 16 seconds were tried). A fade up from off starts with a visible first step, and a fade down to off is steppy as it ends. A new level during a fade turns it round and takes a fresh fade time. OFF during a fade is dark at once. In C5 a change between tape B's whites and its colours is always a jump, whatever fade is set. The other fade times, and DAPC sequences, have not been tried. The app sends every one of them to a real driver when you ask.
 
 ## What to keep from this chapter
 

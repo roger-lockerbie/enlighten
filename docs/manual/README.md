@@ -33,6 +33,7 @@ Read in order. Each chapter ends with what to keep from it.
 12. [Scripts](guide/12-scripts.md)
 13. [Saving and moving work](guide/13-saving-work.md)
 14. [The first session on hardware](guide/14-hardware.md)
+15. [Tape B in C5 and 5C](guide/15-tape-b.md)
 
 ## Reference
 
@@ -64,4 +65,4 @@ The same files are in the repository under `docs/manual/`, as plain Markdown. Th
 
 ## What has not been tried
 
-The real tapes have been on the bench twice, on 2026-12-22 and 2026-12-23, and what those days showed is written in. A statement that still rests on how real gear behaves is marked "Untried on hardware" with a number, and [the hardware ledger](hardware-ledger.md) lists every one.
+The real tapes have been on the bench twice, on 2026-12-22 and 2026-12-23, and what those days showed is written in. Tape B in 5C has been read on the bench, and not yet driven by the app. A statement that still rests on how real gear behaves is marked "Untried on hardware" with a number, and [the hardware ledger](hardware-ledger.md) lists every one.

@@ -79,7 +79,7 @@ interface GearModel {
 }
 ```
 
-One implementation, `Da5l`, built from a profile: light type (C1 to C5), how it presents colour, and one setting per unknown with its researched default. `Simulator` holds a `GearModel` per address, delivers each frame to every model that should hear it, and merges replies (two answers at once become a framing error). `outputAt` is a pure function of state and time, so the preview and the visualiser can sample any moment of a fade.
+One implementation, `Da5l`, built from a profile: light type (C1 to C5, or 5C), how it presents colour, and one setting per unknown with its researched default. In 5C a driver is five of them, one for each output, at five addresses in a row, and each unit names its driver and its output. `Simulator` holds a `GearModel` per address, delivers each frame to every model that should hear it, and merges replies (two answers at once become a framing error). `outputAt` is a pure function of state and time, so the preview and the visualiser can sample any moment of a fade.
 
 ### `src/safety`: `Governor`
 
@@ -94,7 +94,7 @@ type Verdict =
   | { kind: 'refuse'; reason: string; retryAt?: number };
 ```
 
-`GovernorState` holds the ceiling, unlocks, the panic latch, the last frame sent, DTR0 to DTR2, the inventory with its verified flags, and the shadow simulator. `judge` runs the candidate transaction against a copy of the shadow to predict output, applies the rule table in `docs/SPEC.md` section 5 and the flash limit (`rate/flash.ts`, ADR 0028), and returns a verdict. It changes nothing. `observe` is called for each frame once it has been sent, and is the only way state advances. The safety profile builder (S1) and panic (S4) live here too.
+`GovernorState` holds the ceiling, unlocks, the panic latch, the last frame sent, DTR0 to DTR2, the inventory with its verified flags, and the shadow simulator. `judge` runs the candidate transaction against a copy of the shadow to predict output, applies the rule table in `docs/SPEC.md` section 5 and the flash limit (`rate/flash.ts`, ADR 0028), and returns a verdict. It changes nothing. `observe` is called for each frame once it has been sent, and is the only way state advances. The safety profile builder (S1) and panic (S4) live here too. Two calls serve tape B (ADR 0029): `setFive` says that five addresses are the outputs of one light, for the ceiling and the flash limit, and `holdAddresses` keeps every change but OFF from the addresses it names.
 
 ### `src/bus`: `Scheduler`
 
@@ -162,6 +162,14 @@ As built in Stage 9 (ADR 0020):
 - `setExtras` adds and removes simulated drivers beyond the bench's two. It shares the rebuild of `setBench`: a driver that goes is turned off through the governor first, the addresses being changed take only OFF until they are rebuilt, and the bench is scanned again. Other drivers carry on.
 - `protocol.ts` holds the message types and the page's check on what the worker sends. `protocol-in.ts` holds the worker's check on what the page sends, so the page's first chunk does not carry the checks on looks, sequences and effects.
 
+As built in Stage 12b (ADR 0029), tape B in 5C is five addresses on the bus and one light everywhere above the engine:
+
+- **Where the five become one.** `src/design/fitting.ts` turns a level and a colour into five levels and back, orders the frames, and finds the nearest colour for a driver that lights one side at a time. It is pure, and the planner, the engine and the pages share it. `src/engine/five.ts` folds the five outputs' entries in the snapshot into one device and one light, and turns a command meant for the light into commands for its outputs. The engine does the first in the snapshot, and the second in `request`, the live controls and the scene jobs. A `commands` intent says with `light` whether its addresses name lights or bus addresses, so a DALI command typed by name still reaches one output. The scheduler, the governor, the router and the bus monitor see five addresses.
+- **What was asked for.** Many lights give the same five levels, so the connection keeps the light last asked for and shows it while the levels still match. Changes to tape B go one after the other, because each is worked out from the one before.
+- **The path of the setting.** `TapeB.svelte` calls `setTapeB` in the page's state, which sends the `tapeB` call. `protocol-in.ts` checks it, the worker passes it to `Engine.setTapeB`, and the page keeps it in the preferences once the engine has taken it. The engine tells each connection's governor with `setFive`, builds the simulated driver again through the rebuild that `setBench` and `setExtras` share, and has the hardware looked at again. At start the setting comes from the preferences in the worker's `init` message.
+- **The check.** `src/engine/tape-b.ts` asks addresses 1 to 5 what they are (`findTapeB`), and `judgeTapeB` compares the answer with the setting and gives the words, the button steps and whether to hold. The engine runs it as an internal source: first in every hardware scan, and in a job of its own (`align`) for a change of setting and for Check again (`recheckTapeB`). While it runs, and while the two differ, tape B's addresses are held in that connection's governor.
+- **The group.** After the safety profile the engine puts the five outputs in group 15 and reads that back. `fiveAlone` in the governor says whether the group holds them and nothing else, and the engine uses the group only then.
+
 ### `Store`
 
 ```ts
@@ -181,7 +189,8 @@ IndexedDB in the page, an in-memory map in tests. See section 5.
 - `src/script`: the parser and step list. Pure. The runner is in the engine.
 - `src/design`: looks, sequences and effects (ADR 0020). Pure.
   - `look.ts` is a look, the slot map and the commands that store, read, remove and recall a slot. `sequence.ts` is a sequence and its steps. `presets.ts` holds the built-in sequences.
-  - `plan.ts` is the planner: steps with start times become rows, each one change to one driver, using the drivers' own fades and chaining them. It also gives every frame with its time, and a plan's cost to the bus.
+  - `plan.ts` is the planner: steps with start times become rows, each one change to one driver, using the drivers' own fades and chaining them. It also gives every frame with its time, and a plan's cost to the bus: its share, and the longest a change waits. The page gives it the pace of the target in use.
+  - `fitting.ts` is tape B's five outputs in 5C as one light (ADR 0029).
   - `effects.ts` holds the ten effects, each a function from its settings and the drivers it is aimed at to timed steps.
   - `export.ts` writes a plan as CSV and JSON. `schema.ts` checks everything stored or taken from outside. `stored.ts` is the stored record and its part of a workspace file.
 - `src/switch`: the part 301 event machine per button, on a `Clock`. Pure.
@@ -194,19 +203,20 @@ IndexedDB in the page, an in-memory map in tests. See section 5.
 
 ## 3. The path every input takes
 
-| Source                                                 | Enters as                                 | Then                                                                                |
-| ------------------------------------------------------ | ----------------------------------------- | ----------------------------------------------------------------------------------- |
-| Playground control                                     | An intent from the page                   | Coalescer, compile, scheduler, governor, router                                     |
-| Console command                                        | Parsed command, sent as an intent         | Compile, scheduler, governor, router. The result prints in the console              |
-| Raw frame                                              | `raw` intent with two bytes               | No compile step. Decoded and judged by the governor like any frame                  |
-| Script                                                 | Step list held by the script runner       | Each step is a console command intent                                               |
-| Sequence                                               | Plan held by the sequence runner          | On the simulator, checked by the governor on a copy first. Then one intent per step |
-| Effect                                                 | Generator held by the effect runner       | As a sequence, repeating                                                            |
-| Switch                                                 | Button events into the switch engine      | Mapped actions become intents                                                       |
-| Import                                                 | Validated data into the store             | Sends nothing. What it adds is used later through the paths above                   |
-| Ceiling control                                        | A governor setting, then profile writes   | The writes are transactions like any other                                          |
-| Scan, safety profile, background check, hardware check | Internal sources in the engine            | Transactions through the scheduler and governor like any other                      |
-| Panic                                                  | A message handled first by the bus worker | Scheduler `panic()`, straight to the transports                                     |
+| Source                                                                 | Enters as                                 | Then                                                                                                                                                                               |
+| ---------------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Playground control                                                     | An intent from the page                   | Coalescer, compile, scheduler, governor, router                                                                                                                                    |
+| Console command                                                        | Parsed command, sent as an intent         | Compile, scheduler, governor, router. The result prints in the console                                                                                                             |
+| Raw frame                                                              | `raw` intent with two bytes               | No compile step. Decoded and judged by the governor like any frame                                                                                                                 |
+| Script                                                                 | Step list held by the script runner       | Each step is a console command intent                                                                                                                                              |
+| Sequence                                                               | Plan held by the sequence runner          | On the simulator, checked by the governor on a copy first. Then one intent per step                                                                                                |
+| Effect                                                                 | Generator held by the effect runner       | As a sequence, repeating                                                                                                                                                           |
+| Switch                                                                 | Button events into the switch engine      | Mapped actions become intents                                                                                                                                                      |
+| Import                                                                 | Validated data into the store             | The import itself sends nothing. A lower ceiling, the simulated drivers and tape B's light type are then set as a person sets them. The rest is used later through the paths above |
+| Ceiling control                                                        | A governor setting, then profile writes   | The writes are transactions like any other                                                                                                                                         |
+| Tape B's light type                                                    | A setting in the engine and the governor  | The simulated driver is rebuilt, and the hardware is checked by an internal source                                                                                                 |
+| Scan, safety profile, tape B's check, background check, hardware check | Internal sources in the engine            | Transactions through the scheduler and governor like any other                                                                                                                     |
+| Panic                                                                  | A message handled first by the bus worker | Scheduler `panic()`, straight to the transports                                                                                                                                    |
 
 After the router, every frame that was sent reaches `observe`, the shadow, the bus monitor and, through `outputAt`, the bench preview and the visualiser. The visualiser reads the shadow in every mode. It never reads the hardware.
 
@@ -214,16 +224,16 @@ After the router, every frame that was sent reaches `observe`, the shadow, the b
 
 `server/` is a Python package of small modules (ADR 0012):
 
-| Module     | Job                                                                                                                                     |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `__main__` | Arguments (the `dist` path and demo options, nothing network-related), the URL token, the terminal, and the stop on each signal         |
-| `app`      | The one way the server is built: 127.0.0.1 only, compression off, 64-byte messages                                                      |
-| `web`      | Host check, GET only, static files from `dist/` with a fixed list of types, the security headers, and the upgrade with its Origin check |
-| `session`  | One client, the tokens, the queue of at most 8, the 3 second timer, and the stop                                                        |
-| `protocol` | The SPEC section 9 messages                                                                                                             |
-| `frames`   | python-dali decoding, with the previous frame as device type context                                                                    |
-| `hasseb`   | Opens 04CC:0802 through hidapi, builds 10-byte reports, matches sequence numbers, times out, drops idle reports, notices an unplug      |
-| `fake`     | A fake hasseb and bench, for CI and `--demo`                                                                                            |
+| Module     | Job                                                                                                                                                                               |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `__main__` | Arguments (the `dist` path and demo options, nothing network-related), the URL token, the terminal, and the stop on each signal                                                   |
+| `app`      | The one way the server is built: 127.0.0.1 only, compression off, 64-byte messages                                                                                                |
+| `web`      | Host check, GET only, static files from `dist/` with a fixed list of types, the security headers, and the upgrade with its Origin check                                           |
+| `session`  | One client, the tokens, the queue of at most 8, the 3 second timer, and the stop                                                                                                  |
+| `protocol` | The SPEC section 9 messages                                                                                                                                                       |
+| `frames`   | python-dali decoding, with the previous frame as device type context                                                                                                              |
+| `hasseb`   | Opens 04CC:0802 through hidapi, builds 10-byte reports, matches sequence numbers, times out, drops idle reports, notices an unplug                                                |
+| `fake`     | A fake hasseb and bench, for CI and `--demo`. `--demo-light-type` starts tape B's driver in C5 or 5C, and `light-type` and `address` typed in the terminal do what its buttons do |
 
 python-dali decodes each frame, so the server knows by itself whether to send twice and whether to wait for a reply. The header values come from a JSON file that `config/security.ts` writes at build time, and a test checks the two match. The server refuses to start without it, and sends the headers on every response, worker scripts included, because a worker takes its CSP from its own response.
 
@@ -251,7 +261,8 @@ src/
   bus/             Scheduler, timing                                pure
   safety/          Governor, flash limit, safety profile, panic      pure
   engine/          Engine, router, runners, coalescer, protocol,    pure
-                   inventory, divergence, commissioning, hardware check
+                   inventory, divergence, commissioning, hardware check,
+                   tape B's light type
   console/         line editor, history, parser, completion         pure
   script/          script parser                                    pure
   design/          looks, slot map, planner, effects, export        pure
