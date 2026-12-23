@@ -1,6 +1,7 @@
 /** Tape B in 5C, driven as one light by the whole engine on the simulated bench (ADR 0029). */
 import { describe, expect, it } from 'vitest';
 import { flushMicrotasks } from '../bus/clock.ts';
+import { short } from '../dali/address.ts';
 import { frameText } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
@@ -244,6 +245,16 @@ describe('commands to lights, with tape B in 5C', () => {
     expect(b.levels()[0]).toBe(80);
     // The light is now what the outputs make, not what was asked for before.
     expect(b.light()?.colourType).toBe('rgbwaf');
+    b.engine.dispose();
+  });
+
+  it('asks each output for itself, as five answers to one question collide', async () => {
+    const b = await bench();
+    const commands = [{ id: 'QUERY_ACTUAL_LEVEL', address: short(1) }];
+    const r = await b.ask({ kind: 'commands', commands, light: true });
+    expect(r).toMatchObject({ ok: true });
+    if (!r.ok) return;
+    expect(r.answers).toEqual([0, 0, 0, 0, 0]);
     b.engine.dispose();
   });
 

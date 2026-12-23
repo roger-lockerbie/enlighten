@@ -5,6 +5,7 @@
  */
 import { group, short, type Address } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
+import { spec } from '../dali/commands.ts';
 import { arcToFraction } from '../dali/curve.ts';
 import {
   asChannels,
@@ -155,7 +156,7 @@ export function toOutputs(
     }
     // Outputs that are off stay off for UP, DOWN and OFF, and every other command is a setting.
     if (!own) out.push(c);
-    else if (f.group !== undefined && !SEND_TO_EACH.has(c.id))
+    else if (f.group !== undefined && !SEND_TO_EACH.has(c.id) && spec(c.id).reply === 'none')
       out.push({ ...c, address: group(f.group) });
     else for (const n of f.outputs) out.push({ ...c, address: short(n) });
     if (c.id === 'OFF') {

@@ -296,6 +296,9 @@ function approve(tx: Transaction, issuedAt: number): Approved {
 
 type Facts = ReadonlyMap<number, AddressInfo>;
 
+/** What can be held: a short address, or gear that has none. */
+export type HeldAt = number | 'unaddressed';
+
 interface Planned {
   readonly frame: TxFrame;
   readonly cmd: Command;
@@ -328,7 +331,7 @@ export class Governor {
   /** Counts the flashes each light and the room have made (ADR 0028). */
   private readonly flashes = new FlashCount((u) => this.lightOf(u));
   /** Addresses that take no light change but OFF for now, with the reason. */
-  private readonly held = new Map<number, { reason: string; retryMs?: number }>();
+  private readonly held = new Map<HeldAt, { reason: string; retryMs?: number }>();
   /** Tape B's five addresses in 5C and what each lights, when the app is set to it (ADR 0029). */
   private five: { addresses: readonly number[]; order: OutputOrder } | undefined;
   /** Approvals this governor issued, so a router can refuse another connection's (ADR 0012). */
@@ -351,13 +354,17 @@ export class Governor {
    * while the simulated bench is rebuilt, and while tape B's driver is not in the light type the app
    * is set to (ADR 0029). With `retryMs`, a refused change is asked to try again that soon.
    */
-  holdAddresses(addresses: Iterable<number>, reason: string, retryMs?: number): void {
+  holdAddresses(addresses: Iterable<HeldAt>, reason: string, retryMs?: number): void {
     for (const n of addresses)
       this.held.set(n, { reason, ...(retryMs === undefined ? {} : { retryMs }) });
   }
 
+  isHeld(at: HeldAt): boolean {
+    return this.held.has(at);
+  }
+
   /** Let the addresses change again. Without a list, all of them. */
-  releaseAddresses(addresses?: Iterable<number>): void {
+  releaseAddresses(addresses?: Iterable<HeldAt>): void {
     if (addresses === undefined) this.held.clear();
     else for (const n of addresses) this.held.delete(n);
   }
@@ -1189,11 +1196,14 @@ export class Governor {
     if (this.held.size > 0)
       for (const { cmd } of changing) {
         if (isOff(cmd) || cmd.address === undefined) continue;
-        const n = this.members(cmd.address).find((x) => this.held.has(x));
+        const kind = cmd.address.kind;
+        const reached: HeldAt[] = this.members(cmd.address);
+        if (kind === 'unaddressed' || kind === 'broadcast') reached.push('unaddressed');
+        const n = reached.find((x) => this.held.has(x));
         const h = n === undefined ? undefined : this.held.get(n);
         if (n !== undefined && h !== undefined)
           return {
-            reason: `A${String(n)} is held: ${h.reason}.`,
+            reason: `${n === 'unaddressed' ? 'A driver with no address' : `A${String(n)}`} is held: ${h.reason}.`,
             ...(h.retryMs === undefined ? {} : { retryAt: Math.ceil(now + h.retryMs) }),
           };
       }

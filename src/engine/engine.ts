@@ -9,7 +9,7 @@
 import type { Cancel, Clock } from '../bus/clock.ts';
 import { Scheduler, type BusRecord, type Gate, type TxResult } from '../bus/scheduler.ts';
 import { HASSEB_PACE, planFrames, withFloors, type BusTiming } from '../bus/timing.ts';
-import { addressText, group, short, type Address } from '../dali/address.ts';
+import { addressText, broadcast, group, short, type Address } from '../dali/address.ts';
 import {
   commandText,
   decode,
@@ -88,7 +88,7 @@ import {
 } from './five.ts';
 import { channelsOf, oneSided, readFacts, takes, type DriverFacts } from './inventory.ts';
 import { Router } from './router.ts';
-import { ask, send, StepError, toSubmitted, txOf } from './submit.ts';
+import { answers, ask, send, StepError, toSubmitted, txOf } from './submit.ts';
 import {
   fittingFade,
   levelsFor,
@@ -121,6 +121,7 @@ import {
   judgeTapeB,
   TAPE_B,
   TAPE_B_ADDRESSES,
+  TAPE_B_ANYWHERE,
   TAPE_B_GROUP,
   type Found,
   type TapeBView,
@@ -877,6 +878,9 @@ export class Engine {
     for (const c of this.conns()) c.governor.resume(source);
     this.latched = false;
     this.emit();
+    // Panic may have stopped the check of tape B's driver part way.
+    const hw = this.hwConn;
+    if (hw?.tapeB.state === 'unsure') void this.recheckWhenFree(hw, source);
     return OK;
   }
 
@@ -1047,28 +1051,38 @@ export class Engine {
   /** Nothing but OFF reaches tape B until its driver has been looked at. */
   private holdTapeB(conn: Conn, text: string): void {
     conn.tapeB = { state: 'checking', text, steps: [], held: true };
-    conn.governor.holdAddresses(TAPE_B_ADDRESSES, 'tape B’s light type is being checked', 1000);
+    conn.governor.holdAddresses(TAPE_B_ANYWHERE, 'tape B’s light type is being checked', 1000);
     this.emit();
   }
 
   /** Look at what is at tape B's address, and hold it unless it is what the app is set to. */
   private async checkTapeB(conn: Conn, submit: Submit): Promise<Found> {
+    const was = conn.tapeB.held;
     this.holdTapeB(conn, 'Looking at tape B’s driver.');
     let found: Found = { kind: 'unsure', what: 'the check did not finish' };
     try {
       found = await findTapeB(submit);
     } finally {
-      const j = judgeTapeB(this.tapeB, found);
+      const judged = judgeTapeB(this.tapeB, found);
+      // A check that was stopped, or lost a reply, says nothing new: what was held stays held.
+      const unsure = found.kind === 'unsure';
+      const j = unsure && was ? { ...judged, held: true } : judged;
       conn.tapeB = j;
-      conn.governor.releaseAddresses(TAPE_B_ADDRESSES);
+      conn.governor.releaseAddresses(TAPE_B_ANYWHERE);
+      const five = this.tapeB === '5C' || found.kind === '5C';
       if (j.held)
         conn.governor.holdAddresses(
-          this.tapeB === '5C' || found.kind === '5C' ? TAPE_B_ADDRESSES : [TAPE_B],
-          `tape B is set to ${this.tapeB} in the app and its driver does not match`,
+          unsure || found.kind === 'no-address'
+            ? TAPE_B_ANYWHERE
+            : five
+              ? TAPE_B_ADDRESSES
+              : [TAPE_B],
+          unsure
+            ? 'tape B’s light type is not known yet'
+            : `tape B is set to ${this.tapeB} in the app and its driver does not match`,
         );
       this.emit();
     }
-    conn.governor.noteUnaddressed(found.kind === 'no-address');
     // A driver whose light type was changed comes on at full with no address. OFF reaches it.
     if (found.kind === 'no-address')
       await send(
@@ -1089,8 +1103,22 @@ export class Engine {
     this.stopRunsFor('Tape B’s driver is being checked.');
     this.stopConsoleFor('Tape B’s driver is being checked.');
     const r = await this.runJob(conn, 'align', 'Tape B’s light type', async (job, submit) => {
-      await this.checkTapeB(conn, submit);
-      if (conn.tapeB.held || job.aborted) return;
+      const found = await this.checkTapeB(conn, submit);
+      if (job.aborted) return;
+      if (conn.tapeB.held) {
+        // It is left alone, but not left lit: a driver changed at its buttons comes on at full.
+        if (found.kind === 'absent' || found.kind === 'no-address') return;
+        for (const n of this.heldTapeB(conn)) await this.offIfLit(n, submit);
+        return;
+      }
+      // The check asks for gear with no address only when address 1 is silent. The answer decides
+      // what a group or a broadcast may do, so it is asked here, as a scan does.
+      await answers(
+        submit,
+        [{ id: 'QUERY_MISSING_SHORT_ADDRESS', address: broadcast }],
+        'internal',
+        'gear with no address',
+      );
       // Whatever lit the driver before it matched was not this app, so it goes off first.
       await send(
         submit,
@@ -1120,6 +1148,11 @@ export class Engine {
     return r.ok ? OK : no(r.reason);
   }
 
+  /** The addresses of tape B that are left alone. */
+  private heldTapeB(conn: Conn): number[] {
+    return TAPE_B_ADDRESSES.filter((n) => conn.governor.isHeld(n));
+  }
+
   private tapeBAddresses(): readonly number[] {
     return this.tapeB === '5C' ? TAPE_B_ADDRESSES : [TAPE_B];
   }
@@ -1145,7 +1178,15 @@ export class Engine {
     this.stopRunsFor('Tape B’s light type changed.');
     this.stopConsoleFor('Tape B’s light type changed.');
     const hw = this.hwConn;
-    if (hw !== undefined) await this.tapeBOff(hw, source);
+    if (hw !== undefined) {
+      // From here to the end of the rebuild no other change to the bench may start.
+      this.rebuilding = true;
+      try {
+        await this.tapeBOff(hw, source);
+      } finally {
+        this.rebuilding = false;
+      }
+    }
     const changed = await this.rebuild(
       this.sim.unitsOf('B').map((u) => u.id),
       () => undefined,
@@ -1521,11 +1562,17 @@ export class Engine {
     const conn = this.active();
     if (conn === undefined) return { ok: false, reason: 'Hardware: disconnected.' };
     // Said here first, or a colour would be refused for what a driver in the other type lacks.
-    if ('address' in intent && intent.address === TAPE_B && conn.tapeB.held)
+    if ('address' in intent && intent.address === TAPE_B && conn.tapeB.held) {
+      // A level of 0 is a way to switch off, which always goes.
+      if ((intent.kind === 'level' || intent.kind === 'apply') && intent.arc === 0) {
+        const off = this.heldTapeB(conn).map((n) => ({ id: 'OFF', address: short(n) }));
+        return this.request({ kind: 'commands', commands: off }, source);
+      }
       return {
         ok: false,
         reason: `Tape B is left alone until its driver is in ${this.tapeB}. The Devices page says what to do.`,
       };
+    }
     switch (intent.kind) {
       case 'level':
         if (!Number.isInteger(intent.address) || intent.address < 0 || intent.address > 63)
@@ -2664,6 +2711,7 @@ export class Engine {
         drive,
         drive === 'tc' && takes(facts, 'rgbwaf'),
         channelsOf(facts),
+        this.colourWaits(address),
       ),
     );
   }

@@ -13,11 +13,14 @@ import type { Command } from '../dali/codec.ts';
 import type { Submit } from '../safety/profile.ts';
 import type { OutputOrder } from '../sim/profile.ts';
 import { tapeBAddresses, type TapeBType } from '../sim/settings.ts';
+import type { HeldAt } from '../safety/governor.ts';
 import { colourFeatures } from './inventory.ts';
 import { answers, send } from './submit.ts';
 
 /** Every address tape B can be at in either light type. */
 export const TAPE_B_ADDRESSES: readonly number[] = tapeBAddresses('5C');
+/** Those, and a driver that lost its address when its light type was changed. */
+export const TAPE_B_ANYWHERE: readonly HeldAt[] = [...TAPE_B_ADDRESSES, 'unaddressed'];
 /** The address tape B goes by in the app, in both light types. */
 export const TAPE_B = TAPE_B_ADDRESSES[0] ?? 1;
 /** The group the app keeps the five outputs in. */
@@ -130,10 +133,12 @@ export async function findTapeB(submit: Submit): Promise<Found> {
   if (first.types === undefined)
     return { kind: 'unsure', what: `A${String(TAPE_B)} did not finish saying what it is` };
   if (first.types.includes(8)) {
-    const byte = await ask(submit, {
-      id: 'DT8_QUERY_COLOUR_TYPE_FEATURES',
-      address: short(TAPE_B),
-    });
+    let byte: Heard = 'none';
+    for (let i = 0; i < 2 && typeof byte !== 'number'; i++)
+      byte = await ask(submit, {
+        id: 'DT8_QUERY_COLOUR_TYPE_FEATURES',
+        address: short(TAPE_B),
+      });
     if (typeof byte !== 'number')
       return { kind: 'unsure', what: `A${String(TAPE_B)} did not say which colours it takes` };
     const c = colourFeatures(byte);

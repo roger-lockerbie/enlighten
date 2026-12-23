@@ -1,6 +1,6 @@
 /** Tape B's light type on a real driver: what the app finds, and what it leaves alone (ADR 0029). */
 import { describe, expect, it } from 'vitest';
-import { short } from '../dali/address.ts';
+import { broadcast, short, type Address } from '../dali/address.ts';
 import { decode } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { DEFAULT_SETUP, unitProfile, type TapeBType } from '../sim/settings.ts';
@@ -202,6 +202,133 @@ describe('a change of the setting with hardware connected', () => {
   });
 });
 
+describe('a check that was stopped', () => {
+  it('keeps tape B held when panic stops the check, and looks again after Resume', async () => {
+    const b = await bench('C5', '5C');
+    await b.connect();
+    expect(b.tapeB()).toMatchObject({ state: 'differs', held: true });
+    const check = b.engine.recheckTapeB('ui');
+    await b.clock.advance(100);
+    expect(b.tapeB().state).toBe('checking');
+    void b.engine.panic();
+    await b.drive(check);
+    expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+    b.engine.resume('ui');
+    expect(await b.level(120)).toMatchObject({ ok: false });
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ state: 'differs', held: true });
+    expect(b.lit().every((v) => v === 0)).toBe(true);
+    b.engine.dispose();
+  });
+
+  it('does the same when panic stops a scan while the two differ', async () => {
+    const b = await bench('C5', '5C');
+    await b.connect();
+    const scan = b.engine.rescan('ui');
+    while (b.tapeB().state !== 'checking') await b.clock.advance(20);
+    void b.engine.panic();
+    await b.drive(scan);
+    expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+    b.engine.resume('ui');
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ state: 'differs', held: true });
+    b.engine.dispose();
+  });
+
+  it('keeps what was held when the replies are lost', async () => {
+    const b = await bench('C5', '5C');
+    await b.connect();
+    b.hw.loses = (f) => decode(f.frame)?.id === 'QUERY_DEVICE_TYPE';
+    await b.recheck();
+    expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+    expect(await b.level(120)).toMatchObject({ ok: false });
+    b.engine.dispose();
+  });
+});
+
+describe('a driver that does not match', () => {
+  it('goes off when it was changed at its buttons and is looked at again', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    b.buttons('5C', 1);
+    expect(b.lit()).toEqual([254, 254, 254, 254, 254]);
+    await b.recheck();
+    expect(b.tapeB()).toMatchObject({ state: 'differs', held: true });
+    expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
+    b.engine.dispose();
+  });
+
+  it('takes a level of 0 as a way to switch off', async () => {
+    const b = await bench('C5', '5C');
+    await b.connect();
+    for (const off of [
+      { kind: 'level', address: 1, arc: 0 },
+      { kind: 'apply', address: 1, arc: 0 },
+    ] as const) {
+      for (const u of b.hwSim.unitsOf('B')) u.gear.receive({ a: 0xfe, b: 100 }, b.clock.now());
+      expect(await b.drive(b.engine.request(off, 'ui'))).toMatchObject({ ok: true });
+      expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
+    }
+    b.engine.dispose();
+  });
+
+  it('takes no light change by any road while it has no address', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    b.buttons('5C');
+    await b.recheck();
+    expect(b.tapeB()).toMatchObject({ state: 'no-address', held: true });
+    expect(b.lit().every((v) => v === 0)).toBe(true);
+    const send = (address: Address, id: string, value?: number) =>
+      b.drive(
+        b.engine.request(
+          {
+            kind: 'commands',
+            commands: [{ id, address, ...(value === undefined ? {} : { value }) }],
+          },
+          'console',
+        ),
+      );
+    for (const to of [{ kind: 'unaddressed' }, broadcast] as const) {
+      expect(await send(to, 'DAPC', 120)).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining(
+          to.kind === 'broadcast' ? 'A1 is held' : 'A driver with no address is held',
+        ) as string,
+      });
+      expect(await send(to, 'OFF')).toMatchObject({ ok: true });
+    }
+    expect(b.lit().every((v) => v === 0)).toBe(true);
+    b.engine.dispose();
+  });
+
+  it('still says a driver has no address when tape B matches and another one lost its own', async () => {
+    const b = await bench('5C', '5C');
+    b.hwSim.add({ id: 'lost', gear: new Da5l(unitProfile('A', DEFAULT_SETUP.A), {}) });
+    await b.connect();
+    // The group could hold the one with no address too, so the five are sent to one by one.
+    const grouped = () => b.engine.snapshot().devices.find((d) => d.address === 1)?.fitting?.group;
+    expect(b.tapeB().state).toBe('matches');
+    expect(grouped()).toBeUndefined();
+    await b.recheck();
+    expect(b.tapeB().state).toBe('matches');
+    expect(grouped()).toBeUndefined();
+    b.engine.dispose();
+  });
+});
+
+describe('a change of the setting beside a change of the simulated drivers', () => {
+  it('lets no simulated driver take an address tape B is about to take', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    const change = b.engine.setTapeB('5C', DEFAULT_OUTPUTS_5C, 'ui');
+    const extra = b.engine.setExtras([{ address: 3, lightType: 'C2' }], 'ui');
+    expect(await b.drive(extra)).toMatchObject({ ok: false });
+    expect(await b.drive(change)).toEqual({ ok: true });
+    b.engine.dispose();
+  });
+});
+
 describe('what the check cannot tell', () => {
   it('says replies were lost, never that the driver is different', async () => {
     const b = await bench('5C', '5C');
@@ -227,6 +354,16 @@ describe('what the check cannot tell', () => {
     };
     await b.connect();
     expect(b.tapeB().state).toBe('matches');
+    b.engine.dispose();
+  });
+
+  it('asks again for the colours of a driver in C5 when that reply is lost', async () => {
+    const b = await bench('C5', 'C5');
+    let lost = 0;
+    b.hw.loses = (f) => f.frame.a === 0x03 && f.frame.b === 249 && lost++ === 0;
+    await b.connect();
+    expect(lost).toBeGreaterThan(1);
+    expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
     b.engine.dispose();
   });
 
