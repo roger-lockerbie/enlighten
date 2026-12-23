@@ -12,7 +12,7 @@ import {
   tcCommands,
   type TxFrame,
 } from '../dali/sequences.ts';
-import { asSubmit, makeBench } from '../../tests/harness/bench.ts';
+import { asSubmit, FLOOR_85, makeBench } from '../../tests/harness/bench.ts';
 import { da5l } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
 import { Governor } from './governor.ts';
@@ -241,7 +241,9 @@ describe('rules on the edges', () => {
     expect(b.governor.fingerprint()).toMatch(/resetOff/);
   });
   it('a DAPC is lowered as far as it goes when the light is already over, and 0 and 255 are left alone', async () => {
-    const b = makeBench();
+    const b = makeBench({
+      sim: Simulator.bench({ a: da5l('C2', 'tc', FLOOR_85), b: da5l('C5', 'tc', FLOOR_85) }),
+    });
     await b.ready();
     await b.run(tx(rgbwafCommands(B, [254, 254, 254, 254, 254, 255])));
     await b.clock.advance(3000);
@@ -354,7 +356,10 @@ describe('the safety profile on other light types', () => {
 
 describe('lowering the ceiling under a colour mix', () => {
   it('switches off a mix that cannot fit, waiting for the rate guard', async () => {
-    const sim = Simulator.bench({ a: da5l('C2', 'rgbwaf'), b: da5l('C5', 'tc') });
+    const sim = Simulator.bench({
+      a: da5l('C2', 'rgbwaf', FLOOR_85),
+      b: da5l('C5', 'tc', FLOOR_85),
+    });
     const b = makeBench({ sim });
     await b.ready();
     await b.clock.advance(2100);
@@ -372,7 +377,9 @@ describe('lowering the ceiling under a colour mix', () => {
     expect(sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(0);
   });
   it('fails cleanly below the physical minimum', async () => {
-    const b = makeBench();
+    const b = makeBench({
+      sim: Simulator.bench({ a: da5l('C2', 'tc', FLOOR_85), b: da5l('C5', 'tc', FLOOR_85) }),
+    });
     await b.ready();
     const wait = () => Promise.resolve();
     const r = await b.drive(

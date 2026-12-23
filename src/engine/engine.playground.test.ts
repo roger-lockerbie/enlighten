@@ -192,7 +192,9 @@ describe('the DAPC sequence for a moving control (SPEC R13.3)', () => {
     await drive(engine.request({ kind: 'level', address: 0, arc: 152, live: true }, 'ui'));
     await clock.advance(100);
     expect(heard(from)).toEqual(['ENABLE_DAPC_SEQUENCE', 'DAPC', 'DAPC']);
-    await idle(1000);
+    // Long enough for the rate guard as well: with the measured floor of arc 1 the first move, up
+    // from off, is a larger swing than it was from arc 85, and the next one waits out its second.
+    await idle(3000);
     const again = simTransport.log.length;
     await drive(engine.request({ kind: 'level', address: 0, arc: 160, live: true }, 'ui'));
     await clock.advance(100);
@@ -637,7 +639,7 @@ describe('rebuilding the bench alongside other work (DALI second re-review)', ()
     engine.dispose();
   });
 
-  it('counts the default physical minimum against a low ceiling', async () => {
+  it('counts the physical minimum against a low ceiling, the default included', async () => {
     const { engine, settle, drive, idle } = setup();
     await settle();
     await idle();
@@ -655,8 +657,13 @@ describe('rebuilding the bench alongside other work (DALI second re-review)', ()
     ).toBe(true);
     await settle();
     expect((await drive(engine.setCeiling(50, 'ui'))).ok).toBe(true);
-    const back = await drive(engine.setBench({ A: { presentation: 'tc', settings: {} } }, 'ui'));
+    const high = { presentation: 'tc' as const, settings: { physicalMinimum: 85 } };
+    const back = await drive(engine.setBench({ A: high }, 'ui'));
     expect(back.ok ? '' : back.reason).toContain('physical minimum of 85');
+    // The default is the measured 1, which any ceiling can hold.
+    expect(
+      (await drive(engine.setBench({ A: { presentation: 'tc', settings: {} } }, 'ui'))).ok,
+    ).toBe(true);
     engine.dispose();
   });
 });

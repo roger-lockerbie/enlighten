@@ -6,10 +6,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { broadcast, group, short, unaddressed, type Address } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
 import { framesFor, framesForAll, rgbwafCommands, tcCommands } from '../dali/sequences.ts';
-import { asSubmit, makeBench, type Bench } from '../../tests/harness/bench.ts';
+import { asSubmit, FLOOR_85, makeBench, type Bench } from '../../tests/harness/bench.ts';
 import { DEFAULT_CEILING_ARC, Governor, isApproved } from './governor.ts';
 import { RULES } from './rules.ts';
 import type { Source, Transaction, Verdict } from './types.ts';
+import { benchA, channelsB } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
 import { COMMANDS, spec } from '../dali/commands.ts';
 
@@ -30,12 +31,14 @@ function judge(b: Bench, cmds: readonly Command[], source: Source = 'ui'): Verdi
   return b.governor.judge(tx(cmds, source), b.clock.now() + 5000);
 }
 
+/** The bench with channels on B, and the floor at arc 85: these tests set ceilings below a floor. */
+const oldFloor = () => Simulator.bench({ a: benchA(FLOOR_85), b: channelsB(FLOOR_85) });
 const allowed = (v: Verdict) => v.kind !== 'refuse';
 const reason = (v: Verdict) => (v.kind === 'refuse' ? v.reason : '');
 
 let b: Bench;
 beforeEach(async () => {
-  b = makeBench({ sim: Simulator.benchWithChannels() });
+  b = makeBench({ sim: oldFloor() });
   await b.ready();
   await b.clock.advance(5000);
 });
@@ -553,7 +556,7 @@ describe('the safety profile (S1)', () => {
     expect(h.governor.addressInfo(1)?.verified).toBe(true);
   });
   it('a ceiling below the physical minimum is refused by the profile', async () => {
-    const h = makeBench({ ceilingArc: 60 });
+    const h = makeBench({ ceilingArc: 60, sim: oldFloor() });
     const { applySafetyProfile, scan } = await import('./profile.ts');
     const res = await h.drive(
       (async () => {
@@ -566,7 +569,7 @@ describe('the safety profile (S1)', () => {
     expect(res.unconfirmed.length).toBe(2);
   });
   it('MIN LEVEL above the ceiling is lowered first', async () => {
-    const sim = Simulator.benchWithChannels();
+    const sim = oldFloor();
     const r = new (await import('../sim/rig.ts')).Rig(sim);
     r.set('SET_MIN_LEVEL', 0, 240);
     const h = makeBench({ sim });

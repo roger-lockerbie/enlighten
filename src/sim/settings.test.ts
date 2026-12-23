@@ -41,7 +41,7 @@ describe('the editable simulator settings', () => {
   });
 
   it('keeps only the values that differ from the defaults, in a fresh object', () => {
-    const input = { maxLowerPullsDown: false, physicalMinimum: 85 };
+    const input = { maxLowerPullsDown: false, physicalMinimum: 1 };
     const out = parseSettings(input);
     expect(out).toEqual({ maxLowerPullsDown: false });
     expect(out).not.toBe(input);
@@ -58,7 +58,9 @@ describe('the editable simulator settings', () => {
     expect(parseSettings({ physicalMinimum: 100, factoryMaxLevel: 90 })).toBe(
       'The factory MAX LEVEL is below the physical minimum.',
     );
-    expect(parseSettings({ factoryMaxLevel: 50 })).toMatch(/below the physical minimum/);
+    expect(parseSettings({ physicalMinimum: 85, factoryMaxLevel: 50 })).toMatch(
+      /below the physical minimum/,
+    );
     expect(parseSettings({ physicalMinimum: 50, factoryMaxLevel: 50 })).toEqual({
       physicalMinimum: 50,
       factoryMaxLevel: 50,

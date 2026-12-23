@@ -62,6 +62,8 @@ export interface Da5lSettings {
   c5Whites: 'w-warm-a-cool' | 'w-cool-a-warm';
   /** A stored Tc of 65535 (no change) applied while the RGBWAF channels are lit. */
   maskedTcStored: 'keeps-type' | 'to-tc';
+  /** A temporary colour of "no change" (Tc 65535, or every channel 255), then ACTIVATE, on gear with both. */
+  maskedLoad: 'switches-type' | 'no-change';
   /** A change of colour type (whites to colours or back) on gear with both, when a fade is set. */
   colourTypeChange: 'step' | 'fade';
   factoryPowerOnLevel: number;
@@ -86,7 +88,7 @@ export interface SettingInfo {
 
 /** Defaults until hardware day, each from the research. */
 export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
-  physicalMinimum: 85,
+  physicalMinimum: 1,
   maxLowerPullsDown: true,
   minRaiseLifts: true,
   fadeFromOff: 'jump-to-min',
@@ -113,11 +115,12 @@ export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
   pwmSteps: 0,
   acceptsLinearCurve: true,
   autoActivation: true,
-  minFastFadeCount: 0,
-  rgbwafControl: 0,
+  minFastFadeCount: 1,
+  rgbwafControl: 192,
   c2Terminals: ['WW', 'CW', 'WW', 'CW', 'unused'],
   c5Whites: 'w-warm-a-cool',
-  maskedTcStored: 'keeps-type',
+  maskedTcStored: 'to-tc',
+  maskedLoad: 'switches-type',
   colourTypeChange: 'step',
   factoryPowerOnLevel: 254,
   factorySystemFailureLevel: 254,
@@ -135,9 +138,10 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
   {
     key: 'physicalMinimum',
     unknown: 'The physical minimum',
-    default: '85 (about 1%)',
-    alternative: '1',
-    source: 'da5-l.md "The 1% floor": the manual gives a range of 1 to 100%',
+    default: '1 (0.1%)',
+    alternative: '85 (about 1%, as the manual says)',
+    source:
+      'da5-l.md, measured: both drivers report 1, and level 43 is visibly dimmer than level 85',
     hardwareDay: 'QUERY PHYSICAL MINIMUM (TEST_PLAN 10 part 2)',
   },
   {
@@ -328,8 +332,9 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
     key: 'pwmSteps',
     unknown: 'PWM steps at FA',
     default: 'no quantisation (0)',
-    alternative: 'quantise to a number of steps',
-    source: 'da5-l.md "PWM steps at 16 kHz"',
+    alternative: 'about 750 steps for FA (16 kHz), or about 6,000 for F2 (2 kHz)',
+    source:
+      'da5-l.md, second bench session: 750 fits what was seen at FA, where a 4000 K white is dark at level 1 and lit at level 5, and one channel alone is lit at level 1. Not a measured step count',
     hardwareDay: 'Count distinct lux readings at the bottom of the range (part 6)',
   },
   {
@@ -351,17 +356,17 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
   {
     key: 'minFastFadeCount',
     unknown: 'Fast fade time support',
-    default: '0 (not supported)',
-    alternative: 'a minimum count from 1 to 27',
-    source: 'dali.md section 12; da5-l.md unknowns',
+    default: '1',
+    alternative: '0 (not supported), or a higher minimum count up to 27',
+    source: 'da5-l.md, measured: both drivers answer 1 to QUERY MIN FAST FADE TIME',
     hardwareDay: 'QUERY MIN FAST FADE TIME (part 2)',
   },
   {
     key: 'rgbwafControl',
     unknown: 'RGBWAF control as shipped',
-    default: '0 (channel control, no links)',
+    default: '192',
     alternative: 'any control byte',
-    source: 'da5-l.md unknowns',
+    source: 'da5-l.md, measured: driver B answers 192 as shipped and after a change of light type',
     hardwareDay: 'QUERY RGBWAF CONTROL (part 2)',
   },
   {
@@ -383,10 +388,21 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
   {
     key: 'maskedTcStored',
     unknown: 'A stored colour temperature of 65535 applied while RGB is lit (C5)',
-    default: 'no change: the colours stay lit, as ACTIVATE treats 65535',
-    alternative: 'the colour type goes to Tc, and the whites light at the last colour temperature',
-    source: 'da5-l.md, measured on hardware day: seen on tape A only, where the type cannot change',
+    default: 'the colour type goes to Tc, and the whites light at the last colour temperature',
+    alternative: 'no change: the colours stay lit',
+    source:
+      'da5-l.md, second bench session: tape B on red went to white as the bus dropped, with 65535 stored as the failure colour',
     hardwareDay: 'On driver B with RGB lit, pull the bus supply with the profile written (part 4)',
+  },
+  {
+    key: 'maskedLoad',
+    unknown: 'A temporary colour of "no change", then ACTIVATE (C5)',
+    default: 'the gear goes to the side that was loaded, at the colour that side last had',
+    alternative: 'nothing changes',
+    source:
+      'da5-l.md, second bench session: a Tc of 65535 and ACTIVATE took tape B from red to its whites, and RGB levels of 255 and ACTIVATE took it back to red',
+    hardwareDay:
+      'Settled at the second bench session (part 4 of its walk-through). Not tried with a fade set',
   },
   {
     key: 'colourTypeChange',

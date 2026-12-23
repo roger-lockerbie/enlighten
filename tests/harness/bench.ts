@@ -83,6 +83,9 @@ export interface Bench {
   reconnect(): void;
 }
 
+/** Drivers that stop at 1% (arc 85), as the manual says: for tests of a ceiling set below the floor. */
+export const FLOOR_85 = { physicalMinimum: 85 } as const;
+
 export function makeBench(
   opts: {
     sim?: Simulator;

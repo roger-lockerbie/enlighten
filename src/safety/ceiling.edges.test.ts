@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { short } from '../dali/address.ts';
 import { decode, type Command, type Frame } from '../dali/codec.ts';
 import { framesForAll, rgbwafCommands } from '../dali/sequences.ts';
-import { asSubmit, makeBench, type Bench } from '../../tests/harness/bench.ts';
+import { asSubmit, FLOOR_85, makeBench, type Bench } from '../../tests/harness/bench.ts';
 import { Rig } from '../sim/rig.ts';
 import { benchA, channelsB } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
@@ -230,7 +230,7 @@ describe('lowering the ceiling', () => {
     ]);
   });
   it('switches off a colour mix that cannot fit, and only that', async () => {
-    const b = await bench();
+    const b = await bench(Simulator.bench({ a: benchA(FLOOR_85), b: channelsB(FLOOR_85) }));
     await b.run({
       frames: framesForAll(rgbwafCommands(B, [254, 254, 254, 254, 254, 255])),
       source: 'ui',

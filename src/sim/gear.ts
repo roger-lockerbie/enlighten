@@ -618,10 +618,13 @@ export class Da5l {
     }
     let to: Colour = cur;
     const was: Colour = { ...cur, active: cur.active ?? this.typeAt(at) };
-    // A load with every channel the gear has at MASK changes nothing, the colour type included, as
-    // a Tc of 65535 does. The bench saw a WAF load change nothing on driver B.
+    // A load of "no change" (a Tc of 65535, or every channel the gear has at MASK) still changes the
+    // side on gear with both: measured on driver B, which went from red to its whites on a masked Tc
+    // and back to red on masked RGB levels, each side as it last was (da5-l.md, second bench
+    // session). `maskedLoad` keeps the other reading, where nothing changes.
     const count = this.model.channels;
     const masked = t.type === 'rgbwaf' && t.ch.slice(0, count).every((v) => v === MASK);
+    const switches = this.profile.settings.maskedLoad === 'switches-type';
     if (t.type === 'tc' && t.tc !== MASK16) {
       let tc = t.tc;
       const out = tc < s.tcLimits.coolest || tc > s.tcLimits.warmest;
@@ -636,6 +639,12 @@ export class Da5l {
       } else s.tcOutOfRange = false;
       to = { tc, ch: cur.ch, active: 'tc' };
       s.activeType = 'tc';
+    } else if (t.type === 'tc' && switches && this.model.tc) {
+      to = { tc: cur.tc, ch: cur.ch, active: 'tc' };
+      s.activeType = 'tc';
+    } else if (t.type === 'rgbwaf' && masked && switches && count > 0) {
+      to = { tc: cur.tc, ch: cur.ch, active: 'rgbwaf' };
+      s.activeType = 'rgbwaf';
     } else if (t.type === 'rgbwaf' && !masked) {
       to = {
         tc: cur.tc,

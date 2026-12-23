@@ -4,6 +4,7 @@
 import { VirtualClock, flushMicrotasks } from '../../src/bus/clock.ts';
 import { withFloors } from '../../src/bus/timing.ts';
 import { Engine, type EngineOptions } from '../../src/engine/engine.ts';
+import { benchA, benchB, channelsB, type Da5lSettings } from '../../src/sim/profile.ts';
 import { type ExtraUnit } from '../../src/sim/settings.ts';
 import { extraUnit, Simulator } from '../../src/sim/simulator.ts';
 import { SimTransport } from '../../src/transport/sim.ts';
@@ -25,13 +26,17 @@ export function simEngine(
     start?: number;
     /** Driver B with five RGBWAF channels and no Tc, as it was modelled before the bench (ADR 0025). */
     channelsB?: boolean;
+    /** Simulator settings for both drivers, in place of the defaults. */
+    settings?: Partial<Da5lSettings>;
   } = {},
 ): SimEngine {
   const clock = new VirtualClock(o.start ?? 1000);
-  const sim =
-    o.channelsB === true
-      ? Simulator.benchWithChannels({ at: clock.now() })
-      : Simulator.bench({ at: clock.now() });
+  const set = o.settings ?? {};
+  const sim = Simulator.bench({
+    at: clock.now(),
+    a: benchA(set),
+    b: o.channelsB === true ? channelsB(set) : benchB(set),
+  });
   const extras = o.extras ?? [];
   for (const x of extras) sim.add(extraUnit(x, clock.now()));
   const simTransport = new SimTransport(sim, clock, withFloors({}), { keepLog: true });
