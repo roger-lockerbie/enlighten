@@ -6,8 +6,11 @@
 import {
   da5l,
   DEFAULT_SETTINGS,
+  OUTPUT_INDEXES,
   type Da5lProfile,
   type Da5lSettings,
+  type LightType,
+  type OutputIndex,
   type Presentation,
 } from './profile.ts';
 
@@ -57,6 +60,7 @@ export const SETTING_EDIT: Readonly<Record<keyof Da5lSettings, SettingEdit>> = {
   rgbwafControl: range(0, 255),
   c2Terminals: { kind: 'fixed' },
   c5Whites: choice('w-warm-a-cool', 'w-cool-a-warm'),
+  outputs5C: { kind: 'fixed' },
   maskedTcStored: choice('to-tc', 'keeps-type'),
   maskedLoad: choice('switches-type', 'no-change'),
   temporaryAfterStore: choice('kept', 'cleared'),
@@ -137,10 +141,42 @@ export function parseUnitSetup(input: unknown): UnitSetup | string {
 }
 
 /**
- * The bench's two units (SPEC R14.1): A is a DA5-L in C2, B a DA5-L in C5. B presents as the bench
- * measured it: Tc beside three RGBWAF channels (ADR 0025).
+ * The bench's two drivers (SPEC R14.1): A is a DA5-L in C2, B a DA5-L in C5 or 5C. In C5, B presents
+ * as the bench measured it: Tc beside three RGBWAF channels (ADR 0025).
  */
 export type BenchUnit = 'A' | 'B';
+
+/** The first short address of each bench driver. */
+export const BENCH_ADDRESS: Readonly<Record<BenchUnit, number>> = { A: 0, B: 1 };
+
+/** Tape B's light type, chosen in the app: one colour light, or five plain dimmers. */
+export type TapeBType = 'C5' | '5C';
+
+/** The first is the default. */
+export const TAPE_B_TYPES: readonly TapeBType[] = ['C5', '5C'];
+
+/** The highest first address a driver in 5C can have: it takes this one and the four after it. */
+export const MAX_BASE_5C = 63 - (OUTPUT_INDEXES.length - 1);
+
+/**
+ * The short addresses a driver takes in a light type, from its first one: five in a row in 5C, one
+ * in every other type. Throws a RangeError when they do not fit in 0 to 63.
+ */
+export function driverAddresses(lightType: LightType, base: number): number[] {
+  const max = lightType === '5C' ? MAX_BASE_5C : 63;
+  if (!Number.isInteger(base) || base < 0 || base > max)
+    throw new RangeError(
+      lightType === '5C'
+        ? `A driver in 5C takes five addresses in a row, so the first is from 0 to ${String(max)}, not ${String(base)}.`
+        : `A short address is from 0 to 63, not ${String(base)}.`,
+    );
+  return lightType === '5C' ? OUTPUT_INDEXES.map((n) => base + n) : [base];
+}
+
+/** The short addresses tape B uses on the bench: 1 in C5, 1 to 5 in 5C. */
+export function tapeBAddresses(type: TapeBType): number[] {
+  return driverAddresses(type, BENCH_ADDRESS.B);
+}
 
 export const DEFAULT_SETUP: Readonly<Record<BenchUnit, UnitSetup>> = {
   A: { presentation: 'tc', settings: {} },
@@ -164,9 +200,17 @@ export function fitBench(
   return { A: fit('A'), B: fit('B') };
 }
 
-/** The profile a bench unit is built from, for a set-up. */
-export function unitProfile(unit: BenchUnit, setup: UnitSetup): Da5lProfile {
-  return da5l(unit === 'A' ? 'C2' : 'C5', setup.presentation, setup.settings);
+/**
+ * The profile a bench unit is built from, for a set-up and a light type: C2 for A and C5 for B unless
+ * given. In 5C it is the profile of one output, the first unless given.
+ */
+export function unitProfile(
+  unit: BenchUnit,
+  setup: UnitSetup,
+  lightType: LightType = unit === 'A' ? 'C2' : 'C5',
+  output: OutputIndex = 0,
+): Da5lProfile {
+  return da5l(lightType, setup.presentation, setup.settings, output);
 }
 
 /**
@@ -180,7 +224,13 @@ export interface ExtraUnit {
 
 /** Six drivers in all, to match the visualiser's six mounts. */
 export const MAX_EXTRAS = 4;
+/**
+ * The lowest address an extra may have. It stays at 2 so that extras saved at 2 to 5 still load. In
+ * 5C tape B uses those addresses too: `extraClash` finds an extra that is in its way.
+ */
 export const EXTRA_MIN_ADDRESS = 2;
+/** The first address clear of the bench in either light type of tape B. */
+export const EXTRA_SUGGESTED_FROM = 6;
 
 /** The stable name of the extra unit at an address. */
 export const extraId = (address: number): string => `X${String(address)}`;
@@ -220,4 +270,20 @@ export function parseExtras(input: unknown): ExtraUnit[] | string {
     out.push({ address, lightType });
   }
   return out.sort((a, b) => a.address - b.address);
+}
+
+/** The first extra that sits on an address tape B uses in this light type, or undefined for none. */
+export function extraClash(extras: readonly ExtraUnit[], type: TapeBType): ExtraUnit | undefined {
+  const taken = tapeBAddresses(type);
+  return extras.find((e) => taken.includes(e.address));
+}
+
+/**
+ * The address to offer for the next extra: the lowest free one from 6 up, which suits tape B in
+ * either light type. Undefined when none is free.
+ */
+export function suggestExtraAddress(extras: readonly ExtraUnit[]): number | undefined {
+  for (let n = EXTRA_SUGGESTED_FROM; n <= 63; n++)
+    if (!extras.some((e) => e.address === n)) return n;
+  return undefined;
 }

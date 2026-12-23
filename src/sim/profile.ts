@@ -7,7 +7,12 @@
  * its assumptions about hardware from them.
  */
 
-export type LightType = 'C1' | 'C2' | 'C3' | 'C4' | 'C5';
+/**
+ * 5C is five plain dimmers in one driver: five short addresses in a row from the one set on the
+ * buttons, one for each output, each device type 6 only (da5-l.md, second bench session). One
+ * `Da5lProfile` in 5C is one of the five.
+ */
+export type LightType = 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | '5C';
 
 /**
  * How a colour light type presents colour on the bus.
@@ -19,6 +24,33 @@ export type Presentation = 'tc' | 'rgbwaf';
 
 /** What each of the five output terminals carries. */
 export type Terminal = 'R' | 'G' | 'B' | 'W' | 'WW' | 'CW' | 'mono' | 'unused';
+
+/** What an output of a DA5-L in 5C can carry. */
+export type OutputLabel = 'R' | 'G' | 'B' | 'WW' | 'CW';
+
+/** Which of the five outputs a gear in 5C is, by its place in the row of addresses. */
+export type OutputIndex = 0 | 1 | 2 | 3 | 4;
+
+/** The label of each output in 5C, in address order. */
+export type OutputOrder = readonly [
+  OutputLabel,
+  OutputLabel,
+  OutputLabel,
+  OutputLabel,
+  OutputLabel,
+];
+
+export const OUTPUT_INDEXES: readonly OutputIndex[] = [0, 1, 2, 3, 4];
+
+/** The five output terminals in the order printed on the unit (da5-l.md light types). */
+export const TERMINAL_ORDER: OutputOrder = ['R', 'G', 'B', 'WW', 'CW'];
+
+/**
+ * The order the five addresses in 5C are taken to drive the outputs in, until the bench settles it:
+ * the terminal order on the label. The DA4-L manual gives its channels consecutive addresses the
+ * same way.
+ */
+export const DEFAULT_OUTPUTS_5C: OutputOrder = TERMINAL_ORDER;
 
 export interface TcLimits {
   /** Mirek. Coolest is the smallest number. */
@@ -60,6 +92,8 @@ export interface Da5lSettings {
   rgbwafControl: number;
   c2Terminals: readonly Terminal[];
   c5Whites: 'w-warm-a-cool' | 'w-cool-a-warm';
+  /** What each of the five addresses drives in 5C, first address first. */
+  outputs5C: OutputOrder;
   /** A stored Tc of 65535 (no change) applied while the RGBWAF channels are lit. */
   maskedTcStored: 'keeps-type' | 'to-tc';
   /** A temporary colour of "no change" (Tc 65535, or every channel 255), then ACTIVATE, on gear with both. */
@@ -123,6 +157,7 @@ export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
   rgbwafControl: 192,
   c2Terminals: ['WW', 'CW', 'WW', 'CW', 'unused'],
   c5Whites: 'w-warm-a-cool',
+  outputs5C: DEFAULT_OUTPUTS_5C,
   maskedTcStored: 'to-tc',
   maskedLoad: 'switches-type',
   temporaryAfterStore: 'kept',
@@ -392,6 +427,15 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
     hardwareDay: 'QUERY ASSIGNED COLOUR, then light each white in turn (part 2 and part 6)',
   },
   {
+    key: 'outputs5C',
+    unknown: 'Which address drives which output in 5C',
+    default: 'R, G, B, WW, CW from the first address up (the label order)',
+    alternative: 'any order',
+    source:
+      'da5-l.md light types: the terminal order on the label. The DA4-L manual gives CH1 address A and CH2 address A+1',
+    hardwareDay: 'In 5C, light one address at a time and see which output comes on (part 9)',
+  },
+  {
     key: 'maskedTcStored',
     unknown: 'A stored colour temperature of 65535 applied while RGB is lit (C5)',
     default: 'the colour type goes to Tc, and the whites light at the last colour temperature',
@@ -519,18 +563,23 @@ export interface Da5lProfile {
   readonly lightType: LightType;
   readonly presentation: Presentation;
   readonly settings: Readonly<Da5lSettings>;
+  /** In 5C only: which of the driver's five outputs this gear is. */
+  readonly output?: OutputIndex;
 }
 
+/** A DA5-L's profile. `output` counts in 5C only, where it is 0 unless given. */
 export function da5l(
   lightType: LightType,
   presentation: Presentation = 'tc',
   settings: Partial<Da5lSettings> = {},
+  output: OutputIndex = 0,
 ): Da5lProfile {
   const defaultPresentation: Presentation = lightType === 'C2' ? 'tc' : 'rgbwaf';
   return {
     lightType,
     presentation: lightType === 'C2' || lightType === 'C5' ? presentation : defaultPresentation,
     settings: { ...DEFAULT_SETTINGS, ...settings },
+    ...(lightType === '5C' ? { output } : {}),
   };
 }
 
@@ -552,7 +601,7 @@ export interface ColourModel {
   readonly assigned: readonly number[];
   /** What each terminal carries. */
   readonly terminals: readonly Terminal[];
-  /** For each terminal: the RGBWAF channel it follows, 'warm' or 'cool' for Tc, 'arc' for C1, or none. */
+  /** For each terminal: the RGBWAF channel it follows, 'warm' or 'cool' for Tc, 'arc' for C1 and 5C, or none. */
   readonly sources: readonly (number | 'warm' | 'cool' | 'arc' | null)[];
 }
 
@@ -614,7 +663,7 @@ export function colourModel(p: Da5lProfile): ColourModel {
           tc: true,
           channels: 3,
           assigned: [1, 2, 3, 255, 255, 255],
-          terminals: ['R', 'G', 'B', 'WW', 'CW'],
+          terminals: TERMINAL_ORDER,
           sources: [0, 1, 2, 'warm', 'cool'],
         };
       }
@@ -623,15 +672,53 @@ export function colourModel(p: Da5lProfile): ColourModel {
         tc: false,
         channels: 5,
         assigned: [1, 2, 3, 4, 5, 255],
-        terminals: ['R', 'G', 'B', 'WW', 'CW'],
+        terminals: TERMINAL_ORDER,
         sources: p.settings.c5Whites === 'w-warm-a-cool' ? [0, 1, 2, 3, 4] : [0, 1, 2, 4, 3],
       };
+    case '5C': {
+      // The one output keeps its own place among the driver's five terminals, so five of these line
+      // up with one gear in C5.
+      const mine = p.settings.outputs5C[p.output ?? 0];
+      return {
+        dt8: false,
+        tc: false,
+        channels: 0,
+        assigned: none,
+        terminals: TERMINAL_ORDER.map((t) => (t === mine ? t : 'unused')),
+        sources: TERMINAL_ORDER.map((t) => (t === mine ? 'arc' : null)),
+      };
+    }
   }
+}
+
+/** How a level is shared between the two whites, each 0 to 1. */
+export interface WhiteShares {
+  readonly warm: number;
+  readonly cool: number;
+}
+
+/**
+ * The law for sharing a level between the warm and cool whites at a colour temperature: linear in
+ * mirek between the physical limits. At constant total the two shares add up to 1. The other law,
+ * `both-high-middle`, runs both whites high in the middle. Which one the DA5-L follows is a
+ * placeholder until it is measured (the `tcMix` setting).
+ */
+export function whiteShares(
+  mirek: number,
+  limits: Pick<TcLimits, 'physicalCoolest' | 'physicalWarmest'> = DEFAULT_SETTINGS.tcLimits,
+  law: Da5lSettings['tcMix'] = 'constant-total',
+): WhiteShares {
+  const span = limits.physicalWarmest - limits.physicalCoolest;
+  const warm = span > 0 ? Math.min(1, Math.max(0, (mirek - limits.physicalCoolest) / span)) : 0.5;
+  const cool = 1 - warm;
+  return law === 'constant-total'
+    ? { warm, cool }
+    : { warm: Math.min(1, 2 * warm), cool: Math.min(1, 2 * cool) };
 }
 
 /** The device types QUERY DEVICE TYPE reports. */
 export function deviceTypes(p: Da5lProfile): number[] {
-  if (p.lightType === 'C1') return [6];
+  if (p.lightType === 'C1' || p.lightType === '5C') return [6];
   return p.settings.deviceTypes === 'dt6-and-dt8' ? [6, 8] : [8];
 }
 

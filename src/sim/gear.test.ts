@@ -9,9 +9,13 @@ import { decodeStatus } from '../dali/reply.ts';
 import { rgbwafCommands, tcCommands } from '../dali/sequences.ts';
 import { BUS_FAILURE_MS, Da5l, IDENTIFY_MS, POWER_UP_MS, RESET_DEAF_MS } from './gear.ts';
 import {
+  colourModel,
   da5l,
+  DEFAULT_OUTPUTS_5C,
   DEFAULT_SETTINGS,
+  deviceTypes,
   SETTINGS_INFO,
+  whiteShares,
   type Da5lSettings,
   type LightType,
 } from './profile.ts';
@@ -239,6 +243,78 @@ describe('C5 as the DA5-L presents it: Tc beside three RGB channels', () => {
   it('reports Tc and three channels', () => {
     const r = rig({}, 'C5', 'tc');
     expect(r.ask('DT8_QUERY_COLOUR_TYPE_FEATURES', 0)).toBe(98);
+  });
+});
+
+describe('5C: one plain dimmer for each output', () => {
+  const outputs = [0, 1, 2, 3, 4] as const;
+  it('gives each address one output, by default in the order on the label', () => {
+    for (const n of outputs) {
+      const p = da5l('5C', 'tc', {}, n);
+      const m = colourModel(p);
+      const label = DEFAULT_OUTPUTS_5C[n];
+      expect(p.output).toBe(n);
+      expect(deviceTypes(p)).toEqual([6]);
+      expect([m.dt8, m.tc, m.channels]).toEqual([false, false, 0]);
+      expect(m.terminals).toEqual(outputs.map((t) => (t === n ? label : 'unused')));
+      expect(m.sources).toEqual(outputs.map((t) => (t === n ? 'arc' : null)));
+    }
+    expect(DEFAULT_OUTPUTS_5C).toEqual(['R', 'G', 'B', 'WW', 'CW']);
+  });
+  it('follows another order, with each label kept at its own terminal', () => {
+    const outputs5C = ['WW', 'CW', 'R', 'G', 'B'] as const;
+    const m = colourModel(da5l('5C', 'tc', { outputs5C }, 0));
+    expect(m.terminals).toEqual(['unused', 'unused', 'unused', 'WW', 'unused']);
+    expect(m.sources).toEqual([null, null, null, 'arc', null]);
+  });
+  it('is the first output unless told, and other light types have none', () => {
+    expect(da5l('5C').output).toBe(0);
+    expect(da5l('5C', 'tc').presentation).toBe('rgbwaf');
+    expect('output' in da5l('C5', 'tc', {}, 3)).toBe(false);
+  });
+  it('answers as device type 6 only, and hears no colour command', () => {
+    const r = new Rig(Simulator.bench({ tapeB: '5C' }));
+    for (const a of [1, 2, 3, 4, 5]) {
+      expect(r.ask('QUERY_DEVICE_TYPE', a)).toBe(6);
+      expect(r.ask('DT8_QUERY_COLOUR_TYPE_FEATURES', a)).toBe('none');
+      expect(r.ask('DT6_QUERY_DIMMING_CURVE', a)).toBe(0);
+      expect(r.ask('QUERY_OPERATING_MODE', a)).toBe(0);
+    }
+    r.to('DAPC', 1, 200);
+    const before = gearOf(r, 'B.0').outputAt(r.t);
+    r.run(rgbwafCommands(short(1), [0, 0, 254, 255, 255, 255]));
+    r.run(tcCommands(short(1), 250));
+    expect(gearOf(r, 'B.0').outputAt(r.t)).toEqual(before);
+  });
+});
+
+describe('sharing a level between the two whites', () => {
+  it('is linear in mirek between the physical limits, at constant total', () => {
+    expect(whiteShares(400)).toEqual({ warm: 1, cool: 0 });
+    expect(whiteShares(160)).toEqual({ warm: 0, cool: 1 });
+    expect(whiteShares(280)).toEqual({ warm: 0.5, cool: 0.5 });
+    expect(whiteShares(220).warm).toBeCloseTo(0.25, 12);
+    // Outside the limits it holds at the end.
+    expect(whiteShares(1000)).toEqual({ warm: 1, cool: 0 });
+    expect(whiteShares(10)).toEqual({ warm: 0, cool: 1 });
+  });
+  it('takes other limits, the other law, and limits with no span', () => {
+    const limits = { physicalCoolest: 200, physicalWarmest: 300 };
+    expect(whiteShares(250, limits)).toEqual({ warm: 0.5, cool: 0.5 });
+    expect(whiteShares(250, limits, 'both-high-middle')).toEqual({ warm: 1, cool: 1 });
+    expect(whiteShares(225, limits, 'both-high-middle')).toEqual({ warm: 0.5, cool: 1 });
+    expect(whiteShares(200, { physicalCoolest: 200, physicalWarmest: 200 })).toEqual({
+      warm: 0.5,
+      cool: 0.5,
+    });
+  });
+  it('is the law the gear follows', () => {
+    const r = rig({}, 'C5', 'tc');
+    r.to('DAPC', 0, 200);
+    r.run(tcCommands(short(0), 233));
+    const { warm, cool } = whiteShares(233);
+    const arc = arcToFraction(200);
+    expect(gearOf(r).outputAt(r.t).terminals).toEqual([0, 0, 0, arc * warm, arc * cool]);
   });
 });
 
@@ -924,6 +1000,30 @@ describe('10. queries', () => {
     const r = rig({}, 'C1');
     expect(r.ask('QUERY_DEVICE_TYPE', 0)).toBe(6);
     expect(r.ask('DT8_QUERY_COLOUR_TYPE_FEATURES', 0)).toBe('none');
+  });
+  it('reads memory bank 0 as both bench drivers did', () => {
+    const read = (r: Rig, address: number) => {
+      r.dtr(1, 0);
+      return Array.from({ length: 28 }, (_, location) => {
+        r.dtr(0, location);
+        return r.ask('READ_MEMORY_LOCATION', address);
+      });
+    };
+    const measured = (index: number) => [
+      ...[26, 'none', 1, 6, 88, 35, 50, 168, 252, 2, 1],
+      // The identification number is a made-up one.
+      ...[0, 0, 0, 0, 0, 0, 0, 1],
+      ...[1, 0, 8, 8, 255, 0, 1, index, 'none'],
+    ];
+    expect(read(rig({}, 'C2'), 0)).toEqual(measured(0));
+    expect(read(rig({}, 'C5'), 0)).toEqual(measured(0));
+    const five = new Rig(Simulator.bench({ tapeB: '5C' }));
+    for (const n of [0, 1, 2, 3, 4]) expect(read(five, 1 + n), String(n)).toEqual(measured(n));
+    // The GTIN is the one the DALI Alliance lists for the DA5-L.
+    const gtin = measured(0)
+      .slice(3, 9)
+      .reduce<number>((sum, b) => sum * 256 + Number(b), 0);
+    expect(gtin).toBe(6975617411324);
   });
   it('reads memory bank 0 and moves DTR0 on', () => {
     const r = rig();

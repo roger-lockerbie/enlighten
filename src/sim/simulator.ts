@@ -7,17 +7,43 @@ import type { Frame } from '../dali/codec.ts';
 import type { BusReply } from '../dali/reply.ts';
 import type { TxFrame } from '../dali/sequences.ts';
 import { Da5l, type ChannelDrive, type Da5lOptions } from './gear.ts';
-import { benchA, benchB, channelsB, type Da5lProfile } from './profile.ts';
-import { extraId, extraProfile, type ExtraUnit } from './settings.ts';
+import {
+  benchA,
+  benchB,
+  channelsB,
+  OUTPUT_INDEXES,
+  type Da5lProfile,
+  type LightType,
+  type OutputIndex,
+} from './profile.ts';
+import {
+  BENCH_ADDRESS,
+  driverAddresses,
+  extraId,
+  extraProfile,
+  unitProfile,
+  type BenchUnit,
+  type ExtraUnit,
+  type TapeBType,
+  type UnitSetup,
+} from './settings.ts';
 
 /** From the start of the first copy of a send-twice pair to the start of the second: one frame and a priority 1 settle. */
 export const SEND_TWICE_GAP_MS = 14.2 + 14.0;
 
+/** One gear on the bus: a whole driver, or one of the five outputs of a driver in 5C. */
 export interface SimUnit {
-  /** A stable name for the physical unit, since short addresses can change. */
+  /** A stable name for the gear, since short addresses can change. */
   readonly id: string;
   readonly gear: Da5l;
+  /** The driver this gear is part of. Absent means the gear is a whole driver, named by its id. */
+  readonly driver?: string;
+  /** In 5C: which of the driver's outputs this gear is. */
+  readonly output?: OutputIndex;
 }
+
+/** The driver a unit is part of. */
+export const driverOf = (u: SimUnit): string => u.driver ?? u.id;
 
 export class Simulator {
   private readonly units: SimUnit[];
@@ -26,12 +52,20 @@ export class Simulator {
     this.units = units;
   }
 
-  /** The bench as SPEC R14.1 sets it: driver A at address 0 in C2, driver B at address 1 in C5. */
-  static bench(opts: { a?: Da5lProfile; b?: Da5lProfile; at?: number } = {}): Simulator {
+  /**
+   * The bench as SPEC R14.1 sets it: driver A at address 0 in C2, and driver B at address 1 in C5, or
+   * at 1 to 5 in 5C. `tapeB` sets B's light type. Without it B keeps the light type of its profile,
+   * which is C5 unless given.
+   */
+  static bench(
+    opts: { a?: Da5lProfile; b?: Da5lProfile; tapeB?: TapeBType; at?: number } = {},
+  ): Simulator {
+    const a = opts.a ?? benchA();
+    const b = opts.b ?? benchB();
     const at = opts.at ?? 0;
     return new Simulator([
-      { id: 'A', gear: new Da5l(opts.a ?? benchA(), { shortAddress: 0, at }) },
-      { id: 'B', gear: new Da5l(opts.b ?? benchB(), { shortAddress: 1, at, seed: 0x1234567 }) },
+      ...driverUnits({ unit: 'A', lightType: a.lightType, setup: a, at }),
+      ...driverUnits({ unit: 'B', lightType: opts.tapeB ?? b.lightType, setup: b, at }),
     ]);
   }
 
@@ -73,6 +107,21 @@ export class Simulator {
 
   unit(id: string): SimUnit | undefined {
     return this.units.find((u) => u.id === id);
+  }
+
+  /** Every unit of a driver, in order: one, or the five outputs of a driver in 5C. */
+  unitsOf(driver: string): SimUnit[] {
+    return this.units.filter((u) => driverOf(u) === driver);
+  }
+
+  /**
+   * Put a set of units in place of all of a driver's, where its first one stood, or add them at the
+   * end when the driver is not there. The other units keep their order.
+   */
+  replaceDriver(driver: string, units: readonly SimUnit[]): void {
+    const i = this.units.findIndex((u) => driverOf(u) === driver);
+    this.remove((u) => driverOf(u) === driver);
+    this.units.splice(i < 0 ? this.units.length : i, 0, ...units);
   }
 
   /** The gear that a frame to this address reaches now. */
@@ -130,8 +179,54 @@ export class Simulator {
 
   /** An independent copy, for predicting what a transaction would do. */
   fork(): Simulator {
-    return new Simulator(this.units.map((u) => ({ id: u.id, gear: u.gear.clone() })));
+    return new Simulator(this.units.map((u) => ({ ...u, gear: u.gear.clone() })));
   }
+}
+
+export interface DriverOptions {
+  readonly unit: BenchUnit;
+  readonly lightType: LightType;
+  readonly setup: UnitSetup;
+  /**
+   * The first short address, or null for none. Left out, it is the bench address (0 for A, 1 for B),
+   * or none for a fresh driver.
+   */
+  readonly base?: number | null;
+  /** The time the units start at. */
+  readonly at?: number;
+  /**
+   * Start as the driver comes out of a change of light type: lit at 254 with its limits at 254, and
+   * with no short address unless `base` gives the one set again at the buttons.
+   */
+  readonly fresh?: boolean;
+}
+
+/** Driver B's random address seed. In 5C each output adds its index, so the five draw apart. */
+const SEED_B = 0x1234567;
+
+/**
+ * The units of one bench driver: one, named by the driver, or in 5C five, named `B.0` to `B.4` in
+ * address order. Throws a RangeError when the addresses do not fit, as a first address above 59 in
+ * 5C does not.
+ */
+export function driverUnits(o: DriverOptions): SimUnit[] {
+  const fresh = o.fresh === true;
+  const base = o.base === undefined ? (fresh ? null : BENCH_ADDRESS[o.unit]) : o.base;
+  const addresses = base === null ? [] : driverAddresses(o.lightType, base);
+  const gear = (output: OutputIndex) =>
+    new Da5l(unitProfile(o.unit, o.setup, o.lightType, output), {
+      shortAddress: addresses[output] ?? null,
+      at: o.at ?? 0,
+      fresh,
+      ...(o.unit === 'B' ? { seed: SEED_B + output } : {}),
+    });
+  if (o.lightType !== '5C') return [{ id: o.unit, driver: o.unit, gear: gear(0) }];
+  return OUTPUT_INDEXES.map((output) => ({
+    id: `${o.unit}.${String(output)}`,
+    driver: o.unit,
+    output,
+    gear: gear(output),
+  }));
 }
 
 /** The simulated unit for an extra driver, off and at its address. Each has its own seed. */
