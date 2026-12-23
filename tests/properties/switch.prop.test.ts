@@ -1,5 +1,5 @@
 /**
- * P-switch against the rate guard: a plate mashed by a person, with every button type and with
+ * P-switch against the flash limit: a plate mashed by a person, with every button type and with
  * timers anywhere in their ranges, sends only through the governor, so no light flashes more than three
  * times a second. The checker measures the simulator's output, apart from the guard.
  */
@@ -78,7 +78,7 @@ async function check(family: Family, layout: Layout): Promise<void> {
   );
 }
 
-describe('P-switch against the rate guard', () => {
+describe('P-switch against the flash limit', () => {
   for (const [family, layout] of [
     ['zencontrol', 4],
     ['coupler', 4],

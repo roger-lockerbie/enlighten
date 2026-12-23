@@ -252,6 +252,8 @@ function followColour(gear: Da5l | undefined, i: AddressInfo, cmd: Command): voi
     i.coloursStored =
       i.colourLoaded === true ? (i.coloursStored ?? 0) | bit : (i.coloursStored ?? 0) & ~bit;
   if (cmd.id === 'GO_TO_SCENE') {
+    // A slot read back as empty, with no colour stored in it since, changes nothing.
+    if (i.scenes?.[cmd.value ?? 0] === 255 && ((i.coloursStored ?? 0) & bit) === 0) return;
     i.colourKnown = ((i.coloursStored ?? 0) & bit) !== 0;
     i.colourLoaded = undefined;
     i.sideRead = undefined;

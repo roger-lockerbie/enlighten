@@ -59,7 +59,7 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 - R6.3 Raising needs a confirmation that states the old and new values. Scripts, sequences, effects, switches and imports cannot raise it.
 - R6.4 The top bar shows the ceiling and, for each address, whether the driver's MAX LEVEL matches it: verified, pending or mismatch.
 - R6.5 A ceiling below a driver's physical minimum is refused, with the lowest value that driver can hold.
-- R6.6 For RGBWAF gear, arc fraction times the sum of channel fractions is held to the ceiling. This part exists only in the app. Gear that reports Tc and RGBWAF channels both lights one colour type at a time. Where the app knows the colour (the simulator), the side that is lit counts alone: the whites as one channel, or the sum of the channels. Where it does not (a hardware connection), the gear counts as the brighter of its two sides (ADR 0025).
+- R6.6 For RGBWAF gear, arc fraction times the sum of channel fractions is held to the ceiling. This part exists only in the app. Gear that reports Tc and RGBWAF channels both lights one colour type at a time. The side that is lit counts alone: the whites as one channel, or the sum of the channels. In the simulator the app always knows which side that is. On hardware it goes by the colour it last set, the colour it stored in a scene it recalls, or the side the driver reports. Where it knows none of these, the gear counts as the brighter of its two sides (ADR 0025, ADR 0028). Tape B in 5C is five plain dimmers that light one tape, so the sum of their five levels is held to the ceiling instead, and a mix over it is lowered as a whole with its colour kept (ADR 0029).
 
 **S1. Gear safety profile.**
 

@@ -776,7 +776,7 @@ describe('the colour on hardware, which the ceiling rests on (SPEC R6.6)', () =>
     };
     const store = (scene: number) => [c('DTR0', undefined, 90), c('SET_SCENE', A, scene)];
     const g = bench();
-    sendAll(g, [...load(254, 0, 0), ...store(3), ACT]);
+    sendAll(g, [...store(4), ...load(254, 0, 0), ...store(3), ACT]);
     expect(recalled(g, 4)).toBe(false);
     expect(recalled(g, 3)).toBe(true);
     expect(top(g)).toBe(220);
@@ -791,6 +791,23 @@ describe('the colour on hardware, which the ceiling rests on (SPEC R6.6)', () =>
     sendAll(s, [...load(254, 0, 0), ...store(3)]);
     expect(scanInto(s, 0, c5, 9000).ok).toBe(true);
     expect(recalled(s, 3, 11_000)).toBe(false);
+  });
+
+  it('keeps what it knows of the colour when a slot read back as empty is recalled', () => {
+    const g = bench();
+    sendAll(g, [...load(254, 0, 0), ACT, c('DAPC', A, 200)]);
+    const recall = tx([c('GO_TO_SCENE', A, 4)]);
+    expect(g.judge(recall, 9000).kind).toBe('allow');
+    tell(g, c('GO_TO_SCENE', A, 4), undefined, 9000);
+    expect([known(g), top(g)]).toEqual([true, 220]);
+    // The side the gear named stands as well.
+    const w = bench();
+    tell(w, c('DT8_QUERY_COLOUR_STATUS', A), reply(0x20), 4000);
+    tell(w, c('GO_TO_SCENE', A, 4), undefined, 9000);
+    expect([w.addressInfo(0)?.sideRead, top(w)]).toEqual(['tc', 220]);
+    // Written since it was read, the slot is not known to be empty.
+    sendAll(g, [c('DTR0', undefined, 255), c('SET_SCENE', A, 4), c('GO_TO_SCENE', A, 4)], 11_000);
+    expect(known(g)).toBe(false);
   });
 
   it('refuses a scene whose level is over the ceiling with every channel full, and allows a lower one', () => {
@@ -820,7 +837,7 @@ describe('the colour on hardware, which the ceiling rests on (SPEC R6.6)', () =>
     sendAll(g, [...load(254, 254, 254), ACT], 6000);
     expect([g.addressInfo(0)?.sideRead, top(g)]).toEqual([undefined, third]);
     status(reply(0x20));
-    sendAll(g, [c('GO_TO_SCENE', A, 2)], 8000);
+    sendAll(g, [c('DTR0', undefined, 90), c('SET_SCENE', A, 2), c('GO_TO_SCENE', A, 2)], 8000);
     expect([g.addressInfo(0)?.sideRead, top(g)]).toEqual([undefined, third]);
   });
 

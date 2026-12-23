@@ -23,7 +23,7 @@ export const MAX_TRIES = 40;
  * Send what `build` says, as one transaction, until it is done or needs nothing more. The commands are
  * worked out again before each attempt, so a wait for the flash limit never sends a stale command:
  * gear a person has turned off meanwhile is left alone (security review S5-L4). It gives up when the
- * rate guard's next retry time is after `deadline`, but always makes the first attempt.
+ * flash limit's next retry time is after `deadline`, but always makes the first attempt.
  */
 export async function sendFresh(
   submit: Submit,
@@ -54,8 +54,7 @@ export async function sendFresh(
  * ceiling the MAX LEVEL write and the hold go together: gear that pulls its output down to a lower
  * MAX LEVEL lands there at once, and the DAPC holds gear that does not. All addresses are tried as one
  * transaction, which the flash limit counts once for the room. If the governor will not take that,
- * each address is tried alone, and if it will not take the MAX LEVEL write either (on hardware with a
- * colour unknown it counts as two hard steps), the hold goes alone.
+ * each address is tried alone, and if it will not take the MAX LEVEL write either, the hold goes alone.
  */
 export async function lowerCeiling(
   governor: Governor,
