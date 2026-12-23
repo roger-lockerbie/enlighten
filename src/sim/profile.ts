@@ -100,6 +100,8 @@ export interface Da5lSettings {
   maskedLoad: 'switches-type' | 'no-change';
   /** The temporary colour after SET SCENE, SET POWER ON LEVEL or SET SYSTEM FAILURE LEVEL. */
   temporaryAfterStore: 'cleared' | 'kept';
+  /** Which colour GO TO SCENE shows when the scene has one and a temporary colour is loaded too. */
+  waitingColourAtRecall: 'scene-wins' | 'waiting-wins';
   /** Which side QUERY COLOUR STATUS names while a temporary colour is loaded and not activated. */
   colourStatusNames: 'loaded' | 'lit';
   /** A change of colour type (whites to colours or back) on gear with both, when a fade is set. */
@@ -161,6 +163,7 @@ export const DEFAULT_SETTINGS: Readonly<Da5lSettings> = {
   maskedTcStored: 'to-tc',
   maskedLoad: 'switches-type',
   temporaryAfterStore: 'kept',
+  waitingColourAtRecall: 'scene-wins',
   colourStatusNames: 'loaded',
   colourTypeChange: 'step',
   factoryPowerOnLevel: 254,
@@ -433,7 +436,8 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
     alternative: 'any order',
     source:
       'da5-l.md light types: the terminal order on the label. The DA4-L manual gives CH1 address A and CH2 address A+1',
-    hardwareDay: 'In 5C, light one address at a time and see which output comes on (part 9)',
+    hardwareDay:
+      'In 5C, light one address at a time and see which output comes on (TEST_PLAN part 10)',
   },
   {
     key: 'maskedTcStored',
@@ -463,6 +467,17 @@ export const SETTINGS_INFO: readonly SettingInfo[] = [
       'IEC 62386-209 as read in dali.md section 11: only ACTIVATE and a level command use the temporary colour. The bench points the other way and has not settled it: on hardware day, with a colour loaded, POWER ON LEVEL stored and then SYSTEM FAILURE LEVEL stored, the failure colour stayed as shipped, as if the second store had no colour to take (S12-D2)',
     hardwareDay:
       'Load a colour, send SET SCENE, then a level, and see whether the colour comes in (TEST_PLAN part 9)',
+  },
+  {
+    key: 'waitingColourAtRecall',
+    unknown: 'GO TO SCENE to a scene with a colour, while a temporary colour is loaded',
+    default: 'the scene’s colour shows, and the temporary colour stays loaded',
+    alternative:
+      'the temporary colour comes in with the level, and the scene’s colour does not show',
+    source:
+      'No source. A look written from the Looks page lost its colour on tape A at the second bench session, with a "no change" colour left loaded after the store (S12-G5). This is one of three readings that fit',
+    hardwareDay:
+      'Store a scene with a colour, load a Tc of 65535 with no ACTIVATE, then GO TO SCENE (BENCH_SESSION_3 part 2f)',
   },
   {
     key: 'colourStatusNames',

@@ -1055,7 +1055,11 @@ export class Da5l {
             } else this.setNow(0, at);
           } else this.goTo(this.clampLevel(level), ms, at);
         }
-        if (colour !== null) this.applyStoredColour(colour, at, ms);
+        const waits =
+          set.waitingColourAtRecall === 'waiting-wins' &&
+          s.autoActivation &&
+          s.temp.type !== 'none';
+        if (colour !== null && !waits) this.applyStoredColour(colour, at, ms);
         else this.autoActivate(at, ms);
         return undefined;
       }

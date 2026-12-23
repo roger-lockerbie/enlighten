@@ -66,6 +66,7 @@ export const SETTING_EDIT: Readonly<Record<keyof Da5lSettings, SettingEdit>> = {
   maskedTcStored: choice('to-tc', 'keeps-type'),
   maskedLoad: choice('switches-type', 'no-change'),
   temporaryAfterStore: choice('kept', 'cleared'),
+  waitingColourAtRecall: choice('scene-wins', 'waiting-wins'),
   colourStatusNames: choice('loaded', 'lit'),
   colourTypeChange: choice('step', 'fade'),
   factoryPowerOnLevel: range(0, 255),

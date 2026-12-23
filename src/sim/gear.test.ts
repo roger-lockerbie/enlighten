@@ -211,6 +211,19 @@ describe('C5 as the DA5-L presents it: Tc beside three RGB channels', () => {
       }
     });
   }
+  for (const mode of ['scene-wins', 'waiting-wins'] as const) {
+    it(`a scene with a colour, recalled while a colour waits: ${mode}`, () => {
+      const r = rig({ waitingColourAtRecall: mode }, 'C2');
+      r.run(tcCommands(short(0), 250, false));
+      r.set('SET_SCENE', 0, 170, 2);
+      r.run(tcCommands(short(0), 300));
+      // "No change" is loaded and left there, as a store left it before Stage 12b.
+      r.run(tcCommands(short(0), 0xffff, false));
+      r.to('GO_TO_SCENE', 0, 2);
+      expect(gearOf(r).levelAt(r.t + 60_000)).toBe(170);
+      expect(gearOf(r).colourAt(r.t + 60_000).tc).toBe(mode === 'scene-wins' ? 250 : 300);
+    });
+  }
   it('a load of "no change" on gear with one side changes nothing', () => {
     const r = rig({}, 'C2');
     r.run(tcCommands(short(0), 250));
