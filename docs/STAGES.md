@@ -35,6 +35,7 @@ Fable goes where depth of reasoning pays most: the research, the light and colou
 | 11    | Hardening, independent review, going public             | Fable (owner's choice)         | yes       |
 | 11b   | User documentation                                      | Fable (owner's choice)         | yes       |
 | 12    | Hardware day, whenever the hasseb arrives after Stage 4 | Opus                           | yes       |
+| 12b   | Tape B as C5 or 5C, chosen in the app                   | Opus (owner's choice)          | yes       |
 
 The repo goes to GitHub as a private repo in Stage 0, so CI and backups run from the first day. It goes public in Stage 11, after the independent review and only with my yes.
 
@@ -276,3 +277,48 @@ Run whenever the hasseb arrives, once Stage 4 is merged.
 8. Walk the manual's hardware ledger (`docs/manual/hardware-ledger.md`): correct each page it names from what the bench showed, regenerate the tables and re-take the pictures (ADR 0024).
 
 Done when: the divergence log is clear or explained, and the stage-close checklist passes.
+
+## Stage 12b: Tape B as C5 or 5C, chosen in the app
+
+Added on 2026-12-24 at the owner's request, after Stage 12 and before the bench computer stage. Run it on the newest Opus, in plan mode.
+
+### Why
+
+The DALI half of the bench is there to answer two questions for the client. Enlighten is DALI only: the pixel tape and the ENTTEC OCTO are tested apart from it.
+
+1. Can DALI colour tape (RGB with two whites) do simple effects well enough to replace some of the pixel tape?
+2. If the client wants architectural lighting in colour, not only tunable white, which light type gives the more pleasing colours?
+
+Both need the same looks and effects played on driver B in each of its two useful light types, with nothing redone in between:
+
+- **C5:** one address, colour commands, whites or colours and never both (measured in Stage 12).
+- **5C:** five addresses, one plain dimmer for each output, so white and colour can be lit together. A colour is up to five levels sent one after another at about six frames a second.
+
+The comparisons the owner wants to make on the bench: whether an effect that works in C5 still works in 5C or lags too much, and whether white blended with colour in 5C gives pastels that please more than C5's colours.
+
+### What is known already
+
+Read `docs/research/da5-l.md` (the measured section), `docs/HARDWARE_LIMITS.md` and ADR 0025 and ADR 0027 first.
+
+- The light type and the PWM frequency are set with the two buttons on the driver. Neither manual gives a DALI command for either.
+- The light type can be read from a scan. In C5 driver B answers at one address as device types 6 and 8. In 5C it answers at five addresses in a row from the one set on the buttons, each as device type 6 only.
+- A change of light type resets the driver, each way: no short address (the display shows FF), full output, MAX LEVEL 254, and POWER ON LEVEL and SYSTEM FAILURE LEVEL 254. The address has to be set on the buttons again and the safety profile written again, and the tape is at full until then.
+- A change of PWM frequency keeps the stored settings. No way to read the frequency over DALI is known.
+- Mixing a colour in 5C is untried, and so is which address drives which output.
+
+### Steps
+
+1. **Settle what can be done over DALI.** Look once more, with sources, for any way to set or read the light type or the PWM frequency over the bus (the manuals, the memory banks, the driver's replies). The Stage 12 answer is that neither can be set, the light type can be told from a scan, and the frequency cannot be read. Record what is found in `docs/research/da5-l.md`. If the frequency cannot be read, the app keeps it as a note the user sets by hand, and says so.
+2. **A light type setting for tape B,** C5 or 5C, on the Devices page, kept in the workspace. It is the only thing the user changes. On the simulator it switches the simulated driver. On hardware it starts the check in step 3.
+3. **The alignment check.** On connecting, on a rescan and when the setting changes, the app reads which light type driver B is in and compares it with the setting. When they differ it says so in plain words and gives the full button steps to change the driver, with what to expect: the tape goes to full, the address shows FF and has to be set, and the app then writes the safety profile again. It does not drive tape B until the two agree. A driver found lit after a change is switched off, as on connecting.
+4. **One fitting, either way.** Looks, scenes, sequences, effects, the Playground, the console's colour commands and the visualiser treat tape B as one light in both light types. The engine turns what is asked for into C5's colour commands or 5C's levels on five addresses. Nothing designed in one light type has to be redone for the other. The plan decides what a colour that needs white and colour together does in C5, which cannot light both, and the app says when a look is shown differently for that reason.
+5. **White and colour together.** In 5C a look can carry a colour and a white, for pastels. The design pages offer it, and the visualiser shows it.
+6. **Keep the change of colour short.** Five frames take about 0.8 s at the hasseb's pace, which may show as a shift of colour. Use groups and scenes (one GO TO SCENE to a group changes all five outputs in one frame) where they help, and say in the app when a sequence or effect asks for more frames than the bus carries.
+7. **The governor.** The rate guard counts the five addresses as one light: five outputs each allowed one swing a second must not add up to five swings a second from one tape. This change comes with property tests that try to defeat it, by address, group, broadcast, scene and raw frame. The ceiling counts the five outputs' mix as it does a colour mix, as best effort. Panic and the safe level cover all five addresses. The safety profile is written to each of the five.
+8. **The simulator.** Model the DA5-L in 5C from what was measured: five device type 6 addresses in a row, and the reset on a change of light type. Anything unknown is a profile setting with a sourced default and a line on the bench list.
+9. **A bench session,** with self-contained instructions written for the owner: which address drives which output, mixing a colour in 5C, the same effects in C5 and in 5C side by side for lag, pastels in 5C against colours in C5, a change of light type with the app's check and instructions, and the PWM frequency at 2 kHz and 16 kHz for each. Record the results in `docs/research/da5-l.md`, and what they mean for the house in `docs/HARDWARE_LIMITS.md`.
+10. **Docs:** an ADR for the design, SPEC and UI, the manual with its hardware ledger, and the test plan.
+
+Not in this stage: the Raspberry Pi, LAN access and the OCTO bridge, and pixel tape of any kind.
+
+Done when: the same workspace plays on tape B in C5 and in 5C with only the setting changed, on the simulator and on the bench, the app tells the user when the driver and the setting differ and how to bring them into line, the bench session's two questions have recorded answers, and the stage-close checklist passes.

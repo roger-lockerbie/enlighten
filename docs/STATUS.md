@@ -4,7 +4,7 @@
 
 Stages 0 to 11 are merged. The repo is public under Apache-2.0, and v0.1.0 was released on 2026-11-26 from `8d66815`, with the owner's yes to the licence, the public switch and the tag. Between stages, the console gained help for every DALI command and `explain` (ADR 0023), merged as PR 25 on 2026-11-26. Version 0.2.0 carries it, tagged at the owner's request. Stage 11b (user documentation, ADR 0024) is PR 27, and version 0.3.0 carries it, tagged at the owner's request on 2026-11-27.
 
-Stage 12 (hardware day) is in progress on the branch `stage-12-hardware-day`, not pushed. The hasseb and both drivers are on the bench, and the first bench session was on 2026-12-22. The fixes it led to have passed `pnpm verify` and both reviews, and none has been tried on the hardware yet. A second bench session is next: see "Next" at the end.
+Stage 12 (hardware day) is merged as PR 47 (2026-12-24), after two bench sessions on 2026-12-22 and 2026-12-23. Stage 12b is next and not started: tape B as C5 or 5C, chosen in the app (`docs/STAGES.md`). See "Next" at the end.
 
 ## Done in Stage 0
 
@@ -454,7 +454,7 @@ Not done, and why:
 - **Development tools updated** (PR 29, 2026-11-27): fast-check 4.10.3, typescript-eslint 8.73.0 and prettier-plugin-svelte 4.2.0, which re-laid 28 Svelte files with no change to what they draw. Not in a release: v0.3.0 was built before it.
 - **The spike branch is a tag.** `spike/stage-2-stack` was deleted, and its one commit, `9730a32`, is kept as the tag `archive/spike-stage-2` (ADR 0002 cites that commit).
 
-## Stage 12 (hardware day), in progress
+## Stage 12 (hardware day), merged
 
 Branch `stage-12-hardware-day`, on Fable by the owner's choice (the plan said Opus). The owner runs it in two passes: first with no tapes connected, then with them. Started 2026-12-22.
 
@@ -539,7 +539,8 @@ None of these has shown a fault in the app. Each failed once or twice on a CI ru
 Limits that come from the bench hardware itself are kept in `docs/HARDWARE_LIMITS.md`, for the review of what to use in the house. Add to it after every bench session.
 
 - **The second bench session of Stage 12 is done (2026-12-23).** Every part of `docs/BENCH_SESSION_2.md` was run. The measurements are in `docs/research/da5-l.md` and `docs/research/hasseb.md`, the limits for the house review in `docs/HARDWARE_LIMITS.md`, and what the session showed to be wrong in the app, the simulator and the tools in `docs/SECURITY_FINDINGS.md` as S12-G1 to G13. Passed: a lost bus on whites, both sides of tape B, Both mode with no divergence, Panic, and all 12 fade measurements. Found: a masked colour load switches tape B's side, a scene keeps a colour only when it is handed over, fades run as the standard says, the drivers dim below 1%, and the units offer 5C. The work that followed is done for G1 to G4, G9, G10 and G11. Still open: why a look written from the Looks page lost its colour (G5), one lost colour hand-over (G6), allowing fades on hardware (G8, after Stage 12 with S12-E8), and storing a tape's real colour range (G13, the owner's decision). `docs/TEST_PLAN.md` part 9 is the short list for the next time the bench is on. The security and DALI reviews of this work found no way past the rate guard. What they did find is S12-H1 to H12 in `docs/SECURITY_FINDINGS.md`: eight fixed, one accepted, and four left open with reasons.
-- **Then Stage 12 closes** with driver B as C5: walk the manual's hardware ledger, `pnpm verify`, push and PR when the owner asks.
+- **Stage 12 is closed and merged** as PR 47 on 2026-12-24, with driver B as C5.
 - **Decided by the owner on 2026-12-23:** the simulator takes the drivers' measured values after the second bench session (S12-E10), a stored power-on colour above the ceiling is accepted for this stage and fixed after it (S12-E5), and the Playground's side choice on hardware waits for the stage that relaxes the hardware rules (S12-E8). Still open: whether the `rate` unlock gets a control for the swing limit.
 - **Older, still open:** the owner's decisions on S9-P1 and S9-T1, the hidden-tab check by hand, and the flaky mounts test above.
-- **After Stage 12:** the 5C decision (its own stage if the trial shows the drivers support it), then the bench computer stage: a Raspberry Pi on the bench reached over the LAN by HTTPS, with the ENTTEC OCTO behind it. That stage replaces the loopback and SSH parts of ADR 0003 and drops WebHID, each with an ADR. The two do not depend on each other.
+- **Next is Stage 12b** (added by the owner on 2026-12-24, on the newest Opus, in plan mode): a setting that switches tape B between C5 and 5C, with the engine sending the right commands for each so looks and effects need no change. The bench is there to find out whether DALI colour tape can do simple effects and which light type gives the better colours, and this stage makes that comparison possible. The light type and the PWM frequency are set on the driver's buttons, not over DALI. The light type can be read from a scan, so the app can tell the user when the driver and the setting differ. The branch `stage-12b-light-type` holds the plan so far. Build the stage on it.
+- **After Stage 12b:** the bench computer stage: a Raspberry Pi on the bench reached over the LAN by HTTPS, with the ENTTEC OCTO behind it. That stage replaces the loopback and SSH parts of ADR 0003 and drops WebHID, each with an ADR.
