@@ -1,8 +1,9 @@
 /**
  * The live-control coalescer (docs/ARCHITECTURE.md, SPEC R13.3). A moving slider sends many values.
  * For each key (an address and a control) only the newest is kept, and it is submitted as soon as the
- * one before it has been sent, or when a refusal's `retryAt` arrives. A value that was refused with no
- * time to retry is dropped.
+ * one before it has been sent. A refused value is tried again at the refusal's `retryAt`, and a newer
+ * one is tried at once: it may be allowed, as switching off is. A value that was refused with no time
+ * to retry is dropped.
  */
 import type { Cancel, Clock } from '../bus/clock.ts';
 
@@ -34,7 +35,10 @@ export class Coalescer<T> {
     const slot = this.slots.get(key) ?? { newest: undefined, busy: false, wake: undefined };
     this.slots.set(key, slot);
     slot.newest = value;
-    if (!slot.busy && slot.wake === undefined) void this.flush(key, slot);
+    if (slot.busy) return;
+    slot.wake?.();
+    slot.wake = undefined;
+    void this.flush(key, slot);
   }
 
   /** Values waiting to be sent. */
@@ -61,8 +65,12 @@ export class Coalescer<T> {
     slot.busy = false;
     if (gen !== this.generation) return;
     if (!r.ok && r.retryAt !== undefined) {
-      // Retry this value at the given time, unless a newer one has come in meanwhile.
-      slot.newest = newer(slot) ?? value;
+      // A newer value has come in meanwhile: try it now. Otherwise this one again at the given time.
+      if (newer(slot) !== undefined) {
+        void this.flush(key, slot);
+        return;
+      }
+      slot.newest = value;
       slot.wake = this.clock.at(r.retryAt, () => {
         slot.wake = undefined;
         void this.flush(key, slot);

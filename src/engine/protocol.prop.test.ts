@@ -80,9 +80,7 @@ describe('parseToWorker', () => {
       { op: 'setCeiling', arc: 200, confirmed: false },
       { op: 'unlock', unlock: 'reset', confirmed: true },
       { op: 'lock' },
-      { op: 'lock', unlock: 'rate' },
-      { op: 'swingLimit', n: 2 },
-      { op: 'canSee', can: true },
+      { op: 'lock', unlock: 'expert' },
       { op: 'request', intent: { kind: 'level', address: 1, arc: 100 } },
       { op: 'request', intent: { kind: 'raw', a: 1, b: 2 } },
       {
@@ -123,8 +121,11 @@ describe('parseToWorker', () => {
       { type: 'call', id: 1, call: { op: 'setCeiling', arc: 200 } },
       { type: 'call', id: 1, call: { op: 'unlock', unlock: 'all', confirmed: true } },
       { type: 'call', id: 1, call: { op: 'lock', unlock: 'all' } },
-      { type: 'call', id: 1, call: { op: 'swingLimit', n: 4 } },
-      { type: 'call', id: 1, call: { op: 'canSee', can: 'yes' } },
+      // The rate unlock, its limit and the question it rested on are gone (ADR 0028).
+      { type: 'call', id: 1, call: { op: 'unlock', unlock: 'rate', confirmed: true } },
+      { type: 'call', id: 1, call: { op: 'lock', unlock: 'rate' } },
+      { type: 'call', id: 1, call: { op: 'swingLimit', n: 2 } },
+      { type: 'call', id: 1, call: { op: 'canSee', can: true } },
       {
         type: 'call',
         id: 1,

@@ -1,6 +1,6 @@
 /**
  * U-safety: every row of the rule table in `docs/SPEC.md` section 5, unlocks, the ceiling, the latch,
- * approvals, and the hardware target's worst-case rules.
+ * approvals, and the hardware target's start.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { broadcast, group, short, unaddressed, type Address } from '../dali/address.ts';
@@ -102,10 +102,17 @@ describe('levels', () => {
   });
   it('indirect commands to a group or broadcast need a fresh inventory and every member verified', async () => {
     expect(allowed(judge(b, [c('RECALL_MAX_LEVEL', broadcast)]))).toBe(true);
-    await b.run(tx([c('ADD_TO_GROUP', A, 2)]));
-    expect(b.governor.inventoryStale).toBe(true);
-    expect(reason(judge(b, [c('RECALL_MAX_LEVEL', group(2))]))).toMatch(/stale/);
     expect(reason(judge(b, [c('RECALL_MAX_LEVEL', unaddressed)]))).toMatch(/short address/);
+    await b.run(tx([c('ADD_TO_GROUP', A, 2)]));
+    await b.run(tx([dtr0(200), c('SET_MAX_LEVEL', A)]));
+    // A's limit has not been read back, so a lower ceiling leaves it unverified.
+    b.governor.setCeiling(210, 'ui');
+    expect(reason(judge(b, [c('RECALL_MAX_LEVEL', group(2))]))).toMatch(
+      /Address 0 is not verified/,
+    );
+    b.governor.unlock('reset', 'console', true);
+    await b.run(tx([c('INITIALISE', undefined, 0xff)], 'console'));
+    expect(reason(judge(b, [c('RECALL_MAX_LEVEL', group(2))]))).toMatch(/inventory is stale/);
   });
 });
 
@@ -174,10 +181,15 @@ describe('configuration', () => {
       expect(allowed(judge(b, [dtr0(4), c(id, A)]))).toBe(true);
     }
   });
-  it('scene and group membership commands are allowed, and group changes stale the inventory', async () => {
+  it('scene and group membership commands are allowed, and group changes are followed without a scan', async () => {
     expect(allowed(judge(b, [c('REMOVE_FROM_SCENE', A, 2)]))).toBe(true);
+    await b.run(tx([c('ADD_TO_GROUP', A, 2)]));
+    expect(b.governor.inventoryStale).toBe(false);
+    expect(b.governor.addressInfo(0)?.groups).toBe(1 << 2);
+    expect(allowed(judge(b, [c('RECALL_MAX_LEVEL', group(2))]))).toBe(true);
     await b.run(tx([c('REMOVE_FROM_GROUP', A, 2)]));
-    expect(b.governor.inventoryStale).toBe(true);
+    expect(b.governor.inventoryStale).toBe(false);
+    expect(b.governor.addressInfo(0)?.groups).toBe(0);
   });
   it('the profile may write to an unverified address, and nothing else may', () => {
     const g = makeBench();
@@ -273,7 +285,7 @@ describe('RESET, commissioning and the dimming curve', () => {
     expect(reason(judge(b, [c('RESET', A)], 'script'))).toMatch(/person/);
     const r = await b.run(tx([c('RESET', A)], 'ui'));
     expect(r.kind).toBe('done');
-    // The OFF that follows is part of the RESET's one swing.
+    // The OFF that follows ends the full output, and is never held.
     await b.clock.advance(350);
     const off = await b.run(tx([c('OFF', A)], 'ui'));
     expect(off.kind).toBe('done');
@@ -387,28 +399,15 @@ describe('raw frames', () => {
 
 describe('unlocks, the ceiling and the latch', () => {
   it('only a person with a confirmation can unlock, and a script never can', () => {
-    expect(b.governor.unlock('rate', 'script', true).ok).toBe(false);
-    expect(b.governor.unlock('rate', 'ui', false).ok).toBe(false);
-    expect(b.governor.unlock('rate', 'ui', true).ok).toBe(true);
-    expect(b.governor.isUnlocked('rate')).toBe(true);
-    b.governor.lock('rate');
-    expect(b.governor.isUnlocked('rate')).toBe(false);
+    expect(b.governor.unlock('reset', 'script', true).ok).toBe(false);
+    expect(b.governor.unlock('reset', 'ui', false).ok).toBe(false);
+    expect(b.governor.unlock('reset', 'ui', true).ok).toBe(true);
+    expect(b.governor.isUnlocked('reset')).toBe(true);
+    b.governor.lock('reset');
+    expect(b.governor.isUnlocked('reset')).toBe(false);
     b.governor.unlock('expert', 'ui', true);
     b.governor.lock();
     expect(b.governor.isUnlocked('expert')).toBe(false);
-  });
-  it('the swing limit needs the rate unlock, never passes three, and is refused when the operator cannot see', () => {
-    expect(b.governor.setSwingLimit(3, 'ui').ok).toBe(false);
-    b.governor.unlock('rate', 'ui', true);
-    expect(b.governor.setSwingLimit(2, 'script').ok).toBe(false);
-    expect(b.governor.setSwingLimit(9, 'ui').ok).toBe(false);
-    expect(b.governor.setSwingLimit(Number.NaN, 'ui').ok).toBe(false);
-    expect(b.governor.setSwingLimit(2.5, 'ui').ok).toBe(false);
-    expect(b.governor.setSwingLimit(3, 'ui').ok).toBe(true);
-    expect(b.governor.swingLimit).toBe(3);
-    b.governor.setOperatorCanSee(false, 'ui');
-    expect(b.governor.swingLimit).toBe(1);
-    expect(b.governor.unlock('rate', 'ui', true).ok).toBe(false);
   });
   it('lowering the ceiling is open to any source and raising needs a confirmed person', () => {
     expect(b.governor.setCeiling(200, 'script').ok).toBe(true);
@@ -471,46 +470,22 @@ describe('judge and approvals', () => {
 });
 
 describe('the hardware target', () => {
-  it('starts with everything unknown and every command to an unknown level counts as a hard step', async () => {
+  it('a scan builds the model, and a level then goes at once with the colour not known', async () => {
     const h = makeBench({ target: 'hardware' });
+    const first = h.governor.addressInfo(0);
+    expect(first).toBeUndefined();
     await h.ready();
-    expect(h.governor.addressInfo(0)?.verified).toBe(true);
     // The scan built the shadow from read-backs: modelled, with the level read, colour still unknown.
-    expect(h.governor.addressInfo(0)?.modelled).toBe(true);
-    expect(h.governor.addressInfo(0)?.colourKnown).toBe(false);
-    await h.clock.advance(3000);
-    // No level goes to colour gear until its colour is known (ADR 0019, S5-P1).
-    const level = await h.run(tx([c('DAPC', A, 120)]));
-    expect(level.kind === 'refused' ? level.reason : level.kind).toMatch(
-      /set its colour before its level/,
-    );
-    expect(level.kind === 'refused' ? level.retryAt : 0).toBeUndefined();
-    // An OFF goes, and while the colour is unknown it counts as a leg and a hard step.
-    const first = await h.run(tx([c('OFF', A)]));
-    expect(first.kind).toBe('done');
-    // A second change within 2 s is another hard step.
-    const second = h.governor.judge(tx([c('OFF', A)]), h.clock.now() + 100);
-    expect(reason(second)).toMatch(/hard step/);
-  });
-  it('broadcasts count a phantom driver while the inventory is stale', () => {
-    const g = new Governor({
-      target: 'hardware',
-      shadow: Simulator.benchWithChannels(),
-      connectedAt: -10_000,
-    });
-    g.observe(
-      {
-        frame: framesFor(c('OFF', broadcast))[0] ?? {
-          frame: { a: 0, b: 0 },
-          sendTwice: false,
-          expectReply: false,
-        },
-        at: 100,
-        source: 'ui',
-      },
-      { kind: 'sent' },
-    );
-    expect(reason(g.judge(tx([c('OFF', broadcast)]), 300))).toMatch(/hard step/);
+    const i = h.governor.addressInfo(0);
+    expect([i?.verified, i?.modelled, i?.levelKnown, i?.colourKnown]).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+    // No wait, and no colour asked for first (ADR 0028).
+    expect((await h.run(tx([c('DAPC', A, 120)]))).kind).toBe('done');
+    expect((await h.run(tx([c('DAPC', A, 90)]))).kind).toBe('done');
   });
   it('a transport fault leaves what the frame could change unknown (R1.9)', async () => {
     b.sink.fault = (f) => (f.frame.a === 0xa3 ? { reached: true } : undefined);

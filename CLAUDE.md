@@ -15,8 +15,9 @@ Read before working:
 ### Safety and comfort: every command goes through the governor
 
 - Nothing reaches a simulated or real driver except through `src/safety`. That includes the playground, console, raw frames, scripts, sequences, effects, switches and imports.
-- The rate guard is the safety control. It limits how fast and how far light can swing, because flashing light can trigger seizures: one swing a second by default, and never more than three, whatever is unlocked. Any change to it comes with property tests that try to defeat it.
-- Panic (an always-visible button and a shortcut) stops every effect, sequence and script and sends every device to the safe level. The rate guard never delays it.
+- The flash limit is the safety control (ADR 0028): no light, and not the room, makes more than three full flashes a second, because flashing light can trigger seizures. Nothing unlocks more. Any change to it comes with property tests that try to defeat it.
+- The guard must not cost lighting performance. The flash limit is the only rate rule: no holds, waits, forced steps or refusals that slow an effect, a fade or a slider. Ask me before adding one.
+- Panic (an always-visible button and a shortcut) stops every effect, sequence and script and sends every device to the safe level. The flash limit never delays it.
 - The brightness ceiling is a comfort feature, not a safety control. It is set in the app's governor and written to each driver's MAX LEVEL. Lowering it takes effect at once. Raising it takes a deliberate action. It should hold on the ordinary paths. It does not have to hold in every edge case, and edge cases are handled where that is cheap.
 - RESET is blocked by default. It sends a driver to full output and puts MAX LEVEL back to 254.
 

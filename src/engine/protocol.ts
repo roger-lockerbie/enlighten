@@ -29,8 +29,6 @@ export type Call =
   | { readonly op: 'setCeiling'; readonly arc: number; readonly confirmed: boolean }
   | { readonly op: 'unlock'; readonly unlock: Unlock; readonly confirmed: boolean }
   | { readonly op: 'lock'; readonly unlock?: Unlock }
-  | { readonly op: 'swingLimit'; readonly n: number }
-  | { readonly op: 'canSee'; readonly can: boolean }
   | { readonly op: 'request'; readonly intent: Intent }
   | { readonly op: 'rescan' }
   | { readonly op: 'reapplyProfile' }
@@ -143,7 +141,7 @@ export const isId = (x: unknown): x is number => isInt(x, 0, Number.MAX_SAFE_INT
 export const isBool = (x: unknown): x is boolean => typeof x === 'boolean';
 export const isStr = (x: unknown, max: number): x is string =>
   typeof x === 'string' && x.length <= max;
-export const UNLOCKS: readonly string[] = ['rate', 'reset', 'expert'];
+export const UNLOCKS: readonly string[] = ['reset', 'expert'];
 export const TARGETS: readonly string[] = ['simulator', 'hardware', 'both'];
 export const isUnlock = (x: unknown): x is Unlock => typeof x === 'string' && UNLOCKS.includes(x);
 

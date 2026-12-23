@@ -9,7 +9,7 @@ export type Rule =
   | 'off'
   /** Allowed only when every addressed gear is verified (indirect level commands down). */
   | 'verified-down'
-  /** As `verified-down`, and the shadow's prediction is what the rate guard judges. */
+  /** As `verified-down`, for commands that raise the level. */
   | 'verified-up'
   | 'enable-dapc-sequence'
   | 'set-max'
@@ -140,7 +140,26 @@ export const PROFILE_WRITES: ReadonlySet<string> = new Set([
   'DT8_SET_TEMPORARY_WAF',
 ]);
 
-/** Commands that can change light output, so the rate guard and the unknown-state rules apply. */
+/** DT8 commands that load a temporary colour, which an ACTIVATE or a level then brings in. */
+export const LOADS_TEMPORARY: ReadonlySet<string> = new Set([
+  'DT8_SET_TEMPORARY_X',
+  'DT8_SET_TEMPORARY_Y',
+  'DT8_SET_TEMPORARY_TC',
+  'DT8_SET_TEMPORARY_PRIMARY_N',
+  'DT8_SET_TEMPORARY_RGB',
+  'DT8_SET_TEMPORARY_WAF',
+  'DT8_SET_TEMPORARY_RGBWAF_CONTROL',
+  'DT8_COPY_REPORT_TO_TEMPORARY',
+]);
+
+/** Commands that change the colour and leave the level alone. */
+export const COLOUR_ONLY: ReadonlySet<string> = new Set([
+  'DT8_ACTIVATE',
+  'DT8_TC_STEP_COOLER',
+  'DT8_TC_STEP_WARMER',
+]);
+
+/** Commands that can change light output, so the flash limit counts them. */
 export const LIGHT_CHANGING: ReadonlySet<string> = new Set([
   'DAPC',
   'OFF',
@@ -166,10 +185,11 @@ export const LIGHT_CHANGING: ReadonlySet<string> = new Set([
   'DT6_SELECT_DIMMING_CURVE',
 ]);
 
-/** Group changes and addressing: the inventory goes stale (SPEC section 5). */
+/**
+ * Addressing: the inventory goes stale (SPEC section 5). A group change does not make it so: the
+ * governor follows the groups it writes (ADR 0028).
+ */
 export const STALES_INVENTORY: ReadonlySet<string> = new Set([
-  'ADD_TO_GROUP',
-  'REMOVE_FROM_GROUP',
   'INITIALISE',
   'RANDOMISE',
   'PROGRAM_SHORT_ADDRESS',

@@ -80,7 +80,7 @@ const TOPICS: Readonly<Record<string, readonly string[]>> = {
   trace: ['trace [on | off]', 'Shows every frame in the console as it is sent.'],
   panic: ['panic', 'Stops everything and turns every light off. Escape twice does the same.'],
   resume: ['resume', 'Releases the panic latch. Nothing is sent by resuming.'],
-  unlock: ['unlock rate | reset | expert', 'A session unlock. You type its name to confirm.'],
+  unlock: ['unlock reset | expert', 'A session unlock. You type its name to confirm.'],
   lock: ['lock [<name>]', 'Drops one unlock, or all of them.'],
   run: [
     'run <script>',
@@ -133,17 +133,11 @@ const TOPICS: Readonly<Record<string, readonly string[]>> = {
     '2700K is kelvin and 370m is mirek. Times are 300ms, 2s and 25min.',
   ],
   hardware: [
-    'On the Hardware and Both targets the governor trusts nothing about real gear until it has',
-    'been tried (ADR 0019, ADR 0022). Until then, besides its usual rules:',
-    '  It allows about one change of light every 2 seconds to an address, OFF included.',
-    '  A change of light goes to one short address. To a group or to all, only OFF is allowed.',
-    '  Colour gear takes its colour before its level: a level alone is refused while the app',
-    '  does not know which colour the driver holds. tc and rgb send them in that order.',
-    '  A colour changes only with no fade, and so does a level on colour gear. Its fade time and',
-    '  extended fade time must read back as 0.',
-    '  UP, DOWN, CONTINUOUS UP, CONTINUOUS DOWN and a DAPC sequence are refused to colour gear.',
-    '  A fade setting counts only as read back from the driver.',
-    'The refusal says which rule it was. The DA5-L on the bench is colour gear.',
+    'The Hardware and Both targets take the same commands as the simulator, by the same rules',
+    '(ADR 0028). What differs:',
+    '  The hasseb carries about 6 frames a second when each is confirmed. DALI itself carries 32.',
+    '  A driver counts as its brightest mix for the ceiling until the app has set its colour.',
+    '  Gear the scan could not read counts as changing with every command, for the flash limit.',
   ],
   scripts: [
     'scripts lists the scripts. The Scripts page edits, imports and exports them.',
@@ -187,8 +181,7 @@ const RULE_TEXT: Readonly<Record<Rule, string>> = {
   off: 'Allowed.',
   'verified-down': '',
   'verified-up': '',
-  'enable-dapc-sequence':
-    'On Hardware and Both it is refused to gear that may be colour gear (ADR 0022).',
+  'enable-dapc-sequence': '',
   'set-max': 'Refused when DTR0 is above the ceiling. 255 counts as 254.',
   'set-min': 'Refused when DTR0 is above the ceiling.',
   'set-scene':
@@ -233,10 +226,10 @@ export function governorText(s: CommandSpec): string {
       : '';
   const open =
     s.kind !== 'special' && UNVERIFIED_OK.has(rule) ? 'Unverified gear takes it too.' : '';
-  // What the rule table does not say: the rate guard and, on real gear, the holding rules.
+  // What the rule table does not say: the flash limit.
   const light =
     LIGHT_CHANGING.has(s.id) && rule !== 'refuse'
-      ? 'It changes the light, so the rate guard can hold or refuse it, and on Hardware and Both the holding rules apply: help hardware.'
+      ? 'It changes the light, so the flash limit counts it: three flashes a second at most.'
       : '';
   return [verified, RULE_TEXT[rule], open, light].filter((x) => x !== '').join(' ');
 }

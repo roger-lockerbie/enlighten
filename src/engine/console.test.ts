@@ -173,9 +173,10 @@ describe('typed console lines', () => {
   it('needs a typed confirmation to unlock, and lets a person resume after panic', async () => {
     const t = setup();
     await t.settle();
-    expect((await t.type('unlock rate')).r.ok).toBe(false);
-    expect((await t.type('unlock rate', true)).r.ok).toBe(true);
-    expect(t.engine.snapshot().unlocks).toEqual(['rate']);
+    expect((await t.type('unlock expert')).r.ok).toBe(false);
+    expect(t.engine.snapshot().unlocks).toEqual([]);
+    expect((await t.type('unlock expert', true)).r.ok).toBe(true);
+    expect(t.engine.snapshot().unlocks).toEqual(['expert']);
     await t.type('lock');
     expect(t.engine.snapshot().unlocks).toEqual([]);
     await t.type('panic');
@@ -230,6 +231,74 @@ describe('typed console lines', () => {
     await flushMicrotasks();
     expect((await t.engine.console('off 0', ctx)).ok).toBe(false);
     await t.drive(p);
+  });
+});
+
+describe('a line the flash limit holds back (ADR 0028)', () => {
+  const FLASH = 'Flash limit: more than three flashes a second (A0).';
+
+  /** A0 flashed three times by typed lines, as fast as they go. */
+  const flashed = async () => {
+    const t = setup();
+    await t.settle();
+    for (let k = 0; k < 3; k++) {
+      expect((await t.type('level 0 200')).out).toEqual(['A0 level 200 (22.9%)']);
+      expect((await t.type('off 0')).out).toEqual(['off A0']);
+    }
+    return t;
+  };
+  const dapcs = (t: Awaited<ReturnType<typeof flashed>>, from: number) =>
+    t.heard(from).filter((c) => c.id === 'DAPC').length;
+
+  it('waits, says so once, and then goes', async () => {
+    const t = await flashed();
+    const start = t.clock.now();
+    const { r, out } = await t.type('level 0 200');
+    expect(r.ok).toBe(true);
+    expect(out).toEqual([
+      expect.stringMatching(/^waiting \d+ ms for the governor: /),
+      'A0 level 200 (22.9%)',
+    ]);
+    expect(out[0]).toContain(FLASH);
+    expect(t.clock.now() - start).toBeGreaterThan(500);
+    expect(t.clock.now() - start).toBeLessThan(1100);
+  });
+
+  for (const how of ['Ctrl-C', 'Panic'] as const) {
+    it(`sends nothing later when ${how} comes while it waits`, async () => {
+      const t = await flashed();
+      const from = t.simTransport.log.length;
+      const line = t.engine.console('level 0 200', ctx);
+      await t.clock.advance(100);
+      expect(t.lines().at(-1)).toContain(FLASH);
+      const start = t.clock.now();
+      if (how === 'Ctrl-C') t.engine.stopConsole();
+      else await t.drive(t.engine.panic());
+      expect((await t.drive(line)).ok).toBe(false);
+      // It ends at once, not when the wait would have.
+      expect(t.clock.now() - start).toBeLessThan(100);
+      t.engine.resume('ui');
+      await t.clock.advance(5000);
+      expect(dapcs(t, from)).toBe(0);
+    });
+  }
+
+  it('a script waits for it too, and goes on', async () => {
+    const t = setup();
+    await t.settle();
+    const from = t.simTransport.log.length;
+    const r = await t.drive(
+      t.engine.runScript('flash', 'repeat 6\n  level 0 200\n  off 0\nend', ctx),
+    );
+    expect(r).toEqual({ ok: true });
+    const on = t.simTransport.log
+      .slice(from)
+      .filter((l) => decode(l.frame.frame)?.id === 'DAPC')
+      .map((l) => l.at);
+    expect(on).toHaveLength(6);
+    // The fourth flash starts a second or more after the first, and so on.
+    for (let i = 3; i < on.length; i++)
+      expect((on[i] ?? 0) - (on[i - 3] ?? 0)).toBeGreaterThanOrEqual(1000);
   });
 });
 
@@ -408,7 +477,7 @@ describe('scripts', () => {
     expect(lower.r).toEqual({ ok: true });
     expect(t.engine.snapshot().ceilingArc).toBe(140);
     const from = t.simTransport.log.length;
-    const bad = await t.drive(t.engine.runScript('unl', 'off 0\nunlock rate', ctx));
+    const bad = await t.drive(t.engine.runScript('unl', 'off 0\nunlock reset', ctx));
     expect(bad.ok).toBe(false);
     expect(t.lines().at(-1)).toBe('line 2: unlock cannot be used in a script.');
     expect(t.simTransport.log.length).toBe(from);
@@ -447,17 +516,21 @@ describe('scripts', () => {
     expect(t.clock.now() - start).toBeLessThan(10_000);
   });
 
-  it('a group colour sees a group change made since the scan (S6-D2)', async () => {
+  it('a group colour sees a group change made since the scan, and goes without another (S6-D2)', async () => {
     const t = setup();
     await t.settle();
     expect((await t.type('tc g5 3000K')).out.at(-1)).toMatch(/no known gear at G5/);
     expect((await t.type('group 0 add 5')).r.ok).toBe(true);
-    // The console sees A0 in g5 at once. The governor asks for a scan first.
-    expect((await t.type('tc g5 3000K')).out.at(-1)).toMatch(/Scan before using a group/);
-    expect((await t.type('scan')).r.ok).toBe(true);
-    const r = await t.type('tc g5 3000K');
+    // The app follows the groups it writes, so the console and the governor both know A0 is in g5.
+    const r = await t.type('tc g5 3000K 20%');
     expect(r.r.ok).toBe(true);
-    expect(r.out.at(-1)).toBe('G5 3003K (333 mirek)');
+    expect(r.out.at(-1)).toMatch(/^G5 .*3003K \(333 mirek\)/);
+    await t.clock.advance(1000);
+    const lit = () => t.sim.all.map((u) => u.gear.levelAt(t.clock.now()) > 0);
+    expect(lit()).toEqual([true, false]);
+    // Out of the group again, it is left alone.
+    expect((await t.type('group 0 remove 5')).r.ok).toBe(true);
+    expect((await t.type('tc g5 4000K')).out.at(-1)).toMatch(/no known gear at G5/);
   });
 
   it('a scan or profile write from the Devices page stops a script first (S6-L1)', async () => {
@@ -593,7 +666,7 @@ describe('explain (ADR 0023)', () => {
     const t = setup({ ceilingArc: 254 });
     await t.settle();
     for (const line of lines) {
-      // Let the rate guard's window pass, so the real line is not held or refused.
+      // Let the flash limit's second pass, so the real line is not held.
       await t.clock.advance(5000);
       await t.settle();
       const before = t.simTransport.log.length;
@@ -933,24 +1006,22 @@ function fakeHost(results: RequestResult[], devices: DeviceView[] = []) {
 }
 
 describe('ConsoleExec', () => {
-  it('reads fade settings back after writing them, on hardware only (ADR 0019 amendment 2)', async () => {
-    const ids = (f: ReturnType<typeof fakeHost>) =>
-      f.sent.flatMap((i) => (i.kind === 'commands' ? i.commands.map((c) => c.id) : []));
-    const readBack = ['QUERY_FADE_TIME_FADE_RATE', 'QUERY_EXTENDED_FADE_TIME'];
-    for (const target of ['hardware', 'both'] as const) {
+  it('writes a fade setting and asks nothing back, whatever the target (ADR 0028)', async () => {
+    for (const target of ['simulator', 'hardware', 'both'] as const) {
       const f = fakeHost([]);
       f.host.target = () => target;
-      expect((await f.run('fade 0 rate 7')).ok).toBe(true);
-      expect(ids(f), target).toEqual(['DTR0', 'SET_FADE_RATE', ...readBack]);
+      for (const [line, sent] of [
+        ['fade 0 rate 7', ['DTR0', 'SET_FADE_RATE']],
+        ['fade 0 2s', ['DTR0', 'SET_FADE_TIME']],
+      ] as const) {
+        f.sent.length = 0;
+        expect((await f.run(line)).ok).toBe(true);
+        const ids = f.sent.flatMap((i) =>
+          i.kind === 'commands' ? i.commands.map((x) => x.id) : [],
+        );
+        expect(ids, `${target}: ${line}`).toEqual(sent);
+      }
     }
-    // A group cannot be read back, and the simulator target needs none.
-    const g = fakeHost([]);
-    g.host.target = () => 'hardware';
-    expect((await g.run('fade g0 rate 7')).ok).toBe(true);
-    expect(ids(g)).toEqual(['DTR0', 'SET_FADE_RATE']);
-    const s = fakeHost([]);
-    expect((await s.run('fade 0 rate 7')).ok).toBe(true);
-    expect(ids(s)).toEqual(['DTR0', 'SET_FADE_RATE']);
   });
 
   it('prints a fault as a fault, not as no reply', async () => {
@@ -961,18 +1032,34 @@ describe('ConsoleExec', () => {
     });
   });
 
-  it('waits for the rate guard, up to the limit', async () => {
+  it('waits when the governor says when to try again, up to the limit', async () => {
     const f = fakeHost([
       { ok: false, kind: 'refused', reason: 'Too fast.', retryAt: 700 },
       { ok: true, answers: [] },
     ]);
     const r = await f.run('off 0');
     expect(r.ok).toBe(true);
-    expect(r.out).toEqual(['note waiting 700 ms for the rate guard: Too fast.', 'out off A0']);
+    expect(r.out).toEqual(['note waiting 700 ms for the governor: Too fast.', 'out off A0']);
+    expect(f.now()).toBe(700);
     const g = fakeHost([
       { ok: false, kind: 'refused', reason: 'Too fast.', retryAt: RATE_WAIT_LIMIT_MS + 1 },
     ]);
     expect(await g.run('off 0')).toEqual({ ok: false, out: ['refused refused: Too fast.'] });
+    expect(g.now()).toBe(0);
+    // The limit is on the waits together, and the wait is said once.
+    const h = fakeHost(
+      [4000, 8000, 12_000].map((retryAt) => ({
+        ok: false as const,
+        kind: 'refused' as const,
+        reason: 'Too fast.',
+        retryAt,
+      })),
+    );
+    expect(await h.run('off 0')).toEqual({
+      ok: false,
+      out: ['note waiting 4 s for the governor: Too fast.', 'refused refused: Too fast.'],
+    });
+    expect(h.now()).toBe(8000);
   });
 
   it('picks the nearest fade the driver has', () => {
@@ -1107,7 +1194,7 @@ describe('ConsoleExec, each command', () => {
       'error The driver reports MASK (starting up, or a lamp error), so nothing was stored.',
     ]);
     expect(m.sent).toHaveLength(1);
-    // After a wait for the rate guard, the level is read again and that one is stored (S6-D9).
+    // After a wait for the governor, the level is read again and that one is stored (S6-D9).
     const w = fakeHost([
       { ok: true, answers: [100] },
       { ok: false, kind: 'refused', reason: 'Too fast.', retryAt: 500 },
@@ -1115,7 +1202,7 @@ describe('ConsoleExec, each command', () => {
       { ok: true, answers: [40] },
     ]);
     expect((await w.run('scene 0 store 3')).out).toEqual([
-      'note waiting 500 ms for the rate guard: Too fast.',
+      'note waiting 500 ms for the governor: Too fast.',
       'out A0 scene 3 holds 40 (0.3%), read back',
     ]);
     const last = w.sent.at(-1);

@@ -76,7 +76,7 @@ S1. Gear safety profile. On connect, after commissioning and after any RESET, wr
 
 S2. Every command goes through the governor, including raw frames and DTR-based commands. Covering the ordinary paths matters. Rare edge cases are handled where that is cheap. SET MAX LEVEL, SET SCENE, SET POWER ON LEVEL and SET SYSTEM FAILURE LEVEL all take their value from DTR0, so the governor tracks DTR values.
 
-S3. A rate guard limits how large and how fast luminance changes can be: one swing a second by default, configurable up to three and never beyond. A swing is a rise and fall of 10% or more in light. Going past the default needs an explicit unlock that lasts one session. Panic is never held back by it.
+S3. A flash limit: no light, and not the room, makes more than three full flashes a second. A flash is a rise and fall of 10% or more in light. Nothing raises it, and panic is never held back by it. It is the only limit on how fast light changes, and it must not slow anything else (owner's decision, 2026-12-24, ADR 0028).
 
 S4. Panic, as in `CLAUDE.md`.
 

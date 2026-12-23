@@ -97,26 +97,64 @@ describe('running a sequence', () => {
     expect(jobs(b)).toEqual([]);
   });
 
-  it('refuses a plan the rate guard would refuse, with its reason, and sends none of it', async () => {
+  it('refuses a plan the flash limit would refuse, with its reason, and sends none of it', async () => {
     const b = await ready();
-    // On, off and on again at once: hard steps closer than the rule allows.
-    const flash = run(
-      'Flash',
-      step({ arc: 200 }),
-      step({ arc: 0 }),
-      step({ arc: 200 }),
-      step({ arc: 0 }),
-    );
+    const flashes = (n: number) =>
+      Array.from({ length: n }, () => [step({ arc: 200 }), step({ arc: 0 })]).flat();
+    // Three flashes as fast as the bus goes are allowed.
+    expect(await b.drive(b.engine.planCheck(run('Three', ...flashes(3)), 'ui'))).toMatchObject({
+      ok: true,
+    });
+    const flash = run('Four', ...flashes(4));
+    const from = b.log.length;
     const checked = await b.drive(b.engine.planCheck(flash, 'ui'));
     expect(checked.ok).toBe(false);
     expect('reason' in checked && checked.reason).toMatch(
-      /^The governor would refuse the change at 0 s for A0\. Rate guard:/,
+      /^The governor would refuse the change at 0 s for A0\. Flash limit: more than three flashes a second \(A0\)\.$/,
     );
     const started = await b.drive(b.engine.runDesign(flash, 'ui'));
-    expect(started.ok).toBe(false);
+    expect(started).toEqual(checked);
+    expect(b.log.length).toBe(from);
     expect(level(b, 'A')).toBe(0);
     expect(jobs(b)).toEqual([]);
     expect(b.engine.snapshot().run).toBeUndefined();
+  });
+
+  it('stops with the reason when the flash limit holds a step for longer than a run waits', async () => {
+    const b = await ready();
+    const def = run(
+      'Two',
+      step({ arc: 180, durationMs: 2000 }),
+      step({ arc: 60, durationMs: 2000 }),
+    );
+    expect((await b.drive(b.engine.runDesign(def, 'ui'))).ok).toBe(true);
+    await b.clock.advance(1700);
+    // A person flashes the same light by hand just before the second step is due.
+    for (const id of [
+      'OFF',
+      'RECALL_MAX_LEVEL',
+      'OFF',
+      'RECALL_MAX_LEVEL',
+      'OFF',
+      'RECALL_MAX_LEVEL',
+    ])
+      expect(
+        (
+          await b.drive(
+            b.engine.request({ kind: 'commands', commands: [{ id, address: short(0) }] }, 'ui'),
+          )
+        ).ok,
+      ).toBe(true);
+    const from = b.log.length;
+    await b.settle();
+    const s = b.engine.snapshot();
+    expect(s.lastRun).toMatchObject({
+      outcome: 'refused',
+      text: 'Stopped at a refusal: Flash limit: more than three flashes a second (A0).',
+    });
+    expect(s.notices.at(-1)).toBe('Two: Flash limit: more than three flashes a second (A0).');
+    await b.clock.advance(5000);
+    expect(b.log.length).toBe(from);
   });
 
   it('refuses an empty plan, a bad one, and a second run while one is going', async () => {

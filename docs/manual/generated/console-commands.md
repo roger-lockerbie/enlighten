@@ -12,7 +12,7 @@ Every command of the console, as `help <command>` gives it. `help -k <word>` loo
 | Command | What it does |
 | --- | --- |
 | `level <addr> <value> [fade <time>]` | Sets the level. 35% is output, a bare number is an arc level 0 to 254. A fade is set first. The governor holds every level to the ceiling. Sends DAPC. With a fade it first sends DTR0 and SET FADE TIME, or SET EXTENDED FADE TIME. |
-| `off <addr>` | Turns the address off. Sends OFF. off \<addr> OFF, IEC 62386-102 Switches the light off at once, with no fade. Frame: the address byte, then 0x00 (command 0). No reply. Governor: Allowed. Unverified gear takes it too. It changes the light, so the rate guard can hold or refuse it, and on Hardware and Both the holding rules apply: help hardware. See also: off \<addr> Example: off 0 (01 00) |
+| `off <addr>` | Turns the address off. Sends OFF. off \<addr> OFF, IEC 62386-102 Switches the light off at once, with no fade. Frame: the address byte, then 0x00 (command 0). No reply. Governor: Allowed. Unverified gear takes it too. It changes the light, so the flash limit counts it: three flashes a second at most. See also: off \<addr> Example: off 0 (01 00) |
 | `on <addr>` | Goes back to the last level it had. Sends GO TO LAST ACTIVE LEVEL. |
 | `tc <addr> <temperature> [<value>]` | Colour temperature, as 2700K or 370m, with an optional level in the same fade. Sends DTR0 and DTR1 (the temperature in mirek), SET TEMPORARY COLOUR TEMPERATURE Tc, then ACTIVATE, a DAPC, or both. |
 | `rgb <addr> <r> <g> <b> [w <n>] [a <n>] or rgb <addr> #rrggbb [w <n>] [a <n>]` | Channel levels 0 to 254. w is the first white, a the second. Whites not given are off. Sends DTR0 to DTR2 and SET TEMPORARY RGB DIMLEVEL, the same for SET TEMPORARY WAF DIMLEVEL, then ACTIVATE. |
@@ -28,7 +28,7 @@ Every command of the console, as `help <command>` gives it. `help -k <word>` loo
 | `trace [on \| off]` | Shows every frame in the console as it is sent. |
 | `panic` | Stops everything and turns every light off. Escape twice does the same. |
 | `resume` | Releases the panic latch. Nothing is sent by resuming. |
-| `unlock rate \| reset \| expert` | A session unlock. You type its name to confirm. |
+| `unlock reset \| expert` | A session unlock. You type its name to confirm. |
 | `lock [<name>]` | Drops one unlock, or all of them. |
 | `run <script>` | Runs a script. Enter continues at a pause. Ctrl-C stops it, and so does panic. |
 | `scripts lists the scripts. The Scripts page edits, imports and exports them.` | A script is one command a line, with wait \<time>, pause "message", echo \<text>, repeat \<n> ... end (1 to 1000, nested twice at most) and # comments. Not in a script: unlock, lock, target, run, history, clear, use, resume, scripts, explain, manual, and cap with a value above the ceiling. |
@@ -57,14 +57,8 @@ scripts lists the scripts. The Scripts page edits, imports and exports them. A s
 
 ## On hardware
 
-On the Hardware and Both targets the governor trusts nothing about real gear until it has
-been tried (ADR 0019, ADR 0022). Until then, besides its usual rules:
-- It allows about one change of light every 2 seconds to an address, OFF included.
-- A change of light goes to one short address. To a group or to all, only OFF is allowed.
-- Colour gear takes its colour before its level: a level alone is refused while the app
-- does not know which colour the driver holds. tc and rgb send them in that order.
-- A colour changes only with no fade, and so does a level on colour gear. Its fade time and
-- extended fade time must read back as 0.
-- UP, DOWN, CONTINUOUS UP, CONTINUOUS DOWN and a DAPC sequence are refused to colour gear.
-- A fade setting counts only as read back from the driver.
-The refusal says which rule it was. The DA5-L on the bench is colour gear.
+The Hardware and Both targets take the same commands as the simulator, by the same rules
+(ADR 0028). What differs:
+- The hasseb carries about 6 frames a second when each is confirmed. DALI itself carries 32.
+- A driver counts as its brightest mix for the ceiling until the app has set its colour.
+- Gear the scan could not read counts as changing with every command, for the flash limit.

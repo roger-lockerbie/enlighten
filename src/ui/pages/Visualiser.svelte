@@ -4,7 +4,7 @@
   presets. The camera walks, orbits or comes close to a mount. The A/B view shows two set-ups side
   by side, driven by the same devices, with one exposure and one white balance.
 
-  The picture follows the active connection's output, which the rate guard already limits, and
+  The picture follows the active connection's output, which the flash limit already limits, and
   draws only when that, the set-up or the view changes. It has no motion of its own (SPEC S6.3).
 -->
 <script lang="ts">

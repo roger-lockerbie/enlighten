@@ -1,9 +1,9 @@
 /**
  * U-engine: the engine with the simulated bench, and with a "hardware" transport that is a second
  * simulator behind a transport the test controls. Covers SPEC R1.1, R1.1a, R1.3, R1.5, R1.8, D1 to D3,
- * S1.1, S4 and S4.6.
+ * S1.1, S3, S4 and S4.6.
  */
-import { decode } from '../dali/codec.ts';
+import { decode, type Command, type Frame } from '../dali/codec.ts';
 import { describe, expect, it } from 'vitest';
 import { flushMicrotasks, VirtualClock } from '../bus/clock.ts';
 import { withFloors } from '../bus/timing.ts';
@@ -12,8 +12,8 @@ import { Da5l } from '../sim/gear.ts';
 import { benchA, benchB } from '../sim/profile.ts';
 import { Rig } from '../sim/rig.ts';
 import { Simulator } from '../sim/simulator.ts';
-import { SimTransport } from '../transport/sim.ts';
-import type { TxFrame } from '../dali/sequences.ts';
+import { SimTransport, type SimLog } from '../transport/sim.ts';
+import { rgbwafCommands, type TxFrame } from '../dali/sequences.ts';
 import type { SendResult } from '../safety/types.ts';
 import { Engine, HEARTBEAT_LIMIT_MS, type Snapshot } from './engine.ts';
 import type { HardwareInfo, HardwareTransport, TransportState } from './transport.ts';
@@ -118,6 +118,17 @@ function setup(o: { hardware?: boolean; hwSim?: Simulator } = {}) {
   return { clock, sim, simTransport, hw, hwSim, engine, drive, settle };
 }
 
+/** The commands in a transport's log from a point on, each decoded with the frame before it. */
+const heard = (log: readonly SimLog[], from = 0): Command[] => {
+  let prev: Frame | undefined;
+  return log.slice(from).flatMap((l) => {
+    const c = decode(l.frame.frame, prev);
+    prev = l.frame.frame;
+    return c === undefined ? [] : [c];
+  });
+};
+const ids = (log: readonly SimLog[], from = 0): string[] => heard(log, from).map((c) => c.id);
+
 /** The gear's level once everything has settled, asked on a copy so the bench is not touched. */
 const levelOf = (s: Simulator, n: number): number | 'none' | 'collision' =>
   new Rig(s.fork(), 1e9).ask('QUERY_ACTUAL_LEVEL', n);
@@ -194,7 +205,7 @@ describe('the simulated bench', () => {
 });
 
 describe('hardware and Both', () => {
-  it('connects with a fresh governor, scans, writes the profile and asks the operator (SPEC R1.1a, S1.1, D1)', async () => {
+  it('connects with a fresh governor, scans and writes the profile (SPEC R1.1a, S1.1, D1)', async () => {
     const { engine, settle, drive, hwSim } = setup();
     await settle();
     expect((await drive(engine.setTarget('hardware', 'ui'))).ok).toBe(true);
@@ -202,18 +213,12 @@ describe('hardware and Both', () => {
     const s = engine.snapshot();
     expect(s.connection).toBe('ready');
     expect(s.firmware).toBe('2.4');
-    expect(s.askCanSee).toBe(true);
     expect(s.devices.map((d) => [d.address, d.verified, d.modelled])).toEqual([
       [0, true, true],
       [1, true, true],
     ]);
     // The profile reached the hardware's gear.
     expect(hwSim.byShortAddress(0)?.gear.snapshot().maxLevel).toBe(220);
-    expect(engine.answerCanSee(false, 'script').ok).toBe(false);
-    expect(engine.answerCanSee(false, 'ui').ok).toBe(true);
-    expect(engine.snapshot().operatorCanSee).toBe(false);
-    // The operator cannot see the lights: no rate unlock this session.
-    expect(engine.unlock('rate', 'ui', true).ok).toBe(false);
     engine.dispose();
   });
 
@@ -230,8 +235,6 @@ describe('hardware and Both', () => {
     expect(hwSim.byShortAddress(1)?.gear.levelAt(clock.now())).toBe(0);
     expect(hwSim.byShortAddress(0)?.gear.levelAt(clock.now())).toBe(0);
     // A scan asked for while a tape is lit does not switch it off.
-    await clock.advance(5000);
-    // On hardware a colour goes before a level (ADR 0019), so the tape is lit with both.
     expect(
       (await drive(engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 150 }, 'ui'))).ok,
     ).toBe(true);
@@ -261,7 +264,7 @@ describe('hardware and Both', () => {
     engine.dispose();
   });
 
-  it('explains a colour with a level as hardware takes it: colour first, then the level, and sends nothing (ADR 0023)', async () => {
+  it('explains a line on hardware as it does on the simulator, and sends nothing (ADR 0023, ADR 0028)', async () => {
     const { engine, settle, drive, hw, simTransport } = setup();
     await settle();
     await drive(engine.setTarget('hardware', 'ui'));
@@ -271,6 +274,8 @@ describe('hardware and Both', () => {
         .snapshot()
         .console.filter((l) => l.seq > from)
         .map((l) => l.text);
+    const rows = (out: string[]) =>
+      out.filter((l) => l.startsWith('  ')).map((l) => l.trim().split(/ {2,}/)[0]);
     const seq = () => engine.snapshot().console.at(-1)?.seq ?? 0;
     const sentHw = hw?.frames() ?? 0;
     const sentSim = simTransport.log.length;
@@ -279,29 +284,17 @@ describe('hardware and Both', () => {
     expect(r.ok).toBe(true);
     const out = text(from);
     expect(out[0]).toBe('explain tc 0 3000K 30%: with the target hardware, this would send:');
-    expect(out.filter((l) => l.startsWith('  ')).map((l) => l.trim().split(/ {2,}/)[0])).toEqual([
+    // The colour and the level go together, with no ACTIVATE between them.
+    expect(rows(out)).toEqual([
       'dtr0 77',
       'dtr1 1',
       'set-temporary-colour-temperature 0',
-      'activate 0',
       'dapc 0 210',
     ]);
-    expect(out).toContain(
-      'On hardware the colour goes first, and the level follows on its own once the governor allows it (ADR 0019).',
-    );
-    // A fade setting is read back on hardware, and explain shows the queries.
+    // A fade setting is written and not read back.
     from = seq();
     await drive(engine.console('explain fade 0 rate 7', { aliases: new Map() }));
-    expect(
-      text(from)
-        .filter((l) => l.startsWith('  '))
-        .map((l) => l.trim().split(/ {2,}/)[0]),
-    ).toEqual([
-      'dtr0 7',
-      'set-fade-rate 0',
-      'query-fade-time-fade-rate 0',
-      'query-extended-fade-time 0',
-    ]);
+    expect(rows(text(from))).toEqual(['dtr0 7', 'set-fade-rate 0']);
     expect(hw?.frames()).toBe(sentHw);
     expect(simTransport.log.length).toBe(sentSim);
     // With the connection gone there is nothing to build for, as the real line answers.
@@ -425,7 +418,6 @@ describe('replaced connections (security review H1)', () => {
       await settle();
       await drive(engine.setTarget('hardware', 'ui'));
       await settle();
-      await clock.advance(3000);
       const from = hw.inner.log.length;
       // Work queued on the hardware connection, not yet on the bus.
       // Queries, which the governor always allows, so only the retirement can stop them.
@@ -467,15 +459,11 @@ describe('replaced connections (security review H1)', () => {
 
 describe('panic reaches the idle server connection (re-review R1)', () => {
   it('turns the real lights off after a change to Simulator', async () => {
-    const { engine, settle, drive, hw, hwSim, clock } = setup();
+    const { engine, settle, drive, hw, hwSim } = setup();
     if (hw === undefined) throw new Error('hardware');
     await settle();
     await drive(engine.setTarget('hardware', 'ui'));
     await settle();
-    engine.answerCanSee(true, 'ui');
-    await clock.advance(3000);
-    // On hardware the colour goes first: Apply sends it, then the level once the governor takes it
-    // (ADR 0019).
     const on = await drive(
       engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 120 }, 'ui'),
     );
@@ -488,110 +476,355 @@ describe('panic reaches the idle server connection (re-review R1)', () => {
   });
 });
 
-describe('Apply to gear whose colour the governor does not know (ADR 0019)', () => {
-  /** A hardware bench with A0 lit before the app connects, and an Apply of a colour and a low level. */
-  const waiting = async () => {
-    const hwSim = Simulator.bench({ at: 0 });
-    new Rig(hwSim, 0).to('DAPC', 0, 200);
-    const s = setup({ hwSim });
+describe('light changes on hardware (ADR 0028)', () => {
+  /** A bench on the hardware target, scanned and verified. Its lights are off. */
+  const onHardware = async (hwSim?: Simulator) => {
+    const s = setup(hwSim === undefined ? {} : { hwSim });
+    const { hw } = s;
+    if (hw === undefined) throw new Error('hardware');
     await s.settle();
-    await s.drive(s.engine.setTarget('hardware', 'ui'));
+    expect((await s.drive(s.engine.setTarget('hardware', 'ui'))).ok).toBe(true);
     await s.settle();
-    s.engine.answerCanSee(true, 'ui');
-    await s.clock.advance(3000);
-    const before = levelOf(hwSim, 0);
-    const apply = s.engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 100 }, 'ui');
-    // The colour has gone, and the level waits for the governor.
-    await s.clock.advance(800);
-    expect(levelOf(hwSim, 0)).toBe(before);
-    return { ...s, hwSim, apply, before };
+    const level = (n: number) => s.hwSim.byShortAddress(n)?.gear.levelAt(s.clock.now()) ?? -1;
+    const line = async (text: string) => {
+      const from = s.engine.snapshot().console.at(-1)?.seq ?? 0;
+      const r = await s.drive(s.engine.console(text, { aliases: new Map() }));
+      const out = s.engine.snapshot().console.filter((l) => l.seq > from);
+      return { r, out: out.map((l) => l.text) };
+    };
+    return { ...s, hw, level, line };
   };
 
-  it('sends the colour, then the level once the governor takes it', async () => {
-    const { engine, drive, apply, hwSim } = await waiting();
-    expect((await drive(apply)).ok).toBe(true);
-    expect(levelOf(hwSim, 0)).toBe(100);
-    engine.dispose();
-  });
-
-  it('does not send the level after a stop (S8b-M3)', async () => {
-    const { engine, drive, apply, hwSim, before, clock } = await waiting();
-    engine.stopRunners('test');
-    expect(await drive(apply)).toMatchObject({ ok: false, kind: 'dropped' });
-    await clock.advance(6000);
-    expect(levelOf(hwSim, 0)).toBe(before);
-    engine.dispose();
-  });
-
-  it('does not send the level after Ctrl-C or Stop ends a job (Stage 11 review N3)', async () => {
-    // Stop on a run and Ctrl-C on a console line stop jobs one by one and raise no general stop.
-    // A level may be waiting for the job that was stopped, so any job stopped ends the wait.
-    const { engine, drive, apply, hwSim, before, clock } = await waiting();
-    const line = engine.console('wait 30s', { aliases: new Map() });
-    await clock.advance(50);
-    expect(engine.snapshot().jobs.length).toBeGreaterThan(0);
-    engine.stopConsole();
-    expect(await drive(apply)).toMatchObject({ ok: false, kind: 'dropped' });
-    await drive(line);
-    await clock.advance(6000);
-    expect(levelOf(hwSim, 0)).toBe(before);
-    engine.dispose();
-  });
-
-  it('does not send the level after panic and resume', async () => {
-    const { engine, drive, apply, hwSim, clock } = await waiting();
-    await drive(engine.panic());
-    expect(engine.resume('ui').ok).toBe(true);
-    expect((await drive(apply)).ok).toBe(false);
-    await clock.advance(6000);
-    expect(levelOf(hwSim, 0)).toBe(0);
-    engine.dispose();
-  });
-
-  it('gives way to a newer level for the address', async () => {
-    const { engine, drive, apply } = await waiting();
-    await engine.request({ kind: 'level', address: 0, arc: 90 }, 'ui');
-    expect(await drive(apply)).toMatchObject({
-      ok: false,
-      reason: 'A newer level replaced this one.',
+  for (const target of ['simulator', 'hardware'] as const) {
+    it(`Apply sends a colour and a level as one transaction, in under a second (${target})`, async () => {
+      const s = setup();
+      await s.settle();
+      if (target === 'hardware') {
+        await s.drive(s.engine.setTarget('hardware', 'ui'));
+        await s.settle();
+      }
+      const log = target === 'hardware' ? s.hw?.inner.log : s.simTransport.log;
+      if (log === undefined) throw new Error('log');
+      const from = log.length;
+      const start = s.clock.now();
+      const apply = s.engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 150 }, 'ui');
+      // Queued behind it. It could go between the colour and the level only if they were two.
+      const query = s.engine.request(
+        { kind: 'commands', commands: [{ id: 'QUERY_ACTUAL_LEVEL', address: short(1) }] },
+        'ui',
+      );
+      expect((await s.drive(apply)).ok).toBe(true);
+      expect(s.clock.now() - start).toBeLessThan(target === 'hardware' ? 1000 : 250);
+      expect((await s.drive(query)).ok).toBe(true);
+      expect(ids(log, from)).toEqual([
+        'DTR0',
+        'DTR1',
+        'ENABLE_DEVICE_TYPE',
+        'DT8_SET_TEMPORARY_TC',
+        'DAPC',
+        'QUERY_ACTUAL_LEVEL',
+      ]);
+      const gear = (target === 'hardware' ? s.hwSim : s.sim).byShortAddress(0)?.gear;
+      expect(gear?.levelAt(s.clock.now())).toBe(150);
+      expect(Math.round(gear?.colourAt(s.clock.now()).tc ?? 0)).toBe(300);
+      s.engine.dispose();
     });
+  }
+
+  it('runs a fade of level and colour on a colour driver', async () => {
+    const { engine, drive, clock, hwSim, level } = await onHardware();
+    const gear = hwSim.byShortAddress(1)?.gear;
+    const red = () => gear?.colourAt(clock.now()).ch[0] ?? -1;
+    const apply = (arc: number, r: number, b: number) =>
+      drive(
+        engine.request(
+          {
+            kind: 'apply',
+            address: 1,
+            fade: { kind: 'standard', value: 4 },
+            channels: [r, 0, b, 0, 0, 255],
+            arc,
+          },
+          'ui',
+        ),
+      );
+    expect((await apply(100, 254, 0)).ok).toBe(true);
+    await clock.advance(3000);
+    expect([level(1), red()]).toEqual([100, 254]);
+    // Fade time 4 is 2 s. Part way through, the level and the colour are both on their way.
+    expect((await apply(180, 0, 254)).ok).toBe(true);
+    await clock.advance(1000);
+    expect(level(1)).toBeGreaterThan(110);
+    expect(level(1)).toBeLessThan(170);
+    expect(red()).toBeGreaterThan(20);
+    expect(red()).toBeLessThan(234);
+    await clock.advance(1500);
+    expect([level(1), red()]).toEqual([180, 0]);
     engine.dispose();
   });
 
-  it('refuses a level with no colour, and says to set the colour first', async () => {
-    const { engine, drive, settle, clock } = setup();
-    await settle();
-    await drive(engine.setTarget('hardware', 'ui'));
-    await settle();
-    engine.answerCanSee(true, 'ui');
-    await clock.advance(3000);
-    const r = await drive(engine.request({ kind: 'apply', address: 0, arc: 120 }, 'ui'));
-    expect(r).toMatchObject({ ok: false });
-    expect(r.ok ? '' : r.reason).toMatch(/set its colour before its level/);
+  it('writes a fade and sends no query after it, from Apply, the console and a scene recall', async () => {
+    const { engine, drive, hw, line } = await onHardware();
+    const from = hw.inner.log.length;
+    for (const fade of [
+      { kind: 'standard', value: 4 },
+      { kind: 'extended', value: 0x21 },
+    ] as const)
+      expect(
+        (await drive(engine.request({ kind: 'apply', address: 0, fade, arc: 100 }, 'ui'))).ok,
+      ).toBe(true);
+    expect((await line('fade 0 2s')).r.ok).toBe(true);
+    expect((await line('fade 0 rate 7')).r.ok).toBe(true);
+    expect(
+      await drive(engine.sceneRecall(short(0), 3, { kind: 'standard', value: 2 }, 'ui')),
+    ).toEqual({ ok: true });
+    const sent = ids(hw.inner.log, from);
+    expect(sent.filter((id) => id === 'SET_FADE_TIME')).toHaveLength(4);
+    expect(sent).toContain('SET_EXTENDED_FADE_TIME');
+    expect(sent).toContain('SET_FADE_RATE');
+    expect(sent.filter((id) => id.startsWith('QUERY'))).toEqual([]);
     engine.dispose();
   });
 
-  it('a moving level control starts no DAPC sequence on colour gear, which fades whatever the fade time (ADR 0022)', async () => {
-    const { engine, drive, settle, clock, hw, hwSim } = setup();
-    if (hw === undefined) throw new Error('hardware');
+  it('runs a sequence for several drivers with one transaction for each row', async () => {
+    const { engine, drive, clock, settle, hw, level } = await onHardware();
+    const step = (arc: number, mirek: number) => ({
+      target: { kind: 'broadcast' } as const,
+      arc,
+      colour: { kind: 'tc', mirek } as const,
+      durationMs: 4000,
+    });
+    const from = hw.inner.log.length;
+    expect(
+      await drive(
+        engine.runDesign(
+          { kind: 'sequence', sequence: { name: 'Both', steps: [step(150, 370), step(80, 200)] } },
+          'ui',
+        ),
+      ),
+    ).toEqual({ ok: true });
+    await clock.advance(100);
+    // A query queued while the first row is on the bus waits for the whole row.
+    const query = engine.request(
+      { kind: 'commands', commands: [{ id: 'QUERY_STATUS', address: short(0) }] },
+      'ui',
+    );
+    expect((await drive(query)).ok).toBe(true);
     await settle();
-    await drive(engine.setTarget('hardware', 'ui'));
-    await settle();
-    engine.answerCanSee(true, 'ui');
     await clock.advance(3000);
+    expect(engine.snapshot().lastRun).toMatchObject({ outcome: 'finished' });
+    expect([level(0), level(1)]).toEqual([80, 80]);
+    const row = (fade: boolean) => [
+      ...(fade ? ['DTR0', 'SET_FADE_TIME'] : []),
+      'DTR0',
+      'DTR1',
+      'ENABLE_DEVICE_TYPE',
+      'DT8_SET_TEMPORARY_TC',
+      'DAPC',
+    ];
+    const sent = ids(hw.inner.log, from);
+    expect(sent.filter((id) => id !== 'QUERY_STATUS')).toEqual([
+      ...row(true),
+      ...row(true),
+      ...row(false),
+      ...row(false),
+    ]);
+    expect(sent.indexOf('QUERY_STATUS')).toBe(row(true).length);
+    engine.dispose();
+  });
+
+  it('takes a level alone, and counts the driver as its brightest mix until its colour is set', async () => {
+    // Driver B was left on its channels. The scan reads that, and not what each channel holds.
+    const hwSim = Simulator.bench({ at: 0 });
+    new Rig(hwSim, 0).run(rgbwafCommands(short(1), [254, 0, 0, 0, 0, 255]));
+    const { engine, drive, clock, level } = await onHardware(hwSim);
+    // Driver A has whites only, which count as one channel whatever their colour.
+    const white = await drive(engine.request({ kind: 'apply', address: 0, arc: 200 }, 'ui'));
+    expect(white).toEqual({ ok: true, answers: [] });
+    // Driver B could be showing all three of its channels in full, so the level is lowered to fit.
+    const before = await drive(engine.request({ kind: 'apply', address: 1, arc: 200 }, 'ui'));
+    expect(before.ok && before.note).toMatch(/^Level lowered to \d+ so the colour mix stays/);
+    await clock.advance(1000);
+    expect(level(0)).toBe(200);
+    expect(level(1)).toBeGreaterThan(0);
+    expect(level(1)).toBeLessThan(200);
+    // With a colour this session set, the level goes as asked.
+    const after = await drive(
+      engine.request(
+        { kind: 'apply', address: 1, channels: [254, 0, 0, 0, 0, 255], arc: 200 },
+        'ui',
+      ),
+    );
+    expect(after).toEqual({ ok: true, answers: [] });
+    await clock.advance(1000);
+    expect(level(1)).toBe(200);
+    engine.dispose();
+  });
+
+  it('sends a group command straight after the group is made, with no scan', async () => {
+    const { engine, clock, line, hw, level } = await onHardware();
+    expect((await line('group 0,1 add 5')).r.ok).toBe(true);
+    const from = hw.inner.log.length;
+    expect((await line('level g5 90')).r.ok).toBe(true);
+    expect(ids(hw.inner.log, from)).toEqual(['DAPC']);
+    await clock.advance(1000);
+    expect([level(0), level(1)]).toEqual([90, 90]);
+    // A driver taken out of the group is left alone by the next one.
+    expect((await line('group 1 remove 5')).r.ok).toBe(true);
+    expect((await line('level g5 40')).r.ok).toBe(true);
+    await clock.advance(1000);
+    expect([level(0), level(1)]).toEqual([40, 90]);
+    engine.dispose();
+  });
+
+  it('starts a DAPC sequence for a moving level control on a colour driver, and keeps it going', async () => {
+    const { engine, drive, clock, hw, level } = await onHardware();
     const on = await drive(
       engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 120 }, 'ui'),
     );
     expect(on.ok).toBe(true);
-    await clock.advance(5000);
-    const from = hw.inner.log.length;
-    await drive(engine.request({ kind: 'level', address: 0, arc: 130, live: true }, 'ui'));
-    await settle();
     await clock.advance(1000);
-    const sent = hw.inner.log.slice(from).map((l) => decode(l.frame.frame)?.id);
-    expect(sent).toContain('DAPC');
-    expect(sent).not.toContain('ENABLE_DAPC_SEQUENCE');
-    expect(levelOf(hwSim, 0)).toBe(130);
+    const from = hw.inner.log.length;
+    for (const arc of [130, 140, 150, 160]) {
+      await engine.request({ kind: 'level', address: 0, arc, live: true }, 'ui');
+      await clock.advance(140);
+    }
+    await clock.advance(1000);
+    expect(ids(hw.inner.log, from)).toEqual([
+      'ENABLE_DAPC_SEQUENCE',
+      ...['DAPC', 'DAPC', 'DAPC', 'DAPC'],
+    ]);
+    expect(level(0)).toBe(160);
+    engine.dispose();
+  });
+
+  it('holds a flashing sequence to three flashes a second, though nothing checks it ahead', async () => {
+    const { engine, drive, settle, hw } = await onHardware();
+    const step = (arc: number) => ({
+      target: short(0),
+      arc,
+      colour: { kind: 'none' } as const,
+      durationMs: 0,
+    });
+    const steps = Array.from({ length: 6 }, () => [step(200), step(0)]).flat();
+    const from = hw.inner.log.length;
+    expect(
+      await drive(engine.runDesign({ kind: 'sequence', sequence: { name: 'Flash', steps } }, 'ui')),
+    ).toEqual({ ok: true });
+    await settle();
+    expect(engine.snapshot().lastRun?.outcome).toBe('finished');
+    const on = hw.inner.log
+      .slice(from)
+      .filter((l) => {
+        const c = decode(l.frame.frame);
+        return c?.id === 'DAPC' && c.value === 200;
+      })
+      .map((l) => l.at);
+    expect(on).toHaveLength(6);
+    for (let i = 3; i < on.length; i++)
+      expect((on[i] ?? 0) - (on[i - 3] ?? 0)).toBeGreaterThanOrEqual(1000);
+    engine.dispose();
+  });
+
+  it('drops the level when panic comes part way through an Apply, and never sends it later', async () => {
+    const { engine, drive, clock, hw, level } = await onHardware();
+    const from = hw.inner.log.length;
+    const apply = engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 150 }, 'ui');
+    await clock.advance(300);
+    expect(ids(hw.inner.log, from)[0]).toBe('DTR0');
+    await drive(engine.panic());
+    expect(await drive(apply)).toMatchObject({ ok: false, kind: 'dropped' });
+    expect(engine.resume('ui').ok).toBe(true);
+    await clock.advance(6000);
+    expect(ids(hw.inner.log, from)).not.toContain('DAPC');
+    expect(level(0)).toBe(0);
+    engine.dispose();
+  });
+
+  it('a newer level goes after an Apply still on the bus, so the newest one stays', async () => {
+    const { engine, drive, clock, level } = await onHardware();
+    const apply = engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 150 }, 'ui');
+    await clock.advance(200);
+    await engine.request({ kind: 'level', address: 0, arc: 90 }, 'ui');
+    expect((await drive(apply)).ok).toBe(true);
+    await clock.advance(2000);
+    expect(level(0)).toBe(90);
+    engine.dispose();
+  });
+});
+
+describe('a level the flash limit holds back (ADR 0028)', () => {
+  const FLASH = 'Flash limit: more than three flashes a second (A0).';
+
+  /** A0 flashed three times on the simulator, then asked on once more, which has to wait. */
+  const waiting = async () => {
+    const s = setup({ hardware: false });
+    await s.settle();
+    for (const arc of [200, 0, 200, 0, 200, 0]) {
+      await s.engine.request({ kind: 'level', address: 0, arc }, 'ui');
+      await s.clock.advance(60);
+    }
+    await s.engine.request({ kind: 'level', address: 0, arc: 200 }, 'ui');
+    await s.clock.advance(60);
+    const feedback = () => s.engine.snapshot().feedback.find((f) => f.key === 'level:0');
+    expect(feedback()).toMatchObject({ state: 'waiting', text: `Waiting: ${FLASH}` });
+    const from = s.simTransport.log.length;
+    const levels = () => heard(s.simTransport.log, from).filter((c) => c.id === 'DAPC');
+    expect(levelOf(s.sim, 0)).toBe(0);
+    return { ...s, feedback, levels };
+  };
+
+  it('goes out once the second has passed', async () => {
+    const { engine, clock, sim, feedback, levels } = await waiting();
+    await clock.advance(1000);
+    expect(feedback()?.state).toBe('sent');
+    expect(levels()).toHaveLength(1);
+    expect(levelOf(sim, 0)).toBe(200);
+    engine.dispose();
+  });
+
+  it('is refused to Apply with its reason and the time to try again', async () => {
+    const { engine, drive, clock } = await waiting();
+    engine.stopRunners('test');
+    const apply = () =>
+      drive(engine.request({ kind: 'apply', address: 0, mirek: 300, arc: 200 }, 'ui'));
+    const r = await apply();
+    if (r.ok || r.retryAt === undefined) throw new Error('not held');
+    expect(r).toMatchObject({ kind: 'refused', reason: FLASH });
+    expect(r.retryAt).toBeGreaterThan(clock.now());
+    expect(r.retryAt).toBeLessThan(clock.now() + 1000);
+    // The time it gives is one that works.
+    await clock.advanceTo(r.retryAt);
+    expect((await apply()).ok).toBe(true);
+    engine.dispose();
+  });
+
+  it('never goes out after a stop (S8b-M3)', async () => {
+    const { engine, clock, sim, levels } = await waiting();
+    engine.stopRunners('test');
+    await clock.advance(6000);
+    expect(levels()).toEqual([]);
+    expect(levelOf(sim, 0)).toBe(0);
+    engine.dispose();
+  });
+
+  it('never goes out after panic and resume', async () => {
+    const { engine, drive, clock, sim, levels } = await waiting();
+    await drive(engine.panic());
+    expect(engine.resume('ui').ok).toBe(true);
+    await clock.advance(6000);
+    expect(levels()).toEqual([]);
+    expect(levelOf(sim, 0)).toBe(0);
+    engine.dispose();
+  });
+
+  it('gives way to a newer level', async () => {
+    const { engine, clock, sim, levels } = await waiting();
+    await engine.request({ kind: 'level', address: 0, arc: 0 }, 'ui');
+    await clock.advance(6000);
+    // The 200 that waited is gone: only the newest value was kept.
+    expect(levels().map((c) => c.value)).toEqual([0]);
+    expect(levelOf(sim, 0)).toBe(0);
     engine.dispose();
   });
 });
@@ -677,17 +910,18 @@ describe('settings', () => {
     engine.dispose();
   });
 
-  it('unlocks, locks and sets the swing limit for a person only', () => {
+  it('unlocks for a person who confirms, and locks one or all', () => {
     const { engine } = setup({ hardware: false });
-    expect(engine.unlock('rate', 'script', true).ok).toBe(false);
-    expect(engine.unlock('rate', 'ui', true).ok).toBe(true);
-    expect(engine.setSwingLimit(3, 'ui').ok).toBe(true);
-    expect(engine.snapshot().swingLimit).toBe(3);
-    engine.lock('rate');
-    expect(engine.snapshot().swingLimit).toBe(1);
+    expect(engine.unlock('reset', 'script', true).ok).toBe(false);
+    expect(engine.unlock('reset', 'ui', false).ok).toBe(false);
     expect(engine.snapshot().unlocks).toEqual([]);
+    expect(engine.unlock('reset', 'ui', true).ok).toBe(true);
+    expect(engine.unlock('expert', 'console', true).ok).toBe(true);
+    expect(engine.snapshot().unlocks).toEqual(['reset', 'expert']);
+    engine.lock('reset');
+    expect(engine.snapshot().unlocks).toEqual(['expert']);
     engine.lock();
-    expect(engine.answerCanSee(true, 'ui').ok).toBe(false);
+    expect(engine.snapshot().unlocks).toEqual([]);
     engine.dispose();
   });
 
@@ -788,7 +1022,6 @@ describe('the hardware check', () => {
     await settle();
     await drive(engine.setTarget('hardware', 'ui'));
     await settle();
-    engine.answerCanSee(true, 'ui');
     const auto = [
       'p2-device-types',
       'p2-colour-features',

@@ -59,6 +59,31 @@ describe('Coalescer', () => {
     expect(sent.slice(2).map((s) => s[1])).toEqual([8, 9]);
   });
 
+  it('tries a newer value at once while an older one waits', async () => {
+    // The governor holds what would light the lamp, and never holds 0.
+    const { clock, c, sent } = setup((v) => (v === 0 ? { ok: true } : { ok: false, retryAt: 900 }));
+    c.set('a', 200);
+    await clock.advance(100);
+    c.set('a', 0);
+    await clock.advance(10);
+    expect(sent).toEqual([
+      ['a', 200, 0],
+      ['a', 0, 100],
+    ]);
+    // One that came while the refusal was on its way does not wait either.
+    c.set('b', 200);
+    await clock.advance(10);
+    c.set('b', 0);
+    await clock.advance(30);
+    expect(sent.slice(2).map((s) => [s[1], s[2]])).toEqual([
+      [200, 110],
+      [0, 140],
+    ]);
+    // Nothing is left to go at the older values' time.
+    await clock.advance(2000);
+    expect(sent).toHaveLength(4);
+  });
+
   it('drops a value refused with no retry time', async () => {
     const { clock, c, sent } = setup(() => ({ ok: false }));
     c.set('a', 1);

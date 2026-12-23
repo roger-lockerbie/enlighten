@@ -515,8 +515,7 @@ export class ConsoleState {
   }
 }
 
-const UNLOCK_TEXT: Readonly<Record<'rate' | 'reset' | 'expert', string>> = {
-  rate: 'The swing limit can then be set to 2 or 3 a second. Nothing allows more than 3.',
+const UNLOCK_TEXT: Readonly<Record<'reset' | 'expert', string>> = {
   reset:
     'RESET, addressing and the search commands are then allowed from a typed line. RESET sends a driver to full output for 300 ms.',
   expert:

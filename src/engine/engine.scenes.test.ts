@@ -18,8 +18,6 @@ const plain: Look = { name: 'Plain', arc: 90, colour: { kind: 'none' } };
 async function ready() {
   const b = simEngine();
   await b.settle();
-  // Past the hold that follows the scan's profile writes.
-  await b.clock.advance(3000);
   return b;
 }
 

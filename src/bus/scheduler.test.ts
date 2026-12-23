@@ -253,7 +253,7 @@ describe('panic', () => {
     await b.drive(p1);
     expect(b.sim.unit('A')?.gear.levelAt(b.clock.now())).toBe(0);
   });
-  it('is not delayed by the rate guard', async () => {
+  it('is not delayed by the flash limit', async () => {
     const { b, scheduler, log } = recordingBench();
     await b.ready();
     await b.drive(scheduler.submit(tx([{ id: 'DAPC', address: broadcast, value: 150 }])));

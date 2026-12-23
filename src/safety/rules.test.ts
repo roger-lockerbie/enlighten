@@ -5,7 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { hasSpec } from '../dali/commands.ts';
 import {
+  COLOUR_ONLY,
   LIGHT_CHANGING,
+  LOADS_TEMPORARY,
   PROFILE_WRITES,
   ruleFor,
   RULES,
@@ -170,16 +172,22 @@ describe('the sets the governor keys on', () => {
       }
     }
   });
-  it('group changes and addressing make the inventory stale', () => {
+  it('addressing makes the inventory stale, and a group change does not (ADR 0028)', () => {
     expect([...STALES_INVENTORY].sort()).toEqual(
-      [
-        'ADD_TO_GROUP',
-        'REMOVE_FROM_GROUP',
-        'INITIALISE',
-        'RANDOMISE',
-        'PROGRAM_SHORT_ADDRESS',
-        'SET_SHORT_ADDRESS',
-      ].sort(),
+      ['INITIALISE', 'RANDOMISE', 'PROGRAM_SHORT_ADDRESS', 'SET_SHORT_ADDRESS'].sort(),
     );
+  });
+  it('a temporary colour is loaded by every SET TEMPORARY and by COPY REPORT, and changes no light', () => {
+    const loads = Object.keys(RULES).filter(
+      (id) => id.startsWith('DT8_SET_TEMPORARY') || id === 'DT8_COPY_REPORT_TO_TEMPORARY',
+    );
+    expect([...LOADS_TEMPORARY].sort()).toEqual(loads.sort());
+    for (const id of LOADS_TEMPORARY) expect([id, LIGHT_CHANGING.has(id)]).toEqual([id, false]);
+  });
+  it('the commands that change only the colour are ACTIVATE and the colour temperature steps', () => {
+    expect([...COLOUR_ONLY].sort()).toEqual(
+      ['DT8_ACTIVATE', 'DT8_TC_STEP_COOLER', 'DT8_TC_STEP_WARMER'].sort(),
+    );
+    for (const id of COLOUR_ONLY) expect([id, LIGHT_CHANGING.has(id)]).toEqual([id, true]);
   });
 });

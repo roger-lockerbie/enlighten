@@ -109,10 +109,6 @@ async function handle(e: Engine, call: Call): Promise<CallResult> {
     case 'lock':
       e.lock(call.unlock);
       return { ok: true };
-    case 'swingLimit':
-      return e.setSwingLimit(call.n, src);
-    case 'canSee':
-      return e.answerCanSee(call.can, src);
     case 'request':
       return e.request(call.intent, src);
     case 'rescan':

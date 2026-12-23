@@ -5,7 +5,7 @@
  * its plan can start again each period.
  *
  * The ranges are the research's starting points, to be tuned by eye on the bench. Nothing here is
- * measured. The rate guard judges every plan, in the check and again when it runs.
+ * measured. The flash limit judges every plan, in the check and again when it runs.
  */
 import { arcToFraction, percentToArcNearest } from '../dali/curve.ts';
 import { kelvinToMirek } from '../dali/sequences.ts';

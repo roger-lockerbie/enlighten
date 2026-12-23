@@ -723,7 +723,7 @@ export function deviceTypes(p: Da5lProfile): number[] {
 }
 
 /**
- * Relative luminance weight of each terminal, for the rate guard's luminance trace (SPEC S3.1a).
+ * Relative luminance weight of each terminal, for the flash limit (SPEC S3.1).
  * Placeholders until the tapes are measured: Rec. 709 weights for R, G and B, 1 for whites.
  */
 export const LUMINANCE_WEIGHT: Readonly<Record<Terminal, number>> = {

@@ -52,23 +52,6 @@
       <button type="button" onclick={() => void app.call({ op: 'reconnect' })}>Reconnect</button>
     </p>
   {/if}
-  {#if snap?.askCanSee}
-    <p class="banner" role="alert">
-      <span>
-        Can you see the lights from where you are? If you cannot, the rate unlock stays off for this
-        session.
-      </span>
-      <button type="button" onclick={() => void app.call({ op: 'canSee', can: true })}>
-        Yes, I can see them
-      </button>
-      <button type="button" onclick={() => void app.call({ op: 'canSee', can: false })}>No</button>
-    </p>
-  {/if}
-  {#if snap?.operatorCanSee === false && snap.target !== 'simulator'}
-    <p class="banner">
-      The operator cannot see the lights. The rate unlock is off for this session.
-    </p>
-  {/if}
   {#if unverified.length > 0}
     <p class="banner warn" role="status" data-testid="unverified">
       <span>Not verified: {unverified.join(', ')}. See Devices for what did not read back.</span>

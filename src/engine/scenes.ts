@@ -16,7 +16,6 @@ import {
 } from '../design/look.ts';
 import type { Submit } from '../safety/profile.ts';
 import type { Source } from '../safety/types.ts';
-import { fadeReadBack } from './console.ts';
 import type { FadeSetting } from './engine.ts';
 import { answers, send, StepError } from './submit.ts';
 
@@ -77,8 +76,7 @@ export async function readSlots(submit: Submit, source: Source, address: number)
 }
 
 /**
- * Recall a slot. A look's own fade is set first, in a transaction of its own, and read back where
- * one address was named: on hardware the guard rests on a fade only as read back (ADR 0019).
+ * Recall a slot. A look's own fade is set first, in a transaction of its own.
  */
 export async function recallSlot(
   submit: Submit,
@@ -89,7 +87,6 @@ export async function recallSlot(
 ): Promise<void> {
   const what = `${addressText(target)} scene ${String(slot)}`;
   const set = recallFadeCommands(target, fade);
-  if (set.length > 0)
-    await send(submit, [...set, ...fadeReadBack(target)], source, `fade for ${what}`);
+  if (set.length > 0) await send(submit, set, source, `fade for ${what}`);
   await send(submit, recallCommands(target, slot), source, `recall ${what}`);
 }

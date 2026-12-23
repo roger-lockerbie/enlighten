@@ -32,7 +32,6 @@ import {
   scanAddress,
   type ProfileResult,
   type Submit,
-  type Submitted,
 } from '../safety/profile.ts';
 import {
   isPerson,
@@ -64,29 +63,21 @@ import {
 } from './hwcheck.ts';
 import { parseLine, type ParseContext } from '../console/parse.ts';
 import { parseScript } from '../script/parse.ts';
-import {
-  ConsoleExec,
-  fadeReadBack,
-  type Compiled,
-  type ConsoleHost,
-  type ConsoleLine,
-} from './console.ts';
+import { ConsoleExec, type Compiled, type ConsoleHost, type ConsoleLine } from './console.ts';
 import { readFacts, takes, type DriverFacts } from './inventory.ts';
 import { Router } from './router.ts';
 import { ask, send, StepError, toSubmitted, txOf } from './submit.ts';
 import { lookFits, type Edit, type Look } from '../design/look.ts';
-import { planSequence, rowCommands, type Plan, type PlanRow } from '../design/plan.ts';
+import { planSequence, rowCommands, type Plan } from '../design/plan.ts';
 import { planEffect, type EffectDef } from '../design/effects.ts';
 import type { Sequence } from '../design/sequence.ts';
 import { timeText } from '../design/text.ts';
-import { HARD_WINDOW_MS } from '../safety/rate/guard.ts';
 import { driversFrom } from './drivers.ts';
 import { dryRun } from './dryrun.ts';
 import { ROW_PATIENCE_MS, runPlan } from './runner.ts';
 import { readSlots, recallSlot, removeSlot, writeSlot } from './scenes.ts';
 import { Controller, type Host as SwitchHost, type PlateView } from '../switch/controller.ts';
 import type { Plate } from '../switch/plate.ts';
-import { TIME_MARGIN_MS } from '../safety/rate/legs.ts';
 import type { HardwareTransport, Transport } from './transport.ts';
 
 export type OutputTarget = 'simulator' | 'hardware' | 'both';
@@ -269,13 +260,9 @@ export interface Snapshot {
   readonly connection: Connection;
   readonly connectionReason?: string;
   readonly firmware?: string;
-  /** Ask the operator on connect whether they can see the lights (SPEC S3.2). */
-  readonly askCanSee: boolean;
-  readonly operatorCanSee?: boolean;
   readonly latched: boolean;
   readonly ceilingArc: number;
   readonly unlocks: readonly Unlock[];
-  readonly swingLimit: number;
   readonly inventoryStale: boolean;
   readonly scanned: boolean;
   readonly devices: readonly DeviceView[];
@@ -378,8 +365,6 @@ type LiveValue = (
   | { readonly kind: 'rgbwaf'; readonly channels: Channels }
 ) & { readonly address: number; readonly source: Source };
 
-/** The longest the simulated bench's OFFs before a rebuild may take. */
-const REBUILD_HOLD_MS = 60_000;
 /** How soon work held during a rebuild asks again. */
 const REBUILD_RETRY_MS = 250;
 
@@ -401,21 +386,6 @@ const DIVERGENCES = 200;
 const NOTICES = 20;
 
 const OK: Outcome = { ok: true };
-
-/** A request that only asks: every command expects a reply, so none changes the light. */
-function queriesOnly(intent: Intent): boolean {
-  if (intent.kind === 'commands')
-    return intent.commands.every((c) => {
-      try {
-        return spec(c.id).reply !== 'none';
-      } catch {
-        return false;
-      }
-    });
-  if (intent.kind === 'raw')
-    return (decodeSpec({ a: intent.a & 0xff, b: intent.b & 0xff })?.reply ?? 'none') !== 'none';
-  return false;
-}
 
 function checkChannels(ch: readonly number[]): string | undefined {
   if (ch.length !== 6 || ch.some((v) => !Number.isInteger(v) || v < 0 || v > 255))
@@ -454,12 +424,6 @@ function answersOf(tx: Transaction, results: readonly SendResult[]): Answer[] {
   return out;
 }
 
-/**
- * How long Apply waits for the governor to take the level, after a colour sent first to gear whose
- * colour it did not know (ADR 0019).
- */
-export const APPLY_PATIENCE_MS = 5000;
-
 function fromTx(r: TxResult): RequestResult {
   switch (r.kind) {
     case 'done':
@@ -495,12 +459,6 @@ export class Engine {
   private latched = false;
   /** Counts every stop, so work that waits outside a job can tell one came (S8b-M3). */
   private stops = 0;
-  /** Counts every job stopped, for a level that waits on behalf of a run or a console line. */
-  private aborts = 0;
-  /** Counts the level requests for each address, so a waiting level gives way to a newer one. */
-  private readonly levelAsked = new Map<number, number>();
-  private askCanSee = false;
-  private canSee: boolean | undefined;
   private connCount = 0;
   private readonly simConn: Conn;
   private hwConn: Conn | undefined;
@@ -523,8 +481,8 @@ export class Engine {
   private checking = false;
   /** Continues a paused script. */
   private continueScript: (() => void) | undefined;
-  /** After the bench is rebuilt, light changes on it wait until this time. */
-  private benchHoldUntil = -Infinity;
+  /** The simulated bench is being rebuilt. */
+  private rebuilding = false;
   private benchSetup: Readonly<Record<BenchUnit, UnitSetup>>;
   private extras: readonly ExtraUnit[];
   private readonly divergences: Divergence[] = [];
@@ -589,7 +547,6 @@ export class Engine {
       timing: kind === 'hardware' ? { ...this.timing, ...HASSEB_PACE } : this.timing,
       ceilingArc: this.ceiling,
       shadowFedByTransport: kind === 'simulator',
-      connectedAt: this.clock.now(),
     });
     if (this.latched) governor.latch();
     const transport = kind === 'simulator' ? this.simTransport : this.hardware;
@@ -723,8 +680,6 @@ export class Engine {
     const attempt = ++this.connectAttempt;
     // Nothing learned before carries over: a new governor, an empty shadow (SPEC R1.1a).
     this.retireHardware();
-    this.askCanSee = false;
-    this.canSee = undefined;
     this.connection = 'connecting';
     this.connectionReason = undefined;
     this.emit();
@@ -750,7 +705,6 @@ export class Engine {
     const conn = this.makeConn('hardware');
     this.hwConn = conn;
     this.connection = 'ready';
-    this.askCanSee = true;
     this.emit();
     void this.inventory(conn, true);
     return OK;
@@ -767,7 +721,6 @@ export class Engine {
     // SPEC R1.8: show it, stop, and send nothing to the simulator in its place.
     this.connection = 'disconnected';
     this.connectionReason = reason;
-    this.askCanSee = false;
     this.emit();
   }
 
@@ -779,7 +732,6 @@ export class Engine {
       if (this.target !== 'simulator' && had) this.stopRunners('The hasseb was unplugged.');
       this.connection = 'no-hasseb';
       this.connectionReason = 'The hasseb was unplugged.';
-      this.askCanSee = false;
       this.emit();
       return;
     }
@@ -832,10 +784,7 @@ export class Engine {
   }
 
   private abort(j: Job, why: string): void {
-    if (!j.aborted) {
-      j.why = why;
-      this.aborts++;
-    }
+    if (!j.aborted) j.why = why;
     j.aborted = true;
     for (const w of j.wakers ?? []) w();
     j.wakers?.clear();
@@ -869,13 +818,6 @@ export class Engine {
 
   // -----------------------------------------------------------------------------------------------
   // Jobs
-
-  /** Note a level request for an address, and return its number. */
-  private askLevel(address: number): number {
-    const n = (this.levelAsked.get(address) ?? 0) + 1;
-    this.levelAsked.set(address, n);
-    return n;
-  }
 
   private wait(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -1126,7 +1068,7 @@ export class Engine {
       this.conns().map(async (c) => {
         const r = await this.runJob(c, 'ceiling', 'Ceiling', async (job, submit) =>
           lowering
-            ? // lowerCeiling waits for the rate guard itself, and works its holds out again before
+            ? // lowerCeiling waits for the flash limit itself, and works its holds out again before
               // each attempt, so it takes a submit that does not retry (DALI review S5-L4).
               lowerCeiling(
                 c.governor,
@@ -1163,9 +1105,6 @@ export class Engine {
   }
 
   unlock(u: Unlock, source: Source, confirmed: boolean): Outcome {
-    // On hardware the operator answers first whether they can see the lights (security review L4).
-    if (u === 'rate' && this.hwConn !== undefined && this.canSee === undefined)
-      return no('Answer whether you can see the lights first.');
     let out: Outcome = OK;
     for (const c of this.conns()) {
       const r = c.governor.unlock(u, source, confirmed);
@@ -1180,52 +1119,18 @@ export class Engine {
     this.emit();
   }
 
-  setSwingLimit(n: number, source: Source): Outcome {
-    let out: Outcome = OK;
-    for (const c of this.conns()) {
-      const r = c.governor.setSwingLimit(n, source);
-      if (c === this.active()) out = r;
-    }
-    this.emit();
-    return out;
-  }
-
-  /** The operator's answer on connect (SPEC S3.2, THREAT_MODEL 3.5). */
-  answerCanSee(can: boolean, source: Source): Outcome {
-    const hw = this.hwConn;
-    if (hw === undefined) return no('Hardware: disconnected.');
-    const r = hw.governor.setOperatorCanSee(can, source);
-    if (r.ok) {
-      this.canSee = can;
-      this.askCanSee = false;
-    }
-    this.emit();
-    return r;
-  }
-
   // -----------------------------------------------------------------------------------------------
   // Requests
 
   async request(intent: Intent, source: Source): Promise<RequestResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false, reason: 'Hardware: disconnected.' };
-    if (!queriesOnly(intent)) {
-      const held = this.benchHeld(conn);
-      if (
-        held !== undefined &&
-        intent.kind !== 'level' &&
-        intent.kind !== 'tc' &&
-        intent.kind !== 'rgbwaf'
-      )
-        return held;
-    }
     switch (intent.kind) {
       case 'level':
         if (!Number.isInteger(intent.address) || intent.address < 0 || intent.address > 63)
           return { ok: false, reason: 'An address is 0 to 63.' };
         if (!Number.isInteger(intent.arc) || intent.arc < 0 || intent.arc > 254)
           return { ok: false, reason: 'A level is an arc level from 0 to 254.' };
-        this.askLevel(intent.address);
         this.coalescer.set(`level:${String(intent.address)}`, {
           kind: 'level',
           address: intent.address,
@@ -1263,48 +1168,7 @@ export class Engine {
         const cmds = this.compileApply(conn, intent);
         if (typeof cmds === 'string') return { ok: false, reason: cmds };
         if (cmds.length === 0) return { ok: false, reason: 'Nothing to apply.' };
-        // On hardware, gear whose colour the governor does not know takes its colour before its
-        // level: both fading together cannot be counted (ADR 0019, S5-P1). The colour therefore goes first,
-        // with ACTIVATE, and the level follows once the governor lets it.
-        const colour = intent.mirek !== undefined || intent.channels !== undefined;
-        const unknown =
-          conn.governor.target === 'hardware' &&
-          conn.governor.addressInfo(intent.address)?.colourKnown === false;
-        if (!unknown || !colour || intent.arc === undefined) {
-          if (intent.arc !== undefined) this.askLevel(intent.address);
-          return fromTx(await conn.scheduler.submit(txOf(cmds, source, 'apply')));
-        }
-        const { arc, ...rest } = intent;
-        const first = this.compileApply(conn, rest);
-        if (typeof first === 'string') return { ok: false, reason: first };
-        // Taken before the colour goes, so a stop while the colour waits in the queue counts too.
-        const stops = this.stops;
-        const aborts = this.aborts;
-        const stopped = () =>
-          this.stops !== stops || this.aborts !== aborts || this.latched || this.active() !== conn;
-        const set = await conn.scheduler.submit(txOf(first, source, 'apply: colour'));
-        if (set.kind !== 'done') return fromTx(set);
-        if (stopped()) return { ok: false, kind: 'dropped', reason: 'Stopped.' };
-        const level = txOf(
-          [{ id: 'DAPC', address: short(intent.address), value: arc }],
-          source,
-          'apply: level',
-        );
-        const deadline = this.clock.now() + APPLY_PATIENCE_MS;
-        const asked = this.askLevel(intent.address);
-        for (;;) {
-          const r = await conn.scheduler.submit(level);
-          if (r.kind !== 'refused' || r.retryAt === undefined || r.retryAt > deadline)
-            return fromTx(r);
-          await this.wait(Math.max(1, r.retryAt - this.clock.now()));
-          // A stop, a panic or a newer level for this address while it waited ends it: the level is
-          // not sent later.
-          // Stop on a run and Ctrl-C on a console line stop jobs one by one, and the level may be
-          // waiting for one of them (Stage 11 review N3). Any job stopped ends the wait.
-          if (stopped()) return { ok: false, kind: 'dropped', reason: 'Stopped.' };
-          if (this.levelAsked.get(intent.address) !== asked)
-            return { ok: false, kind: 'dropped', reason: 'A newer level replaced this one.' };
-        }
+        return fromTx(await conn.scheduler.submit(txOf(cmds, source, 'apply')));
       }
       case 'raw': {
         const frame: Frame = { a: intent.a & 0xff, b: intent.b & 0xff };
@@ -1377,9 +1241,6 @@ export class Engine {
           { id: 'SET_EXTENDED_FADE_TIME', address: a },
         );
       }
-      // On hardware the guard rests on fade settings only as read back, so they are read back
-      // straight after they are written (ADR 0019 amendment 2).
-      if (conn.governor.target === 'hardware') cmds.push(...fadeReadBack(a));
     }
     if (i.mirek !== undefined && i.channels !== undefined)
       return 'Apply a colour temperature or channels, not both.';
@@ -1415,25 +1276,9 @@ export class Engine {
     return cmds;
   }
 
-  /** Hardware gear that is, or may be, colour gear: the governor refuses it a DAPC sequence. */
-  private stepOnly(conn: Conn, address: number): boolean {
-    if (conn.governor.target !== 'hardware') return false;
-    const i = conn.governor.addressInfo(address);
-    return i?.typesRead !== true || (i.deviceTypes ?? []).includes(8);
-  }
-
   private async sendLive(key: string, v: LiveValue): Promise<CoalescedResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false };
-    const held = this.benchHeld(conn);
-    if (held !== undefined && !held.ok) {
-      if (held.retryAt === undefined) {
-        this.setFeedback(key, this.clock.now(), 'refused', `Refused: ${held.reason}`);
-        return { ok: false };
-      }
-      this.setFeedback(key, this.clock.now(), 'waiting', `Waiting: ${held.reason}`);
-      return { ok: false, retryAt: held.retryAt };
-    }
     const a = short(v.address);
     const now = this.clock.now();
     let cmds: Command[];
@@ -1444,10 +1289,8 @@ export class Engine {
         // A moving control keeps a DAPC sequence going: the gear fades over 200 ms between them.
         // The time is taken when the last DAPC finished, which is later than the gear heard it, so a
         // margin keeps a sequence going only while it surely is (DALI review S5-D4).
-        // On hardware, colour gear takes a level only in one step (ADR 0022), so no sequence there.
         if (
           v.live &&
-          !this.stepOnly(conn, v.address) &&
           now - (this.lastLiveDapc.get(v.address) ?? -Infinity) >
             DAPC_SEQUENCE_MS - SEQUENCE_MARGIN_MS
         )
@@ -1513,7 +1356,7 @@ export class Engine {
     if (!isPerson(source)) return no('Only a person changes the simulator settings.');
     if (setup.A === undefined && setup.B === undefined) return no('Nothing to change.');
     // One rebuild at a time, so one cannot end the other's hold (DALI review S5-D15).
-    if (this.benchHoldUntil === Infinity)
+    if (this.rebuilding)
       return no('The simulated bench is being rebuilt. Try again when it is done.');
     const units = (['A', 'B'] as const).filter((u) => setup[u] !== undefined);
     const tooHigh = (): Outcome | undefined => {
@@ -1550,7 +1393,7 @@ export class Engine {
    */
   async setExtras(extras: readonly ExtraUnit[], source: Source): Promise<Outcome> {
     if (!isPerson(source)) return no('Only a person changes the simulated drivers.');
-    if (this.benchHoldUntil === Infinity)
+    if (this.rebuilding)
       return no('The simulated bench is being rebuilt. Try again when it is done.');
     const same = (a: ExtraUnit, b: ExtraUnit) =>
       a.address === b.address && a.lightType === b.lightType;
@@ -1579,8 +1422,9 @@ export class Engine {
   }
 
   /**
-   * The shared rebuild: turn the named units off through the governor, hold light changes, make the
-   * change, then scan and write the profile again.
+   * The shared rebuild: turn the named units off through the governor, make the change, then scan and
+   * write the profile again. The units being changed take nothing but OFF meanwhile. The other lights
+   * carry on.
    */
   private async rebuild(
     units: readonly string[],
@@ -1589,27 +1433,16 @@ export class Engine {
     apply: (now: number) => void,
   ): Promise<Outcome> {
     if (this.target === 'simulator') this.stopRunners('The simulator settings changed.');
-    // The rate guard reads each unit's history from its gear, and new gear has none. So each lit
-    // unit is first turned off through the governor, which judges that step and makes it wait if it
-    // must. While that happens, and for the hard step window after the rebuild, the governor lets
-    // nothing but OFF through, from any source or job, and the engine turns requests away (DALI
-    // review S5-D1). Nothing about the light is then changed by the rebuild itself.
-    const reason = 'the simulated bench is being rebuilt';
-    this.benchHoldUntil = Infinity;
-    // The end is not known yet, so work held meanwhile asks again every quarter second, and a
-    // ceiling lowered now does not wait for the whole hold (DALI review S5-D13).
-    this.simConn.governor.holdLightChanges(
-      this.clock.now() + REBUILD_HOLD_MS,
-      reason,
-      REBUILD_RETRY_MS,
-    );
-    // Any way out of the OFF job, a thrown error included, ends the open-ended hold.
+    this.rebuilding = true;
+    const governor = this.simConn.governor;
+    const addresses = units
+      .map((u) => this.sim.unit(u)?.gear.shortAddress)
+      .filter((n): n is number => typeof n === 'number');
+    governor.holdAddresses(addresses, 'the simulated bench is being rebuilt', REBUILD_RETRY_MS);
+    // Any way out of the OFF job, a thrown error included, ends the hold.
     const release = () => {
-      this.benchHoldUntil = -Infinity;
-      this.simConn.governor.holdLightChanges(
-        this.clock.now() + HARD_WINDOW_MS + TIME_MARGIN_MS,
-        reason,
-      );
+      this.rebuilding = false;
+      governor.releaseAddresses(addresses);
     };
     let off: Awaited<ReturnType<typeof this.runJob<void>>>;
     try {
@@ -1654,11 +1487,7 @@ export class Engine {
     }
     const now = this.clock.now();
     apply(now);
-    // The new gear has no history for the rate guard, so light changes on the simulated bench wait
-    // for the hard step window to pass (SPEC S3.3). The simulated connection keeps its governor and
-    // scheduler, so no second frame can share the simulated bus with one already on it.
-    this.benchHoldUntil = now + HARD_WINDOW_MS + TIME_MARGIN_MS;
-    this.simConn.governor.holdLightChanges(this.benchHoldUntil, reason);
+    release();
     this.lastLiveDapc.clear();
     this.simConn.facts.clear();
     this.simConn.profiles.clear();
@@ -1666,21 +1495,6 @@ export class Engine {
     this.emit();
     void this.inventory(this.simConn);
     return OK;
-  }
-
-  /**
-   * While the simulated bench is being rebuilt, refuse light changes. In the 2 s after, refuse them
-   * with a retry time. The governor holds them too, for jobs as well as requests.
-   */
-  private benchHeld(conn: Conn): RequestResult | undefined {
-    if (conn !== this.simConn || this.clock.now() >= this.benchHoldUntil) return undefined;
-    return this.benchHoldUntil === Infinity
-      ? { ok: false, reason: 'The simulated bench is being rebuilt.' }
-      : {
-          ok: false,
-          reason: 'The simulated bench was just rebuilt. Light changes wait 2 s.',
-          retryAt: this.benchHoldUntil,
-        };
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -1823,7 +1637,7 @@ export class Engine {
   /** The engine as the console's executor sees it, for one job. */
   /** True when a temporary colour may be loaded in a driver and not yet activated. */
   private colourWaits(n: number): boolean {
-    if (this.target !== 'simulator') return this.hwConn?.governor.temporaryClear(n) !== true;
+    if (this.target !== 'simulator') return this.hwConn?.governor.colourWaits(n) !== false;
     const gear = this.sim.byShortAddress(n)?.gear;
     return gear !== undefined && gear.snapshot().temp.type !== 'none';
   }
@@ -1891,22 +1705,7 @@ export class Engine {
         const cmds = this.compileApply(conn, intent);
         if (typeof cmds === 'string') return cmds;
         if (cmds.length === 0) return 'Nothing to apply.';
-        const colour = intent.mirek !== undefined || intent.channels !== undefined;
-        const { arc, ...rest } = intent;
-        const split =
-          colour &&
-          conn.governor.target === 'hardware' &&
-          conn.governor.addressInfo(intent.address)?.colourKnown === false;
-        if (!split || arc === undefined) return { commands: cmds, notes: [] };
-        // As `request` sends it: the colour with its ACTIVATE, then the level on its own.
-        const first = this.compileApply(conn, rest);
-        if (typeof first === 'string') return first;
-        return {
-          commands: [...first, { id: 'DAPC', address: short(intent.address), value: arc }],
-          notes: [
-            'On hardware the colour goes first, and the level follows on its own once the governor allows it (ADR 0019).',
-          ],
-        };
+        return { commands: cmds, notes: [] };
       }
       default:
         return 'explain does not cover that.';
@@ -2001,7 +1800,6 @@ export class Engine {
         transport: this.dryTransport,
         timing: this.timing,
         ceilingArc: this.ceiling,
-        swingLimit: conn.governor.swingLimit,
         now: this.clock.now(),
         source,
         auto: this.autoOf(conn),
@@ -2129,9 +1927,7 @@ export class Engine {
           stopped: () => job.aborted,
           patienceMs: ROW_PATIENCE_MS,
           submitRow: (row) =>
-            conn.kind === 'simulator'
-              ? submit(txOf(rowCommands(row, auto(row.address)), source, `${kind} "${name}"`))
-              : this.sendRowOnHardware(row, source),
+            submit(txOf(rowCommands(row, auto(row.address)), source, `${kind} "${name}"`)),
           progress: (row, cycle, lateMs) => {
             late = Math.max(late, lateMs);
             this.runView = view(row + 1, cycle, late);
@@ -2170,31 +1966,6 @@ export class Engine {
       this.notice(`${label}: ${e instanceof Error ? e.message : 'stopped with an error'}`);
     });
     return OK;
-  }
-
-  /**
-   * One row on hardware goes through Apply, which sends a colour before its level and reads fades
-   * back, as the holding rules of ADR 0019 need.
-   */
-  private async sendRowOnHardware(row: PlanRow, source: Source): Promise<Submitted> {
-    const r = await this.request(
-      {
-        kind: 'apply',
-        address: row.address,
-        arc: row.arc,
-        ...(row.setFade ? { fade: row.fade } : {}),
-        ...(row.colour.kind === 'tc' ? { mirek: row.colour.mirek } : {}),
-        ...(row.colour.kind === 'rgbwaf' ? { channels: row.colour.channels } : {}),
-      },
-      source,
-    );
-    if (r.ok) return { kind: 'done', results: [] };
-    if (r.kind === 'dropped' || r.kind === 'fault') return { kind: r.kind, reason: r.reason };
-    return {
-      kind: 'refused',
-      reason: r.reason,
-      ...(r.retryAt === undefined ? {} : { retryAt: r.retryAt }),
-    };
   }
 
   /** Stop the running sequence or effect. Nothing is sent: the lights stay as they are. */
@@ -2551,15 +2322,9 @@ export class Engine {
       ...(info === undefined
         ? {}
         : { firmware: `${String(info.fwMajor)}.${String(info.fwMinor)}` }),
-      askCanSee: this.askCanSee,
-      ...(this.canSee === undefined ? {} : { operatorCanSee: this.canSee }),
       latched: this.latched,
       ceilingArc: this.ceiling,
-      unlocks:
-        g === undefined
-          ? []
-          : (['rate', 'reset', 'expert'] as const).filter((u) => g.isUnlocked(u)),
-      swingLimit: g?.swingLimit ?? 1,
+      unlocks: g === undefined ? [] : (['reset', 'expert'] as const).filter((u) => g.isUnlocked(u)),
       inventoryStale: g?.inventoryStale ?? true,
       scanned: conn?.scanned ?? false,
       devices,

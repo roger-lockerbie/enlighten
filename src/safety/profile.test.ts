@@ -86,7 +86,6 @@ const gov = (target: 'simulator' | 'hardware' = 'simulator') =>
   new Governor({
     target,
     shadow: target === 'hardware' ? new Simulator([]) : Simulator.bench(),
-    connectedAt: -10_000,
   });
 
 /** A DT6 driver at arc 85 to 254 that does what it is told. */

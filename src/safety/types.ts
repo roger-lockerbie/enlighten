@@ -74,6 +74,6 @@ export interface SentFrame {
   readonly tx?: number;
 }
 
-export type Unlock = 'rate' | 'reset' | 'expert';
+export type Unlock = 'reset' | 'expert';
 
 export type Target = 'simulator' | 'hardware';

@@ -1,123 +1,142 @@
-/**
- * The trace recorder samples every unit at the same times, so the room's sum adds outputs from one
- * moment (security findings S4-P4).
- */
+/** The checker is what the rate properties rest on, so it is tried on light that does break the limit. */
 import { describe, expect, it } from 'vitest';
-import { broadcast } from '../../src/dali/address.ts';
-import { da5l } from '../../src/sim/profile.ts';
-import { Rig } from '../../src/sim/rig.ts';
+import { broadcast, short, type Address } from '../../src/dali/address.ts';
+import type { Command } from '../../src/dali/codec.ts';
+import { framesForAll, rgbwafCommands, tcCommands } from '../../src/dali/sequences.ts';
+import { Governor } from '../../src/safety/governor.ts';
+import { benchB, da5l } from '../../src/sim/profile.ts';
 import { Simulator } from '../../src/sim/simulator.ts';
-import { rateProblems, TraceRecorder } from './checker.ts';
+import type { SimLog } from '../../src/transport/sim.ts';
+import { flashesOver, rateProblems, TraceRecorder, turnsOf } from './checker.ts';
 
-// R1 is C5 with five RGBWAF channels, all lit. The case was built on a C5 that lit its whites and
-// its colours together, which the Tc form no longer does (hardware day), so its sums need all five.
-function bench(): { sim: Simulator; rig: Rig } {
-  const sim = Simulator.of([
-    { id: 'R1', profile: da5l('C5', 'rgbwaf', { physicalMinimum: 1 }), opts: { shortAddress: 1 } },
-    { id: 'R2', profile: da5l('C1', 'tc', { physicalMinimum: 1 }), opts: { shortAddress: 2 } },
-    { id: 'R0', profile: da5l('C2', 'tc', { physicalMinimum: 1 }), opts: { shortAddress: 0 } },
-  ]);
-  const rig = new Rig(sim, 0);
-  rig.set('SET_FADE_TIME', 1, 4);
-  rig.set('SET_FADE_TIME', 0, 1);
-  rig.to('DAPC', 1, 246);
-  return { sim, rig };
+const A = short(0);
+const B = short(1);
+const level = (address: Address, value: number): Command => ({ id: 'DAPC', address, value });
+
+/** Send transactions straight to the simulated gear, past any governor, one every `every` ms. */
+function send(
+  sim: Simulator,
+  txs: readonly (readonly Command[])[],
+  every = 100,
+  between?: (rec: TraceRecorder) => void,
+): TraceRecorder {
+  const log: SimLog[] = [];
+  const told = new Governor({ target: 'hardware', shadow: new Simulator([]) });
+  const rec = new TraceRecorder(sim, log);
+  txs.forEach((cmds, tx) => {
+    let at = 1000 + every * tx;
+    for (const frame of framesForAll(cmds)) {
+      sim.send(frame, at, 0);
+      log.push({ frame, at, panic: false });
+      told.observe({ frame, at, source: 'ui', tx }, { kind: 'sent' });
+      at += 1;
+    }
+    rec.record();
+    between?.(rec);
+  });
+  return rec;
 }
+const flashing = (n: number, a: Address = A): Command[][] =>
+  Array.from({ length: n }, (_, i) => [level(a, i % 2 === 0 ? 200 : 0)]);
 
-describe('TraceRecorder', () => {
-  it('samples every unit at every unit’s breakpoints', () => {
-    const { sim, rig } = bench();
-    const rec = new TraceRecorder(sim, rig.t + 3000);
-    rig.t += 3000;
-    rig.to('DAPC', broadcast, 155);
-    rec.record(rig.t + 3000);
-    const times = [...rec.points.values()].map((ps) => ps.map((p) => p.t));
-    expect(times[1]).toEqual(times[0]);
-    expect(times[2]).toEqual(times[0]);
-    // R0's 0.7 s fade ends between the grid's samples, and the other units are sampled there too.
-    const end = sim.all[2]?.gear.planBreakpoints(rig.t, rig.t + 3000) ?? [];
-    for (const b of end) expect(times[1]).toContain(b);
+describe('the trace checker', () => {
+  it('finds a fourth flash in a second, on the light and in the room', () => {
+    // Seven turns are three flashes and half of another.
+    expect(rateProblems(send(Simulator.bench(), flashing(7)))).toEqual([]);
+    // The eighth here only switches off, which is never the guard's to refuse. The ninth is.
+    expect(rateProblems(send(Simulator.bench(), flashing(8)))).toEqual([]);
+    expect(rateProblems(send(Simulator.bench(), flashing(9)))).toEqual([
+      { scope: 'A', what: 'brightness', t: 1800, turns: 9 },
+      { scope: 'room', what: 'brightness', t: 1800, turns: 9 },
+    ]);
+    expect(rateProblems(send(Simulator.bench(), flashing(40), 143))).toEqual([]);
+    expect(rateProblems(send(Simulator.bench(), flashing(40), 142)).length).toBeGreaterThan(10);
   });
 
-  it('sees no room step when one fade ends while another runs', () => {
-    const { sim, rig } = bench();
-    const rec = new TraceRecorder(sim, rig.t + 3000);
-    rig.t += 3000;
-    rec.record(rig.t);
-    rig.to('DAPC', broadcast, 155);
-    rec.record(rig.t + 3000);
-    // One step up (R2 at once) and one fall: two legs, which one swing a second allows.
-    expect(rateProblems(rec, 1)).toEqual([]);
+  it('finds two lights that flash in turn: each keeps the limit and the room does not', () => {
+    const txs = Array.from({ length: 12 }, (_, i) => [
+      level(i % 4 < 2 ? A : B, i % 2 === 0 ? 200 : 0),
+    ]);
+    const found = rateProblems(send(Simulator.bench({ b: da5l('C2') }), txs));
+    expect(new Set(found.map((p) => p.scope))).toEqual(new Set(['room']));
   });
 
-  it('reads which changes are slow from the plans it kept (ADR 0016)', () => {
-    // R1 fades in 2 s. A fade it runs to the end is slow inside, and its start is fast.
-    const { sim, rig } = bench();
-    const rec = new TraceRecorder(sim, rig.t + 3000);
-    rig.t += 3000;
-    rec.record(rig.t);
-    rig.to('DAPC', 1, 155);
-    const start = rig.t;
-    rec.record(start + 3000);
-    const slow = rec.slowTest('R1');
-    expect(slow(start + 500, start + 510)).toBe(true);
-    expect(slow(start - 50, start + 10)).toBe(false);
-    // A second fade 0.3 s into the first cuts it short: the first ran under 0.7 s, so it was fast.
-    rig.t = start + 3000;
-    rig.to('DAPC', 1, 246);
-    const second = rig.t;
-    rig.t = second + 300;
-    rig.to('DAPC', 1, 200);
-    rec.record(rig.t + 3000);
-    const after = rec.slowTest('R1');
-    expect(after(second + 100, second + 110)).toBe(false);
-    expect(after(rig.t + 1000, rig.t + 1010)).toBe(true);
+  it('finds strong red coming and going at a steady level', () => {
+    const red = rgbwafCommands(B, [254, 0, 0, 255, 255, 255]);
+    const white = tcCommands(B, 300);
+    const swaps = Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? red : white));
+    const found = rateProblems(send(Simulator.bench(), [[level(B, 200)], ...swaps]));
+    expect(found.some((p) => p.what === 'red' && p.scope === 'B')).toBe(true);
   });
 
-  it('dates a hard step where it happens, not where its run began', () => {
-    // Y steps up at 1 s and drops 2.1 s later while X fades down slowly the whole time. The room's
-    // fall from 1 s onwards is one run, and its hard step is the drop at 3.1 s: 2.1 s after the step
-    // up, which the room's one hard step a second allows (Stage 6 property run).
-    const rec = synthetic({
-      X: (t) => 0.05 - t / 200_000,
-      Y: (t) => (t < 1000 ? 0.02 : t < 3100 ? 0.4 : 0.001),
-    });
-    expect(rateProblems(rec, 1).filter((p) => p.rule === 'hard steps')).toEqual([]);
+  it('takes one transaction as one change, and a level sent again in it as another', () => {
+    const colour = [...rgbwafCommands(B, [9, 200, 90, 255, 255, 255], false), level(B, 200)];
+    const off = [level(B, 0)];
+    const three = [colour, off, colour, off, colour, off];
+    expect(rateProblems(send(Simulator.bench(), three))).toEqual([]);
+    const inside = [[level(A, 200), level(A, 0), level(A, 200), level(A, 0)]];
+    expect(rateProblems(send(Simulator.bench(), inside))).toEqual([]);
+    expect(
+      rateProblems(send(Simulator.bench(), [...inside, ...inside, ...inside])).length,
+    ).toBeGreaterThan(0);
   });
 
-  it('counts two hard steps in one run as two', () => {
-    // A slow fall with two drops 0.8 s apart: one run, two hard steps in 2 s.
-    const rec = synthetic({
-      X: (t) => (t < 1000 ? 1 : t < 1800 ? 0.33 : 0.1) - t / 100_000,
-    });
-    expect(rateProblems(rec, 1)).toContainEqual({ scope: 'X', rule: 'hard steps', at: 975 });
+  it('takes the part of a fade that ran when a change cuts it short', () => {
+    const fade: Command[] = [
+      { id: 'DTR0', value: 4 },
+      { id: 'SET_FADE_TIME', address: broadcast },
+    ];
+    // A 2.8 s fade turned back every 100 ms barely moves the light once it is up.
+    const small = [
+      [level(A, 200)],
+      fade,
+      ...Array.from({ length: 12 }, (_, i) => [level(A, i % 2 === 0 ? 150 : 200)]),
+    ];
+    expect(rateProblems(send(Simulator.bench(), small))).toEqual([]);
   });
 
-  it('pairs a RESET with its jump when the jump is dated just before it (S6-P9)', () => {
-    // The RESET goes out at 1030 and its jump shows at the 1050 sample, so the jump is dated at the
-    // 1025 sample before the RESET. Its OFF follows 350 ms on. The jump and the OFF are one hard step.
-    const rec = synthetic({ Y: (t) => (t < 1040 ? 0.4 : t < 1380 ? 1 : 0) });
-    rec.resets.push({ t: 1030, id: 'Y' });
-    expect(rateProblems(rec, 1).filter((p) => p.rule === 'hard steps')).toEqual([]);
+  it('keeps a fade on one light when another light changes', () => {
+    const sim = Simulator.bench({ b: benchB() });
+    const rec = send(sim, [
+      [
+        { id: 'DTR0', value: 4 },
+        { id: 'SET_FADE_TIME', address: A },
+      ],
+      [level(A, 200)],
+      [level(B, 200)],
+    ]);
+    const end = rec.values().get('A')?.at(-1)?.v.lum ?? 0;
+    expect(end).toBeCloseTo(
+      sim
+        .unit('A')
+        ?.gear.settledOutputAt(9000)
+        .terminals.reduce((x, y) => x + y) ?? -1,
+      9,
+    );
   });
 
-  it('does not pair a RESET with a step that finished before it (S6-S17-2)', () => {
-    // Another command took Y to full by the 1000 sample. The RESET at 1010 makes no jump, and its OFF
-    // 350 ms on is a second hard step 0.4 s after the first.
-    const rec = synthetic({ Y: (t) => (t < 990 ? 0.2 : t < 1360 ? 1 : 0) });
-    rec.resets.push({ t: 1010, id: 'Y' });
-    expect(rateProblems(rec, 1)).toContainEqual({ scope: 'Y', rule: 'hard steps', at: 975 });
+  it('leaves a frame for the next call when no governor has been told of it', () => {
+    const sim = Simulator.bench();
+    const log: SimLog[] = [];
+    const rec = new TraceRecorder(sim, log);
+    const [frame] = framesForAll([level(A, 200)]);
+    if (frame === undefined) throw new Error('no frame');
+    sim.send(frame, 1000, 0);
+    log.push({ frame, at: 1000, panic: false });
+    rec.record();
+    // At the end it is counted all the same.
+    expect(rec.values().get('A')?.length).toBe(2);
   });
 });
 
-/** A recorder with made-up mono traces, sampled every 25 ms for 5 s. */
-function synthetic(units: Record<string, (t: number) => number>): TraceRecorder {
-  const rec = new TraceRecorder(Simulator.of([]), 0);
-  for (const [id, f] of Object.entries(units)) {
-    const pts = [];
-    for (let t = 0; t <= 5000; t += 25) pts.push({ t, d: [f(t)] });
-    rec.points.set(id, pts);
-    rec.labels.set(id, ['mono']);
-  }
-  return rec;
-}
+describe('turnsOf', () => {
+  it('counts changes of 10% the other way, however many steps they take', () => {
+    const times = (vs: number[]) => turnsOf(vs.map((v, t) => ({ t, v })));
+    expect(times([0, 1, 0.95, 0.89, 0.5, 0.52, 0.6])).toEqual([1, 3, 6]);
+    expect(times([1, 0.95, 1, 0.95])).toEqual([]);
+    expect(times([])).toEqual([]);
+    expect(flashesOver([0, 1, 2, 3, 4, 5, 6])).toEqual([]);
+    expect(flashesOver([0, 1, 2, 3, 4, 5, 6, 999])).toEqual([{ t: 999, turns: 8 }]);
+    expect(flashesOver([0, 1, 2, 3, 4, 5, 6, 1000])).toEqual([]);
+  });
+});

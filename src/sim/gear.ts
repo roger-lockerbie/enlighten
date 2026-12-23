@@ -3,7 +3,7 @@
  *
  * The model is driven by frames with timestamps and has no clock of its own. Its output is a list of
  * plans: each plan describes the level and colour from a time onward, so `outputAt(t)` is a pure
- * function and the rate guard can read the recent past as well as the predicted future.
+ * function and the flash limit can read the recent past as well as the predicted future.
  */
 import type { Address } from '../dali/address.ts';
 import { decode, enabledDeviceType, frameEquals, type Command, type Frame } from '../dali/codec.ts';
@@ -41,7 +41,7 @@ export const BUS_FAILURE_MS = 500;
 /** INITIALISE opens a 15 minute addressing window (dali.md section 13). */
 export const INITIALISE_MS = 15 * 60_000;
 export const IDENTIFY_MS = 10_000;
-/** How much output history each gear keeps for the rate guard. */
+/** How much output history each gear keeps for the flash limit. */
 export const HISTORY_MS = 20_000;
 
 /** Each terminal's drive, 0 to 1, with what it carries. */
@@ -387,26 +387,13 @@ export class Da5l {
   }
 
   /**
-   * The drive the plan in force at `t` settles to, as if every fade ended at once. The rate guard uses
-   * this on hardware, where fades count as instant steps until confirmed (SPEC S3.7).
+   * The drive the plan in force at `t` settles to, as if every fade ended at once. The flash limit
+   * takes it as where a change is heading (ADR 0028).
    */
   settledOutputAt(t: number): ChannelDrive {
     const p = this.planAt(t);
     const level = t < p.identifyUntil ? this.levelAt(t) : p.level.offAtEnd ? 0 : p.level.to;
     return this.driveFor(p.linear, level, p.colour.to);
-  }
-
-  /**
-   * The output plans kept, oldest first, as a copy. The rate guard and the trace checker read them to
-   * tell how long each fade ran (ADR 0016).
-   */
-  plans(): readonly OutputPlan[] {
-    return [...this.s.plans];
-  }
-
-  /** Times in a range at which a new plan starts. */
-  planStarts(from: number, to: number): number[] {
-    return this.s.plans.map((p) => p.since).filter((t) => t >= from && t <= to);
   }
 
   private driveFor(linear: boolean, level: number, c: Colour): ChannelDrive {
@@ -438,17 +425,7 @@ export class Da5l {
    * and identify toggles. Between two of these, the level and the colour each move one way.
    */
   breakpoints(from: number, to: number): number[] {
-    return [...new Set<number>([from, to, ...this.planBreakpoints(from, to)])].sort(
-      (a, b) => a - b,
-    );
-  }
-
-  /**
-   * `breakpoints` without the two ends of the range: only the times the plans themselves give. The
-   * rate rule's grid is made of these (ADR 0019).
-   */
-  planBreakpoints(from: number, to: number): number[] {
-    const out = new Set<number>();
+    const out = new Set<number>([from, to]);
     const plans = this.s.plans;
     for (let i = 0; i < plans.length; i++) {
       const p = plans[i];

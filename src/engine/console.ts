@@ -91,7 +91,7 @@ export interface ExecOptions {
   readonly out: (line: ConsoleLine) => void;
 }
 
-/** The longest a step waits for the rate guard before it gives up (ADR 0014). */
+/** The longest a step waits for the governor before it gives up (ADR 0014). */
 export const RATE_WAIT_LIMIT_MS = 10_000;
 
 const TARGET_OF: Readonly<Record<TargetName, OutputTarget>> = {
@@ -145,18 +145,6 @@ export function nearestFade(
         `extended fade 0x${f.value.toString(16).toUpperCase().padStart(2, '0')}`,
       );
   return best;
-}
-
-/**
- * The queries that read an address's fade settings back. On hardware the guard rests on them only as
- * read back, so they follow every write (ADR 0019 amendment 2). A group or broadcast cannot be read.
- */
-export function fadeReadBack(a: Address): Command[] {
-  if (a.kind !== 'short') return [];
-  return [
-    { id: 'QUERY_FADE_TIME_FADE_RATE', address: a },
-    { id: 'QUERY_EXTENDED_FADE_TIME', address: a },
-  ];
 }
 
 const EXPLAIN_SENDS_NOTHING = 'explain sends nothing.';
@@ -443,7 +431,7 @@ export class ConsoleExec {
 
   /**
    * Submit an intent. A refusal with a retry time waits for it, up to RATE_WAIT_LIMIT_MS, so a step
-   * the rate guard holds goes when the guard allows it. Any other refusal is final.
+   * the flash limit holds goes when the guard allows it. Any other refusal is final.
    */
   private async submit(
     first: Intent,
@@ -459,7 +447,7 @@ export class ConsoleExec {
       const wait = r.retryAt - this.host.now();
       if (this.host.now() + Math.max(0, wait) - start > RATE_WAIT_LIMIT_MS) return r;
       if (!said) {
-        this.out('note', `waiting ${msText(Math.max(0, wait))} for the rate guard: ${r.reason}`);
+        this.out('note', `waiting ${msText(Math.max(0, wait))} for the governor: ${r.reason}`);
         said = true;
       }
       await this.host.sleep(Math.max(1, wait));
@@ -480,11 +468,6 @@ export class ConsoleExec {
     else if (r.kind === 'dropped') this.out('refused', `${prefix}stopped: ${r.reason}`);
     else this.out('refused', `${prefix}refused: ${r.reason}`);
     return false;
-  }
-
-  /** On hardware, the read-back that follows a fade setting (ADR 0019 amendment 2). */
-  private readBack(a: Address): Command[] {
-    return this.host.target() === 'simulator' ? [] : fadeReadBack(a);
   }
 
   private prefix(a: Address | undefined, many: boolean): string {
@@ -550,7 +533,6 @@ export class ConsoleExec {
       return true;
     }
     const cmds = [
-      // A group or broadcast, whose fade settings cannot be read back.
       ...(fade === undefined ? [] : fadeCommands(a, fade.setting)),
       { id: 'DAPC', address: a, value: arc },
     ];
@@ -631,7 +613,10 @@ export class ConsoleExec {
     const p = this.prefix(a, many);
     if (rate !== undefined)
       return this.sendAll(
-        [{ id: 'DTR0', value: rate }, { id: 'SET_FADE_RATE', address: a }, ...this.readBack(a)],
+        [
+          { id: 'DTR0', value: rate },
+          { id: 'SET_FADE_RATE', address: a },
+        ],
         `${addressText(a)} fade rate ${String(rate)}`,
         many,
         a,
@@ -640,7 +625,7 @@ export class ConsoleExec {
       const facts = this.facts(a);
       const f = nearestFade(ms, facts?.extendedFade !== undefined, facts?.fastFade ?? 0);
       return this.sendAll(
-        [...fadeCommands(a, f.setting), ...this.readBack(a)],
+        fadeCommands(a, f.setting),
         `${addressText(a)} fade ${f.text}, ${msText(f.ms)}`,
         many,
         a,
@@ -764,7 +749,7 @@ export class ConsoleExec {
       ],
       label: `scene store ${addressText(a)} ${String(c.n)}`,
     });
-    // The present level is read again after a wait for the rate guard, so a level from before the
+    // The present level is read again after a wait for the governor, so a level from before the
     // wait is never stored (DALI review S6-D9).
     const given = c.arc;
     const r = await this.submit(storeIntent(arc, colour), async () => {

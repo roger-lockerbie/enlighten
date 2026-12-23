@@ -20,9 +20,8 @@ export type SubmitPriority = 'urgent' | 'interactive' | 'background';
 export type Submit = (tx: Transaction, priority?: SubmitPriority) => Promise<Submitted>;
 
 /**
- * Wrap a `Submit` so a transaction the rate guard refused is sent again at the time it gives, a few
- * times. Used by the internal runners (the profile, the ceiling), which must not give up at the first
- * refusal: after a hardware connect, for example, light-changing writes wait 2 s.
+ * Wrap a `Submit` so a transaction the governor held is sent again at the time it gives, a few times.
+ * Used by the internal runners (the profile, the ceiling), which must not give up at the first refusal.
  */
 export function patient(
   submit: Submit,

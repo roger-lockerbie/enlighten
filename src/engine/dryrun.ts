@@ -1,6 +1,6 @@
 /**
  * The check when a plan is made (ADR 0005, ADR 0020): the plan is run on a copy of the simulated
- * bench, with a governor of its own at the live ceiling and swing limit, on a virtual clock. It
+ * bench, with a governor of its own at the live ceiling, on a virtual clock. It
  * uses the same governor code and the same run loop as the real run, so a plan it accepts should not
  * be refused part way, and a plan it refuses comes back with the governor's own reason.
  *
@@ -13,7 +13,6 @@ import type { BusTiming } from '../bus/timing.ts';
 import { rowCommands, type Plan } from '../design/plan.ts';
 import { Governor } from '../safety/governor.ts';
 import { applySafetyProfile, patient, scan, type Submit } from '../safety/profile.ts';
-import { HARD_WINDOW_MS } from '../safety/rate/guard.ts';
 import type { Source } from '../safety/types.ts';
 import type { Simulator } from '../sim/simulator.ts';
 import { Router } from './router.ts';
@@ -28,7 +27,6 @@ export interface DryRunOptions {
   readonly transport: (sim: Simulator, clock: Clock) => Transport;
   readonly timing: BusTiming;
   readonly ceilingArc: number;
-  readonly swingLimit: number;
   readonly now: number;
   readonly source: Source;
   /** Whether each address brings a loaded colour in with a level. */
@@ -53,12 +51,7 @@ export async function dryRun(o: DryRunOptions, plan: Plan): Promise<DryRunResult
     shadow: sim,
     timing: o.timing,
     ceilingArc: o.ceilingArc,
-    connectedAt: clock.now(),
   });
-  if (o.swingLimit > 1) {
-    governor.unlock('rate', 'ui', true);
-    governor.setSwingLimit(o.swingLimit, 'ui');
-  }
   const router = new Router({
     transport: o.transport(sim, clock),
     clock,
@@ -85,8 +78,6 @@ export async function dryRun(o: DryRunOptions, plan: Plan): Promise<DryRunResult
       .filter((n): n is number => n !== null);
     const found = await scan(governor, calm, addresses);
     for (const n of found) await applySafetyProfile(n, governor, calm);
-    // Past the hold that follows a connect, as the real bench is by the time anyone runs a plan.
-    await until(clock.now() + HARD_WINDOW_MS + 100);
     const start = clock.now();
     return runPlan(
       {

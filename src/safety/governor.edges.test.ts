@@ -1,6 +1,6 @@
 /**
- * U-safety: the governor's settings, read-back checks, rules and ceiling measure, each checked to the
- * exact outcome. Written against the Stage 3 mutation run (`docs/MUTATION.md`).
+ * U-safety: the governor's settings, read-back checks, rules, limits and ceiling measure, each checked
+ * to the exact outcome. Written against the Stage 3 mutation run (`docs/MUTATION.md`), and for ADR 0028.
  */
 import { describe, expect, it } from 'vitest';
 import { broadcast, group, short, unaddressed, type Address } from '../dali/address.ts';
@@ -13,13 +13,12 @@ import {
   tcCommands,
   type TxFrame,
 } from '../dali/sequences.ts';
-import { asSubmit, makeBench } from '../../tests/harness/bench.ts';
-import { raiseCeiling } from './ceiling.ts';
+import { makeBench, type Bench } from '../../tests/harness/bench.ts';
 import { maxArcForMix } from './mix.ts';
 import { Rig } from '../sim/rig.ts';
-import { da5l } from '../sim/profile.ts';
+import { channelsB, da5l } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
-import { Governor } from './governor.ts';
+import { Governor, RESET_OFF_AFTER_MS } from './governor.ts';
 import type { SendResult, Source, Transaction, Verdict } from './types.ts';
 
 const A = short(0);
@@ -45,7 +44,7 @@ function bare(
   target: 'simulator' | 'hardware' = 'simulator',
   shadow = Simulator.benchWithChannels(),
 ) {
-  return new Governor({ target, shadow, connectedAt: -10_000 });
+  return new Governor({ target, shadow });
 }
 
 /** Tell the governor a command went out, with what came back for its last frame. */
@@ -153,39 +152,16 @@ describe('the ceiling setting', () => {
   });
 });
 
-describe('unlocks, the swing limit and resume', () => {
-  it('an unlock needs a confirmed person, and the rate unlock needs the operator to see', () => {
+describe('unlocks and resume', () => {
+  it('an unlock needs a confirmed person', () => {
     const g = bare();
     const conf = no('An unlock needs a typed confirmation from a person.');
     expect(g.unlock('reset', 'script', true)).toEqual(conf);
     expect(g.unlock('reset', 'ui', false)).toEqual(conf);
-    expect(g.unlock('rate', 'ui', true)).toEqual(OK);
-    expect(g.setOperatorCanSee(true, 'script')).toEqual(
-      no('Only the operator can answer whether they can see the lights.'),
-    );
-    expect(g.isUnlocked('rate')).toBe(true);
-    expect(g.setOperatorCanSee(false, 'ui')).toEqual(OK);
-    expect(g.isUnlocked('rate')).toBe(false);
-    expect(g.unlock('rate', 'ui', true)).toEqual(
-      no(
-        'The operator said they cannot see the lights, so the rate unlock is off for this session.',
-      ),
-    );
-    expect(g.unlock('expert', 'ui', true)).toEqual(OK);
-  });
-  it('the swing limit is 1 to 3, raised only with the rate unlock, and drops back when it is locked', () => {
-    const g = bare();
-    expect(g.setSwingLimit(2, 'script')).toEqual(no('Only a person can change the swing limit.'));
-    expect(g.setSwingLimit(1, 'ui')).toEqual(OK);
-    expect(g.setSwingLimit(2, 'ui')).toEqual(no('Raising the swing limit needs the rate unlock.'));
-    g.unlock('rate', 'ui', true);
-    const range = no('The swing limit is a whole number from 1 to 3.');
-    for (const n of [0, 4, 1.5]) expect(g.setSwingLimit(n, 'ui')).toEqual(range);
-    expect(g.setSwingLimit(3, 'ui')).toEqual(OK);
-    expect(g.swingLimit).toBe(3);
-    g.lock('rate');
-    g.unlock('rate', 'ui', true);
-    expect(g.swingLimit).toBe(1);
+    expect(g.isUnlocked('reset')).toBe(false);
+    expect(g.unlock('reset', 'ui', true)).toEqual(OK);
+    expect(g.unlock('expert', 'console', true)).toEqual(OK);
+    expect([g.isUnlocked('reset'), g.isUnlocked('expert')]).toEqual([true, true]);
   });
   it('only a person can resume', () => {
     const g = bare();
@@ -370,93 +346,251 @@ describe('rules, to the exact outcome', () => {
   });
 });
 
-describe('the OFF that follows an unlocked RESET', () => {
-  it('only an OFF to the reset gear is the follow-up, and only on its own', async () => {
-    const b = makeBench();
+describe('addresses held for now', () => {
+  const HELD = 'A0 is held: the bench is being rebuilt.';
+  const ready = async () => {
+    const real = Simulator.bench();
+    new Rig(real).to('ADD_TO_GROUP', 0, 3);
+    const b = makeBench({ sim: real });
     await b.ready();
-    await b.clock.advance(3000);
-    b.governor.unlock('reset', 'console', true);
-    expect((await b.run(tx([c('RESET', A)], 'console'))).kind).toBe('done');
-    // After the gear's 300 ms of deafness, inside the RESET's 2 s.
-    const at = b.clock.now() + 400;
-    expect(b.governor.judge(tx([c('OFF', A)]), at).kind).toBe('allow');
-    // A level is judged with the OFF the RESET is waiting to send (DALI review of ADR 0015): back on
-    // straight after it is a second hard step.
-    expect(b.governor.judge(tx([c('DAPC', A, 200)]), at).kind).toBe('refuse');
-    expect(b.governor.judge(tx([c('OFF', A), c('DAPC', A, 200)]), at).kind).toBe('refuse');
-    const fp = JSON.parse(b.governor.fingerprint()) as { resetOff: unknown };
-    expect(fp.resetOff).toEqual({ targets: [0], until: expect.any(Number) as number });
-    tell(b.governor, c('OFF', A), { kind: 'sent' }, at);
-    expect((JSON.parse(b.governor.fingerprint()) as { resetOff: unknown }).resetOff).toEqual({
-      targets: [],
-      until: expect.any(Number) as number,
+    return b;
+  };
+  it('takes no light change by any address that reaches them, and leaves others alone', async () => {
+    const b = await ready();
+    b.governor.holdAddresses([0], 'the bench is being rebuilt');
+    const judge = (...cmds: Command[]) => b.governor.judge(tx(cmds), b.clock.now());
+    for (const cmd of [
+      c('DAPC', A, 100),
+      c('DAPC', group(3), 100),
+      c('DAPC', broadcast, 100),
+      c('GO_TO_SCENE', A, 2),
+      c('RECALL_MIN_LEVEL', group(3)),
+      c('DT8_ACTIVATE', A),
+    ])
+      expect(reason(judge(cmd)), cmd.id).toBe(HELD);
+    expect(reason(judge(c('DTR0', undefined, 100), c('SET_MAX_LEVEL', A)))).toBe(HELD);
+    expect(reason(judge(c('DAPC', B, 100), c('DAPC', A, 100)))).toBe(HELD);
+    expect(judge(c('DAPC', B, 100)).kind).toBe('allow');
+    // A group the held gear is not in.
+    expect(judge(c('DAPC', group(4), 100)).kind).toBe('allow');
+  });
+  it('lets OFF through, on its own or beside a change to other gear, and all that changes no light', async () => {
+    const b = await ready();
+    b.governor.holdAddresses([0, 1], 'the bench is being rebuilt');
+    const judge = (...cmds: Command[]) => b.governor.judge(tx(cmds), b.clock.now()).kind;
+    for (const cmd of [
+      c('OFF', A),
+      c('OFF', group(3)),
+      c('OFF', broadcast),
+      c('DAPC', A, 0),
+      c('QUERY_STATUS', A),
+      c('DTR0', undefined, 4),
+    ])
+      expect(judge(cmd), cmd.id).toBe('allow');
+    expect(judge(...tcCommands(A, 300, false))).toBe('allow');
+    b.governor.releaseAddresses([1]);
+    expect(judge(c('OFF', A), c('DAPC', B, 100))).toBe('allow');
+  });
+  it('gives a time to ask again only when the hold has one', async () => {
+    const b = await ready();
+    const now = b.clock.now() + 0.4;
+    b.governor.holdAddresses([0], 'the bench is being rebuilt');
+    expect(b.governor.judge(tx([c('DAPC', A, 100)]), now)).toEqual({
+      kind: 'refuse',
+      reason: HELD,
+    });
+    b.governor.holdAddresses([0], 'the bench is being rebuilt', 250);
+    expect(b.governor.judge(tx([c('DAPC', A, 100)]), now)).toEqual({
+      kind: 'refuse',
+      reason: HELD,
+      retryAt: Math.ceil(now + 250),
     });
   });
-  it('judges a change made before the OFF with the OFF that will follow it', async () => {
-    // A is at full, so the RESET makes no jump and its OFF is its one hard step. A level for A judged
-    // before the OFF goes would follow it out (the OFF jumps the queue): full, off, then back on, a
-    // flash the guard did not see while it judged the level without the OFF (DALI review of ADR 0015).
-    const b = makeBench();
-    await b.ready();
-    await b.clock.advance(3000);
-    b.governor.unlock('rate', 'ui', true);
-    b.governor.setSwingLimit(3, 'ui');
-    expect((await b.drive(raiseCeiling(b.governor, 254, asSubmit(b), 'ui', true))).ok).toBe(true);
-    expect((await b.run(tx([c('DAPC', A, 254)]))).kind).toBe('done');
-    await b.clock.advance(3000);
-    b.governor.unlock('reset', 'console', true);
-    expect((await b.run(tx([c('RESET', A)], 'console'))).kind).toBe('done');
-    const at = b.clock.now() + 400;
-    expect(reason(b.governor.judge(tx([c('DAPC', A, 200)]), at))).toMatch(/hard step|swing/);
+  it('are let go one by one, or all at once', async () => {
+    const b = await ready();
+    const held = () =>
+      [A, B].map((a) => b.governor.judge(tx([c('DAPC', a, 100)]), b.clock.now()).kind === 'refuse');
+    b.governor.holdAddresses([0, 1], 'x');
+    expect(held()).toEqual([true, true]);
+    b.governor.releaseAddresses([1]);
+    expect(held()).toEqual([true, false]);
+    b.governor.releaseAddresses([1]);
+    expect(held()).toEqual([true, false]);
+    b.governor.holdAddresses([1], 'x');
+    b.governor.releaseAddresses();
+    expect(held()).toEqual([false, false]);
   });
-  it('still judges with the OFF when it is late, until the follow-up window ends', async () => {
-    // On hardware the OFF can go later than 350 ms after the RESET. While it would still pass as the
-    // follow-up, every judgement includes it (second DALI review of ADR 0015, finding 2).
-    const b = makeBench();
+});
+
+describe('the flash limit (ADR 0028)', () => {
+  const FLASHES = (scope: string) => `Flash limit: more than three flashes a second (${scope}).`;
+  const retryAt = (v: Verdict): number => {
+    if (v.kind !== 'refuse' || v.retryAt === undefined) throw new Error('no time to try again');
+    return v.retryAt;
+  };
+  /** Both drivers in group 3, with a scene stored. The first change comes with no history. */
+  const ready = async () => {
+    const real = Simulator.bench();
+    const r = new Rig(real);
+    for (const n of [0, 1]) {
+      r.to('ADD_TO_GROUP', n, 3);
+      r.set('SET_SCENE', n, 200, 2);
+    }
+    const b = makeBench({ sim: real });
     await b.ready();
     await b.clock.advance(3000);
-    b.governor.unlock('rate', 'ui', true);
-    b.governor.setSwingLimit(3, 'ui');
-    expect((await b.drive(raiseCeiling(b.governor, 254, asSubmit(b), 'ui', true))).ok).toBe(true);
-    expect((await b.run(tx([c('DAPC', A, 254)]))).kind).toBe('done');
-    await b.clock.advance(3000);
-    b.governor.unlock('reset', 'console', true);
-    expect((await b.run(tx([c('RESET', A)], 'console'))).kind).toBe('done');
-    const t = b.clock.now();
-    expect(reason(b.governor.judge(tx([c('DAPC', A, 200)]), t + 750))).toMatch(/hard step|swing/);
-    expect(reason(b.governor.judge(tx([c('DAPC', A, 200)]), t + 1900))).toMatch(/hard step|swing/);
+    return b;
+  };
+  const done = async (b: Bench, t: Transaction) => {
+    expect((await b.run(t)).kind).toBe('done');
+  };
+  const raw = (a: number, data: number): Transaction => ({
+    frames: [{ frame: { a, b: data }, sendTwice: false, expectReply: false }],
+    source: 'console',
   });
-  it('a group OFF is not the follow-up, and does not end it', async () => {
-    const b = makeBench();
-    await b.ready();
-    await b.clock.advance(3000);
-    await b.run(tx([c('ADD_TO_GROUP', B, 0)]));
-    await b.clock.advance(3000);
-    // B comes on from off: a hard step for B.
-    expect((await b.run(tx([c('DAPC', B, 150)]))).kind).toBe('done');
-    await b.clock.advance(1100);
-    b.governor.unlock('reset', 'console', true);
-    expect((await b.run(tx([c('RESET', A)], 'console'))).kind).toBe('done');
-    const at = b.clock.now() + 400;
-    // Group 0 holds B, not the reset gear, so its OFF is judged: B's second hard step in 2 s.
-    expect(reason(b.governor.judge(tx([c('OFF', group(0))]), at))).toMatch(/hard step/);
-    tell(b.governor, c('OFF', group(0)), { kind: 'sent' }, at);
-    const fp = JSON.parse(b.governor.fingerprint()) as { resetOff: { targets: number[] } };
-    expect(fp.resetOff.targets).toEqual([0]);
+
+  it.each([
+    ['a short address', tx([c('DAPC', A, 200)])],
+    ['a group', tx([c('DAPC', group(3), 200)])],
+    ['a broadcast', tx([c('DAPC', broadcast, 200)])],
+    ['a scene', tx([c('GO_TO_SCENE', A, 2)])],
+    ['a scene recalled by a group', tx([c('GO_TO_SCENE', group(3), 2)])],
+    ['RECALL MAX LEVEL', tx([c('RECALL_MAX_LEVEL', A)])],
+    ['a raw frame', raw(0x00, 200)],
+  ])('allows three flashes by %s, then gives the time the next may start', async (_, on) => {
+    const b = await ready();
+    const off = tx([c('OFF', broadcast)]);
+    const start = b.clock.now();
+    for (let k = 0; k < 3; k++) {
+      await done(b, on);
+      await done(b, off);
+    }
+    const v = b.governor.judge(on, b.clock.now());
+    expect(reason(v)).toBe(FLASHES('A0'));
+    const at = retryAt(v);
+    expect(at).toBeGreaterThanOrEqual(start + 1000);
+    expect(at).toBeLessThan(start + 1040);
+    expect(b.governor.judge(on, at - 5).kind).toBe('refuse');
+    expect(b.governor.judge(on, at).kind).toBe('allow');
+    // The scheduler gives the time to the caller, and the change goes then.
+    const r = await b.run(on);
+    expect(r.kind === 'refused' ? r.retryAt : r.kind).toBe(at);
+    await b.clock.advanceTo(at);
+    await done(b, on);
   });
-  it('after 2 s, an OFF to the reset gear is judged like any other', async () => {
+
+  it('never refuses OFF, which ends a flash and cannot start one', async () => {
+    const b = await ready();
+    await done(b, tx([c('DAPC', broadcast, 200)]));
+    await b.clock.advance(3000);
+    for (let k = 0; k < 3; k++) {
+      await done(b, tx([c('OFF', broadcast)]));
+      await done(b, tx([c('DAPC', broadcast, 200)]));
+    }
+    // Six turns, and the lights are on. A dimmer level would be the seventh.
+    const judge = (...cmds: Command[]) => b.governor.judge(tx(cmds), b.clock.now());
+    expect(reason(judge(c('DAPC', A, 100)))).toBe(FLASHES('A0'));
+    for (const a of [A, B, group(3), broadcast]) {
+      expect(judge(c('OFF', a)).kind).toBe('allow');
+      expect(judge(c('DAPC', a, 0)).kind).toBe('allow');
+    }
+    expect(judge(c('OFF', A), c('OFF', B)).kind).toBe('allow');
+    // An OFF does not carry a light change through with it.
+    expect(reason(judge(c('OFF', A), c('DAPC', B, 100)))).toBe(FLASHES('A0'));
+    await done(b, tx([c('OFF', broadcast)]));
+    expect(judge(c('DAPC', A, 200)).kind).toBe('refuse');
+  });
+
+  it('counts the room as well as each light', async () => {
+    const b = await ready();
+    for (const a of [A, B, A]) {
+      await done(b, tx([c('DAPC', a, 200)]));
+      await done(b, tx([c('OFF', a)]));
+    }
+    // B has flashed once. The room has flashed three times.
+    expect(reason(b.governor.judge(tx([c('DAPC', B, 200)]), b.clock.now()))).toBe(FLASHES('room'));
+  });
+
+  it('counts strong red on its own, at a steady brightness', async () => {
+    const real = Simulator.of([{ id: 'B', profile: channelsB(), opts: { shortAddress: 1 } }]);
+    const b = makeBench({ sim: real });
+    await b.ready();
+    const g = b.governor;
+    const at = b.clock.now() + 5000;
+    const colour = (r: number, green: number) => rgbwafCommands(B, [r, green, 0, 0, 0, 0]);
+    // Green 76 is as bright as red 254, so only the red comes and goes.
+    const red = colour(254, 0);
+    const green = colour(0, 76);
+    const show = (cmds: readonly Command[], t: number, n: number) => {
+      cmds.forEach((cmd, k) => {
+        for (const f of framesFor(cmd)) {
+          real.send(f, t + k, 0);
+          g.observe({ frame: f, at: t + k, source: 'ui', tx: n }, { kind: 'sent' });
+        }
+      });
+    };
+    show([...green, c('DAPC', B, 150)], at - 3000, 1000);
+    for (let k = 0; k < 6; k++) show(k % 2 === 0 ? red : green, at + 100 * k, 1001 + k);
+    const v = g.judge(tx(red), at + 600);
+    expect(reason(v)).toBe('Flash limit: more than three red flashes a second (A1).');
+    expect(g.judge(tx(red), retryAt(v)).kind).toBe('allow');
+    // The same count of swaps between two colours of one brightness is not held.
+    expect(g.judge(tx(colour(0, 74)), at + 600).kind).toBe('allow');
+  });
+
+  it('does not hold a slider moved one way, or small changes either way', async () => {
+    const b = await ready();
+    for (let v = 100; v <= 200; v += 5) await done(b, tx([c('DAPC', A, v)]));
+    for (let k = 0; k < 20; k++) await done(b, tx([c('DAPC', A, k % 2 === 0 ? 198 : 200)]));
+    expect(b.sim.unit('A')?.gear.levelAt(b.clock.now())).toBe(200);
+  });
+
+  it('gives no time to try again for a transaction that flashes too much in itself', async () => {
+    const b = await ready();
+    const levels = [200, 0, 200, 0, 200, 0, 200].map((v) => c('DAPC', A, v));
+    const v = b.governor.judge(tx(levels), b.clock.now());
+    expect(v).toEqual({ kind: 'refuse', reason: FLASHES('A0') });
+    expect(b.governor.judge(tx(levels.slice(0, 6)), b.clock.now()).kind).toBe('allow');
+  });
+});
+
+describe('RESET', () => {
+  const unlocked = async () => {
     const b = makeBench();
     await b.ready();
     await b.clock.advance(3000);
     b.governor.unlock('reset', 'console', true);
+    return b;
+  };
+  it('goes once in 10 s, and a refusal says when the next may go', async () => {
+    const b = await unlocked();
+    const sent = b.clock.now();
     expect((await b.run(tx([c('RESET', A)], 'console'))).kind).toBe('done');
-    const { until } = (JSON.parse(b.governor.fingerprint()) as { resetOff: { until: number } })
-      .resetOff;
-    // A went from off to full: the RESET's jump is a hard step. Inside the 2 s the OFF is its
-    // follow-up and part of that hard step. After them it is a second hard step within 2 s of it.
-    // (A change other than the OFF in that time is judged with the pending OFF, so is held.)
-    expect(b.governor.judge(tx([c('OFF', A)]), until - 100).kind).toBe('allow');
-    expect(reason(b.governor.judge(tx([c('OFF', A)]), until + 1))).toMatch(/hard step/);
+    await b.clock.advance(3000);
+    const reset = tx([c('RESET', B)], 'console');
+    const v = b.governor.judge(reset, b.clock.now());
+    expect(reason(v)).toBe('Only one RESET in 10 s.');
+    const at = v.kind === 'refuse' ? (v.retryAt ?? 0) : 0;
+    expect(at).toBeGreaterThanOrEqual(sent + 10_000);
+    expect(b.governor.judge(reset, at).kind).toBe('allow');
+    // With a register write in the same transaction too.
+    const mixed = tx([c('DTR0', undefined, 1), c('RESET', A)], 'console');
+    expect(reason(b.governor.judge(mixed, b.clock.now()))).toBe('Only one RESET in 10 s.');
+  });
+  it('is counted as a flash, and the OFF after it is not held', async () => {
+    const b = await unlocked();
+    for (let k = 0; k < 3; k++) {
+      expect((await b.run(tx([c('DAPC', A, 200)]))).kind).toBe('done');
+      expect((await b.run(tx([c('OFF', A)]))).kind).toBe('done');
+    }
+    const reset = tx([c('RESET', A)], 'console');
+    const v = b.governor.judge(reset, b.clock.now());
+    expect(reason(v)).toBe('Flash limit: more than three flashes a second (A0).');
+    await b.clock.advanceTo(v.kind === 'refuse' ? (v.retryAt ?? 0) : 0);
+    expect((await b.run(reset)).kind).toBe('done');
+    await b.clock.advance(RESET_OFF_AFTER_MS);
+    expect((await b.run(tx([c('OFF', A)], 'console'))).kind).toBe('done');
+    expect(b.sim.unit('A')?.gear.levelAt(b.clock.now())).toBe(0);
   });
 });
 
@@ -484,6 +618,24 @@ describe('the ceiling measure', () => {
     const levels = v.kind === 'clamp' ? v.tx.frames.map((f) => f.frame.b) : [];
     expect(levels[0]).toBe(200);
     expect(levels[1]).toBeLessThan(200);
+  });
+  it('says only that levels were lowered when it lowered them to more than one', async () => {
+    const real = Simulator.of([
+      { id: 'A', profile: channelsB(), opts: { shortAddress: 0 } },
+      { id: 'B', profile: channelsB(), opts: { shortAddress: 1 } },
+    ]);
+    const b = makeBench({ sim: real });
+    await b.ready();
+    await b.run(tx(rgbwafCommands(A, [254, 254, 0, 0, 0, 255])));
+    await b.run(tx(rgbwafCommands(B, [254, 254, 254, 0, 0, 255])));
+    const v = b.governor.judge(tx([c('DAPC', A, 220), c('DAPC', B, 220)]), b.clock.now());
+    expect(v.kind === 'clamp' ? v.tx.frames.map((f) => f.frame.b) : v.kind).toEqual([
+      maxArcForMix(220, 2),
+      maxArcForMix(220, 3),
+    ]);
+    expect(v.kind === 'clamp' ? v.note : '').toBe(
+      'Level lowered so the colour mix stays under the ceiling.',
+    );
   });
   it('leaves a DAPC 255 alone, and refuses when only it could bring a mix under the ceiling', async () => {
     const b = makeBench();
@@ -604,17 +756,17 @@ describe('what the governor reports', () => {
     const g = bare('hardware');
     present(g, A);
     expect(g.addressInfo(0)?.levelKnown).toBe(false);
-    g.observePanic({ frame: one(c('OFF', broadcast)), at: 100, source: 'panic' }, { kind: 'sent' });
+    g.observe({ frame: one(c('OFF', broadcast)), at: 100, source: 'panic' }, { kind: 'sent' });
     expect(g.addressInfo(0)?.levelKnown).toBe(true);
   });
   it('the fingerprint covers unlocks in any order, the facts and the shadow', () => {
     const sim = Simulator.benchWithChannels();
     const g = bare('simulator', sim);
     const h = bare('simulator', Simulator.benchWithChannels());
-    g.unlock('rate', 'ui', true);
+    g.unlock('reset', 'ui', true);
     g.unlock('expert', 'ui', true);
     h.unlock('expert', 'ui', true);
-    h.unlock('rate', 'ui', true);
+    h.unlock('reset', 'ui', true);
     expect(g.fingerprint()).toBe(h.fingerprint());
     tell(g, c('QUERY_MAX_LEVEL', A), reply(200));
     tell(g, c('QUERY_MIN_LEVEL', A), reply(90));

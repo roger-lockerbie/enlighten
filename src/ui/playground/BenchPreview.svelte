@@ -1,7 +1,7 @@
 <!--
   The bench preview (SPEC R13.6): each tape in 2D at its relative brightness and colour, from the
   simulator, or in Hardware and Both from the shadow simulator as a prediction. It changes only when
-  the light does, which the rate guard already limits, and has no animation of its own (SPEC S6).
+  the light does, which the flash limit already limits, and has no animation of its own (SPEC S6).
 -->
 <script lang="ts">
   import { mirekToKelvin } from '../../dali/sequences.ts';

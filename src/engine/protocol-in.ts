@@ -192,10 +192,6 @@ function parseCall(x: unknown): Call | undefined {
     case 'lock':
       if (x['unlock'] === undefined) return { op: 'lock' };
       return isUnlock(x['unlock']) ? { op: 'lock', unlock: x['unlock'] } : undefined;
-    case 'swingLimit':
-      return isInt(x['n'], 1, 3) ? { op: 'swingLimit', n: x['n'] } : undefined;
-    case 'canSee':
-      return isBool(x['can']) ? { op: 'canSee', can: x['can'] } : undefined;
     case 'request': {
       const intent = parseIntent(x['intent']);
       return intent === undefined ? undefined : { op: 'request', intent };

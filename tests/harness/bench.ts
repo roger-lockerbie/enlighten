@@ -154,7 +154,6 @@ export function makeBench(
       target,
       shadow,
       timing: opts.hasseb === undefined ? timing : { ...timing, ...HASSEB_PACE },
-      connectedAt: clock.now(),
       ...(opts.ceilingArc === undefined ? {} : { ceilingArc: opts.ceilingArc }),
     });
     router = new Router({

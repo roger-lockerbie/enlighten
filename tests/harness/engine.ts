@@ -5,14 +5,16 @@ import { VirtualClock, flushMicrotasks } from '../../src/bus/clock.ts';
 import { withFloors } from '../../src/bus/timing.ts';
 import { Engine, type EngineOptions } from '../../src/engine/engine.ts';
 import { benchA, benchB, channelsB, type Da5lSettings } from '../../src/sim/profile.ts';
-import { type ExtraUnit } from '../../src/sim/settings.ts';
+import { type ExtraUnit, type TapeBType } from '../../src/sim/settings.ts';
 import { extraUnit, Simulator } from '../../src/sim/simulator.ts';
-import { SimTransport } from '../../src/transport/sim.ts';
+import { SimTransport, type SimLog } from '../../src/transport/sim.ts';
 
 export interface SimEngine {
   readonly clock: VirtualClock;
   readonly sim: Simulator;
   readonly engine: Engine;
+  /** Every frame that reached the simulated bus. */
+  readonly log: readonly SimLog[];
   /** Run the clock until a promise settles. */
   readonly drive: <T>(p: Promise<T>, limit?: number) => Promise<T>;
   /** Run the clock until the engine has no jobs left. */
@@ -26,6 +28,8 @@ export function simEngine(
     start?: number;
     /** Driver B with five RGBWAF channels and no Tc, as it was modelled before the bench (ADR 0025). */
     channelsB?: boolean;
+    /** Tape B's light type, C5 unless given. */
+    tapeB?: TapeBType;
     /** Simulator settings for both drivers, in place of the defaults. */
     settings?: Partial<Da5lSettings>;
   } = {},
@@ -86,5 +90,5 @@ export function simEngine(
     }
     await clock.advance(10);
   };
-  return { clock, sim, engine, drive, settle };
+  return { clock, sim, engine, log: simTransport.log, drive, settle };
 }

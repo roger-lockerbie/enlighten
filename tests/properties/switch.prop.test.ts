@@ -1,7 +1,7 @@
 /**
  * P-switch against the rate guard: a plate mashed by a person, with every button type and with
- * timers anywhere in their ranges, sends only through the governor, so the light never swings faster
- * than S3 allows. The checker measures the simulator's output, apart from the guard.
+ * timers anywhere in their ranges, sends only through the governor, so no light flashes more than three
+ * times a second. The checker measures the simulator's output, apart from the guard.
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -21,7 +21,7 @@ const input = fc.record({
   button: fc.integer({ min: 0, max: 3 }),
 });
 
-async function check(family: Family, layout: Layout, swings: number): Promise<void> {
+async function check(family: Family, layout: Layout): Promise<void> {
   await fc.assert(
     fc.asyncProperty(
       fc.array(input, { minLength: 1, maxLength: 40 }),
@@ -30,10 +30,6 @@ async function check(family: Family, layout: Layout, swings: number): Promise<vo
         const b = makeBench();
         await b.ready();
         await b.clock.advance(3000);
-        if (swings > 1) {
-          b.governor.unlock('rate', 'ui', true);
-          b.governor.setSwingLimit(swings, 'ui');
-        }
         const unit = n === 0 ? 'A' : 'B';
         const levelOf = () => b.sim.unit(unit)?.gear.levelAt(b.clock.now()) ?? 0;
         const host: Host = {
@@ -54,12 +50,12 @@ async function check(family: Family, layout: Layout, swings: number): Promise<vo
         };
         const c = new Controller(b.clock, host);
         c.setPlates([presetPlate('p', family, layout, short(n))]);
-        const rec = new TraceRecorder(b.sim, b.clock.now());
+        const rec = new TraceRecorder(b.sim, b.sink.log);
         const down = new Set<number>();
         for (const i of inputs) {
           const button = i.button % layout;
           await b.clock.advance(i.dt);
-          rec.record(b.clock.now());
+          rec.record();
           if (down.has(button)) {
             down.delete(button);
             c.input('p', button, false);
@@ -72,9 +68,9 @@ async function check(family: Family, layout: Layout, swings: number): Promise<vo
         const end = b.clock.now() + 30_000;
         while (b.clock.now() < end) {
           await b.clock.advance(250);
-          rec.record(b.clock.now());
+          rec.record();
         }
-        expect(rateProblems(rec, swings)).toEqual([]);
+        expect(rateProblems(rec)).toEqual([]);
         expect(b.sink.unapproved).toBe(false);
       },
     ),
@@ -89,10 +85,9 @@ describe('P-switch against the rate guard', () => {
     ['knx', 2],
   ] as const) {
     it(
-      `${family} ${String(layout)} buttons: one swing a second`,
-      () => check(family, layout, 1),
+      `${family} ${String(layout)} buttons: three flashes a second at most`,
+      () => check(family, layout),
       timeout(RUNS),
     );
   }
-  it('unlocked: three swings a second', () => check('zencontrol', 4, 3), timeout(RUNS));
 });

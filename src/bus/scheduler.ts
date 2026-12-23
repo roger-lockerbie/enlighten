@@ -294,7 +294,7 @@ export class Scheduler {
 
   /**
    * Panic: latch the governor, drop the queue, let the frame on the wire finish, then send TERMINATE
-   * and broadcast OFF. The rate guard is not asked (SPEC S4.3, S3.8).
+   * and broadcast OFF. The flash limit is not asked (SPEC S4.3, S3.8).
    */
   panic(): Promise<void> {
     if (this.panicking !== undefined) return this.panicking;

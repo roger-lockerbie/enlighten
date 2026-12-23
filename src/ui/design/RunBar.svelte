@@ -106,8 +106,7 @@
   </div>
   {#if onHardware}
     <p class="muted small">
-      On hardware a plan is not checked ahead. The governor judges each change as it is sent, and
-      under the holding rules it refuses colour fades and changes to more than one driver at a time.
+      On hardware a plan is not checked ahead. The governor judges each change as it is sent.
     </p>
   {/if}
   {#if busy}

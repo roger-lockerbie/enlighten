@@ -4,7 +4,7 @@
  */
 import fc from 'fast-check';
 import { broadcast, group, short, unaddressed, type Address } from '../../src/dali/address.ts';
-import { decode, type Command } from '../../src/dali/codec.ts';
+import type { Command } from '../../src/dali/codec.ts';
 import { COMMANDS } from '../../src/dali/commands.ts';
 import {
   framesForAll,
@@ -345,7 +345,7 @@ export async function play(
   stream: readonly Step[],
   hooks: { afterStep?: () => void } = {},
 ): Promise<Played> {
-  const rec = new TraceRecorder(b.sim, b.clock.now());
+  const rec = new TraceRecorder(b.sim, b.sink.log);
   const ceilings = [{ t: b.clock.now(), arc: b.governor.ceilingArc }];
   const submit = asSubmit(b);
   const wait = (ms: number) =>
@@ -354,7 +354,7 @@ export async function play(
     });
   for (const s of stream) {
     await b.clock.advance(s.dt);
-    rec.record(b.clock.now());
+    rec.record();
     switch (s.kind) {
       case 'tx':
         await b.run({ frames: framesForAll(s.cmds), source: s.source });
@@ -367,7 +367,8 @@ export async function play(
         );
         break;
       case 'raw':
-        await b.run({ frames: s.frames, source: s.source });
+        // Copies: the recorder follows each frame by its identity, and a stream can be played again.
+        await b.run({ frames: s.frames.map((f) => ({ ...f })), source: s.source });
         break;
       case 'fault': {
         let used = false;
@@ -383,14 +384,9 @@ export async function play(
         await b.drive(scan(b.governor, submit, [0, 1]).catch(() => []));
         break;
       case 'reset': {
-        const before = b.sink.log.length;
         await b.drive(
           resetAndRestore(s.n, b.governor, submit, wait, 'console', () => b.scheduler.panic()),
         );
-        for (const l of b.sink.log.slice(before)) {
-          if (decode(l.frame.frame)?.id === 'RESET')
-            rec.resets.push({ t: l.at, id: s.n === 0 ? 'A' : 'B' });
-        }
         break;
       }
       case 'lower': {
@@ -418,14 +414,14 @@ export async function play(
         await b.ready().catch(() => undefined);
         break;
     }
-    rec.record(b.clock.now());
+    rec.record();
     hooks.afterStep?.();
   }
   // Let every fade finish.
   const end = Math.min(b.sim.settlesAt(), b.clock.now() + 20_000);
   while (b.clock.now() < end) {
     await b.clock.advance(Math.min(1000, end - b.clock.now()));
-    rec.record(b.clock.now());
+    rec.record();
   }
   return { rec, ceilings };
 }

@@ -7,7 +7,7 @@ const book = buildBook({
   'guide/02-ceiling-and-panic.md':
     '---\ntitle: The ceiling and panic\norder: 2\n---\n# The ceiling and panic\n\nLower it freely.\n\n## Panic\n\nEscape twice.',
   'guide/01-the-bench.md': '---\ntitle: The bench\norder: 1\n---\n# The bench\n\nTwo tapes.',
-  'reference/safety.md': '# Safety\n\nThe rate guard and the ceiling.',
+  'reference/safety.md': '# Safety\n\nThe flash limit and the ceiling.',
   'generated/keys.md': '---\ntitle: Keys\norder: 1\n---\n# Keys',
   'hardware-ledger.md': '# Hardware ledger',
   'img/topbar.png': 'not a page',
@@ -72,7 +72,7 @@ describe('the book', () => {
       'guide/02-ceiling-and-panic.md',
       'reference/safety.md',
     ]);
-    expect(search(book, 'RATE guard')[0]?.snippet).toContain('the rate guard and the ceiling');
+    expect(search(book, 'FLASH limit')[0]?.snippet).toContain('the flash limit and the ceiling');
     expect(search(book, 'ceiling zebra')).toEqual([]);
     expect(search(book, '   ')).toEqual([]);
   });

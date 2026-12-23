@@ -98,7 +98,7 @@ describe('the run loop', () => {
       send: (_r, now) => {
         if (!first) return DONE;
         first = false;
-        return { kind: 'refused', reason: 'Rate guard: wait.', retryAt: now + ROW_PATIENCE_MS };
+        return { kind: 'refused', reason: 'Flash limit: wait.', retryAt: now + ROW_PATIENCE_MS };
       },
     });
     expect((await runPlan(short.e, plan([row(0)], 0), 0)).kind).toBe('done');
@@ -107,7 +107,7 @@ describe('the run loop', () => {
     const long = env({
       send: (_r, now) => ({
         kind: 'refused',
-        reason: 'Rate guard: too soon.',
+        reason: 'Flash limit: too soon.',
         retryAt: now + ROW_PATIENCE_MS + 1,
       }),
     });
@@ -115,7 +115,7 @@ describe('the run loop', () => {
       kind: 'refused',
       row: 0,
       cycle: 0,
-      reason: 'Rate guard: too soon.',
+      reason: 'Flash limit: too soon.',
     });
     expect(long.sent).toEqual([]);
 
