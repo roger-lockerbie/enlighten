@@ -1044,11 +1044,16 @@ export class Engine {
     governor.setFive(this.tapeB === '5C' ? TAPE_B_ADDRESSES : undefined, this.order);
   }
 
-  /** Look at what is at tape B's address, and hold it unless it is what the app is set to. */
-  private async checkTapeB(conn: Conn, submit: Submit): Promise<Found> {
-    conn.tapeB = { state: 'checking', text: 'Looking at tape B’s driver.', steps: [], held: true };
+  /** Nothing but OFF reaches tape B until its driver has been looked at. */
+  private holdTapeB(conn: Conn, text: string): void {
+    conn.tapeB = { state: 'checking', text, steps: [], held: true };
     conn.governor.holdAddresses(TAPE_B_ADDRESSES, 'tape B’s light type is being checked', 1000);
     this.emit();
+  }
+
+  /** Look at what is at tape B's address, and hold it unless it is what the app is set to. */
+  private async checkTapeB(conn: Conn, submit: Submit): Promise<Found> {
+    this.holdTapeB(conn, 'Looking at tape B’s driver.');
     let found: Found = { kind: 'unsure', what: 'the check did not finish' };
     try {
       found = await findTapeB(submit);
@@ -1139,6 +1144,8 @@ export class Engine {
       );
     this.stopRunsFor('Tape B’s light type changed.');
     this.stopConsoleFor('Tape B’s light type changed.');
+    const hw = this.hwConn;
+    if (hw !== undefined) await this.tapeBOff(hw, source);
     const changed = await this.rebuild(
       this.sim.unitsOf('B').map((u) => u.id),
       () => undefined,
@@ -1150,13 +1157,30 @@ export class Engine {
           this.tellFive(c.governor);
           delete c.asked;
           delete c.last;
+          if (c.kind === 'hardware')
+            this.holdTapeB(c, 'Tape B’s driver has not been looked at yet.');
         }
         this.buildB(this.benchSetup.B, now, TAPE_B);
       },
     );
     if (!changed.ok) return changed;
-    if (this.hwConn !== undefined) void this.recheckTapeB(source);
+    if (this.hwConn !== undefined) void this.recheckWhenFree(this.hwConn, source);
     return OK;
+  }
+
+  /** Tape B's real driver off, at the addresses it has in the light type the app is leaving. */
+  private async tapeBOff(conn: Conn, source: Source): Promise<void> {
+    const off = this.tapeBAddresses().map((n) => ({ id: 'OFF' as const, address: short(n) }));
+    await this.runJob(conn, 'align', 'Tape B’s light type', (_job, submit) =>
+      send(submit, off, source, 'off: tape B’s light type changed'),
+    );
+  }
+
+  /** The check, once a scan that is running has finished. Tape B is held until then. */
+  private async recheckWhenFree(conn: Conn, source: Source): Promise<void> {
+    const here = (): boolean => this.hwConn === conn;
+    while (here() && this.inventoryRunning(conn)) await this.wait(REBUILD_RETRY_MS);
+    if (here()) await this.recheckTapeB(source);
   }
 
   /** Build the simulated tape B again, in the light type that is set. */

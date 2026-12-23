@@ -168,6 +168,40 @@ describe('bringing the app and the driver together', () => {
   });
 });
 
+describe('a change of the setting with hardware connected', () => {
+  it('switches the real tape off first, and leaves it alone when its driver is in the other type', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    await b.level(100);
+    expect(b.lit()).toEqual([100]);
+    expect(await b.drive(b.engine.setTapeB('5C', DEFAULT_OUTPUTS_5C, 'ui'))).toEqual({ ok: true });
+    expect(b.lit()).toEqual([0]);
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ type: '5C', state: 'differs', held: true });
+    b.engine.dispose();
+  });
+
+  it('still checks the driver when a scan is running that had already looked at it', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    const scan = b.engine.rescan('ui');
+    // Far enough in for the scan's own look at tape B to be over.
+    await b.clock.advance(12_000);
+    expect(b.tapeB().state).toBe('matches');
+    expect(b.engine.snapshot().jobs.length).toBeGreaterThan(0);
+    expect(await b.drive(b.engine.setTapeB('5C', DEFAULT_OUTPUTS_5C, 'ui'))).toEqual({ ok: true });
+    // Held from the moment it changed, and not said to match.
+    expect(b.tapeB()).toMatchObject({ type: '5C', state: 'checking', held: true });
+    expect(await b.level(120)).toMatchObject({ ok: false });
+    await b.drive(scan);
+    await b.clock.advance(1000);
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ type: '5C', state: 'differs', held: true });
+    expect(b.lit()).toEqual([0]);
+    b.engine.dispose();
+  });
+});
+
 describe('what the check cannot tell', () => {
   it('says replies were lost, never that the driver is different', async () => {
     const b = await bench('5C', '5C');
