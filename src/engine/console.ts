@@ -819,15 +819,17 @@ export class ConsoleExec {
       this.out('error', `${p}The driver did not say which colour is lit, so nothing was stored.`);
       return undefined;
     }
-    const unread = () => {
+    const unread = (): void => {
       this.out('error', `${p}The driver did not say its colour, so nothing was stored.`);
-      return undefined;
     };
     if ((st & 0x20) !== 0 && f.tc) {
       const ans = await this.ask(queryColourValueCommands(a, 2), what, a, many);
       if (ans === undefined) return undefined;
       const [, hi, lo] = ans;
-      if (typeof hi !== 'number' || typeof lo !== 'number') return unread();
+      if (typeof hi !== 'number' || typeof lo !== 'number') {
+        unread();
+        return undefined;
+      }
       const m = (hi << 8) | lo;
       return m === 0xffff ? [] : tcCommands(a, m, false);
     }
@@ -838,7 +840,10 @@ export class ConsoleExec {
         const ans = await this.ask(queryColourValueCommands(a, 9 + k), what, a, many);
         if (ans === undefined) return undefined;
         const v = ans[1];
-        if (typeof v !== 'number') return unread();
+        if (typeof v !== 'number') {
+          unread();
+          return undefined;
+        }
         mix[k] = v;
       }
       return rgbwafCommands(a, mix, false);

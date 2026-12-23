@@ -752,7 +752,7 @@ export class Engine {
     this.connection = 'ready';
     this.askCanSee = true;
     this.emit();
-    void this.inventory(conn);
+    void this.inventory(conn, true);
     return OK;
   }
 
@@ -932,14 +932,19 @@ export class Engine {
   }
 
   /** Scan, write the safety profile, and read everything each driver reports (SPEC D1, S1.1). */
-  private async inventory(conn: Conn): Promise<Outcome> {
+  private async inventory(conn: Conn, connecting = false): Promise<Outcome> {
     const r = await this.runJob(conn, 'scan', 'Scan and safety profile', async (job, submit) => {
-      await this.inventoryIn(conn, job, submit);
+      await this.inventoryIn(conn, job, submit, connecting);
     });
     return r.ok ? OK : no(r.reason);
   }
 
-  private async inventoryIn(conn: Conn, job: Job, submit: Submit): Promise<void> {
+  private async inventoryIn(
+    conn: Conn,
+    job: Job,
+    submit: Submit,
+    connecting = false,
+  ): Promise<void> {
     const found = await scan(conn.governor, submit);
     conn.found = found;
     conn.scanned = true;
@@ -954,6 +959,22 @@ export class Engine {
       if (job.aborted) return;
       conn.facts.set(n, await readFacts(n, conn.governor, submit));
       this.emit();
+    }
+    if (!connecting) return;
+    // A driver found lit on a new hardware connection is switched off. The server leaves every
+    // driver off when a client goes, so one that is lit was lit by something else: power applied at
+    // factory settings, or a change of light type, which left tape B at full until the profile
+    // lowered it (second bench session, S12-G11). A comfort step, so a refusal is passed over. A
+    // scan asked for later never does this.
+    for (const n of found) {
+      if (job.aborted) return;
+      const level = conn.facts.get(n)?.level;
+      if (level === undefined || level === 0 || level === 255) continue;
+      try {
+        await send(submit, [{ id: 'OFF', address: short(n) }], 'profile', 'off: lit on connecting');
+      } catch (e) {
+        if (!(e instanceof StepError)) throw e;
+      }
     }
   }
 
