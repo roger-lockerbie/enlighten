@@ -176,7 +176,7 @@ def check_run(device: Device, address: int = 1, ends_dark: bool = True) -> None:
     for t, n, level in device.light:
         now = "up" if level > was[n] else "down"
         if way is not None and now != way and level != 0:
-            assert t - prev >= pb.TURN_S
+            assert t - prev >= 1.0
         way, prev, was[n] = now, t, level
 
 
@@ -413,6 +413,19 @@ def test_ctrl_c_in_a_run_switches_off(rig):
         assert results["stopped"]["why"] == "Ctrl-C"
         assert device.sent[at + 1].name == "Off"
         check_run(device)
+
+
+def test_a_second_ctrl_c_before_the_off_does_not_skip_it(rig):
+    device, tx = rig()
+    device.during[300] = tx.interrupt
+
+    def say(line: str) -> None:
+        if "Stopped during" in line:
+            tx.interrupt()
+
+    results = pb.run_steps(tx, ALL, ask=lambda _: "", say=say)
+    assert results["stopped"]["why"] == "Ctrl-C"
+    check_run(device)
 
 
 def test_ctrl_c_at_a_question_and_the_end_of_input_switch_off(rig):
