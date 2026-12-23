@@ -10,7 +10,7 @@
 import { arcToFraction, percentToArcNearest } from '../dali/curve.ts';
 import { kelvinToMirek } from '../dali/sequences.ts';
 import type { Channels } from '../engine/engine.ts';
-import { highestArc } from './fitting.ts';
+import { asChannels, highestArc } from './fitting.ts';
 import type { Edit, LookColour } from './look.ts';
 import { planTimed, type Driver, type Plan, type PlanOptions, type TimedStep } from './plan.ts';
 
@@ -382,25 +382,35 @@ const tcDrift: Build = (v, drivers) => {
   return { ok: true, value: { steps, periodMs: 4 * t } };
 };
 
-/** The first three channels with something added, kept in range. The rest are left alone. */
-function tinted(base: Channels, add: readonly [number, number, number]): Channels {
+/**
+ * The first three channels with something added, kept in range. The rest are left alone, except on
+ * tape B in 5C, where the whites are said as well: a tint beside them does not put them out.
+ */
+function tinted(d: Driver, add: readonly [number, number, number]): Channels {
+  const base = baseChannels(d);
   const ch = (i: 0 | 1 | 2) => clamp(Math.round((base[i] === 255 ? 0 : base[i]) + add[i]), 0, 254);
-  return [ch(0), ch(1), ch(2), 255, 255, 255];
+  const [warm, cool] = d.fitting === undefined ? [255, 255] : [base[3], base[4]];
+  return [ch(0), ch(1), ch(2), warm, cool, 255];
 }
 
 /**
  * A driver that takes channels beside its colour temperature lights its whites or its colours
  * (ADR 0025). On its whites it has no colour to tint: the tint alone would leave it nearly dark.
+ * Tape B in 5C lights both, so its whites take a tint.
  */
 const onWhites = (drivers: readonly Driver[]): string | undefined => {
-  const d = drivers.find((x) => x.drive === 'tc' && x.colour.kind !== 'rgbwaf');
+  const d = drivers.find(
+    (x) => x.drive === 'tc' && x.fitting === undefined && x.colour.kind !== 'rgbwaf',
+  );
   return d === undefined
     ? undefined
     : `A${String(d.address)} is lit by its whites. Set a colour on it first: this effect moves around the colour it shows.`;
 };
 
-const baseChannels = (d: Driver): Channels =>
-  d.colour.kind === 'rgbwaf' ? d.colour.channels : [0, 0, 0, 255, 255, 255];
+function baseChannels(d: Driver): Channels {
+  if (d.colour.kind === 'rgbwaf') return d.colour.channels;
+  return d.fitting === undefined ? [0, 0, 0, 255, 255, 255] : asChannels(d.colour);
+}
 
 const hueDrift: Build = (v, drivers) => {
   const wrong =
@@ -410,14 +420,13 @@ const hueDrift: Build = (v, drivers) => {
   const a = get(v, 'amount');
   const steps: TimedStep[] = [];
   for (const d of drivers) {
-    const base = baseChannels(d);
     // Towards green, towards blue, towards a pale yellow, and back. Red is never raised alone, so
     // no step is a move to or from strong red (SPEC S3.4).
     const tints: Channels[] = [
-      tinted(base, [0, a, 0]),
-      tinted(base, [0, 0, a]),
-      tinted(base, [a / 2, a / 2, 0]),
-      tinted(base, [0, 0, 0]),
+      tinted(d, [0, a, 0]),
+      tinted(d, [0, 0, a]),
+      tinted(d, [a / 2, a / 2, 0]),
+      tinted(d, [0, 0, 0]),
     ];
     tints.forEach((channels, k) => {
       steps.push({
@@ -449,7 +458,7 @@ const accentTint: Build = (v, drivers) => {
     atMs: 0,
     address: d.address,
     arc: d.arc,
-    colour: { kind: 'rgbwaf', channels: tinted(baseChannels(d), add) },
+    colour: { kind: 'rgbwaf', channels: tinted(d, add) },
     durationMs: Math.round(get(v, 'time') * 1000),
     step: 0,
   }));
