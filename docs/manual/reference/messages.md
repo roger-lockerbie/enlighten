@@ -42,17 +42,19 @@ What the app says when it turns something away, and what to do. The exact words 
 
 ## From the console
 
-| It says                                                    | Means                                                                                                                        |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `Unknown command`                                          | Not a command of either kind. `help -k <word>` to find one                                                                   |
-| `names commands for more than one device type`             | Put `dt6-` or `dt8-` in front                                                                                                |
-| `needs an address`                                         | Give one, or set a default with `use`                                                                                        |
-| `A script is running`, `A line is still running`           | Ctrl-C stops it                                                                                                              |
-| `cannot be used in a script`                               | The command is for a person at the console                                                                                   |
-| `explain covers commands that send DALI frames themselves` | `explain` does not list what `scan`, `cap`, `panic` and the like send                                                        |
-| `no reply`                                                 | No driver answered. The address may be empty                                                                                 |
-| `framing error`                                            | More than one driver answered at once: a query to a group or to all                                                          |
-| `fault:`                                                   | The transport failed. The frame may or may not have reached the bus, so the app treats what it could have changed as unknown |
+| It says                                                    | Means                                                                                                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Unknown command`                                          | Not a command of either kind. `help -k <word>` to find one                                                                                                         |
+| `names commands for more than one device type`             | Put `dt6-` or `dt8-` in front                                                                                                                                      |
+| `needs an address`                                         | Give one, or set a default with `use`                                                                                                                              |
+| `A script is running`, `A line is still running`           | Ctrl-C stops it                                                                                                                                                    |
+| `cannot be used in a script`                               | The command is for a person at the console                                                                                                                         |
+| `explain covers commands that send DALI frames themselves` | `explain` does not list what `scan`, `cap`, `panic` and the like send                                                                                              |
+| `no reply`                                                 | No driver answered. The address may be empty                                                                                                                       |
+| `A colour may be loaded in the driver and not activated`   | `scene store` reads the colour that is lit, and the driver cannot say it for sure while another colour waits. Send the colour again with `tc` or `rgb`, then store |
+| `A fade is running. Store the scene once it has finished`  | `scene store` hands the lit colour to the driver, which would stop a colour fade. On hardware it also needs the driver's fade at 0: `fade <addr> 0`                |
+| `framing error`                                            | More than one driver answered at once: a query to a group or to all                                                                                                |
+| `fault:`                                                   | The transport failed. The frame may or may not have reached the bus, so the app treats what it could have changed as unknown                                       |
 
 ## From the planner
 

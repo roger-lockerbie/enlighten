@@ -22,6 +22,9 @@ The second bench session (2026-12-23, `docs/BENCH_SESSION_2.md`) tried the first
 - The defaults take the measured values: physical minimum 1, fast fade minimum 1, RGBWAF control 192. This is the owner's decision of 2026-12-23 on S12-E10.
 - A new profile setting, `maskedLoad`, says what a colour load of "no change" and ACTIVATE does on gear with both sides. Its default is the measured one: the gear goes to the side that was loaded. The other reading, where nothing changes, stays as the alternative.
 - `maskedTcStored` defaults to the measured reading: a stored colour temperature of 65535 takes lit colours to the whites.
+- QUERY COLOUR STATUS names the side of a colour that is loaded and not yet activated, as measured. `colourStatusNames` holds the other reading.
+- A WAF load reaches no channel of gear with three channels, so it changes nothing, from the whites or the colours.
+- A new setting, `temporaryAfterStore`, says whether SET SCENE, SET POWER ON LEVEL and SET SYSTEM FAILURE LEVEL use the temporary colour up. The default is the standard's reading, that they do not. The first bench day points the other way (S12-D2), and it is on the list for the next session.
 - PWM quantising stays off by default. About 750 steps fits what was seen at 16 kHz, and is offered as the alternative. It is a fit and not a count, and quantising the output changes what the rate guard measures, so making it the default would need its own property tests.
 
 ### The governor
@@ -32,11 +35,18 @@ The second bench session (2026-12-23, `docs/BENCH_SESSION_2.md`) tried the first
 ### The console
 
 - `scene store` reads which side is lit and its colour, loads that as the temporary colour, stores the scene, reads the level back, and ends with ACTIVATE. The ACTIVATE leaves nothing waiting in the gear, and it is the colour already lit, so nothing moves.
+- It refuses where the lit colour cannot be read for sure: a colour may be loaded and not activated (the status would name the wrong side), a fade is running (the hand-over would stop it), the status names both sides or neither, or a channel reports no level.
+- On hardware the closing ACTIVATE is a change of colour to the governor. It counts as a hard step, and it is refused while the driver has a fade set. `fade <addr> 0` first.
+
+### The Looks page and the safety profile
+
+- On gear with whites and colours, a "no change" of one side takes the gear to that side. A slot write and the safety profile now ask which side is lit, and the "no change" they leave loaded is of that side, so the next level command does not change sides.
+- A look with no colour, written to such gear, keeps the side that was lit when it was written.
 
 ### The engine and the server
 
-- The first scan of a new hardware connection sends OFF to any driver it finds lit, once the driver is verified. A scan asked for later never does, so it cannot put out lights in use.
-- With a real hasseb the server ends the process once its stop is done, without Python's teardown. Closing the device on its own thread (ADR 0026) did not stop the crash. The crash needs the hasseb to reproduce, so this is untried.
+- On a new hardware connection, each driver is asked its level straight after its safety profile is written, and sent OFF if it is lit. A new connection starts from nothing, so this includes a tape this app lit before a change of target to Simulator and back. A scan asked for later never does it.
+- With a real hasseb the server ends the process once its stop is done, without Python's teardown, whatever ended the run. An error is printed first, and a terminal that has gone does not stop the shutdown. Closing the device on its own thread (ADR 0026) did not stop the crash. The crash needs the hasseb to reproduce, so this is untried.
 
 ## Consequences
 

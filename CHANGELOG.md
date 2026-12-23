@@ -16,6 +16,9 @@ The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both 
 - `scene store` in the console keeps the colour that is lit, not only the level. It reads the colour and hands it to the driver before the store, which is how the DA5-L keeps a colour in a scene.
 - A driver found lit when the app first connects on hardware is switched off once it is verified. A scan asked for later leaves the lights alone.
 - With a real hasseb the server no longer ends with a segmentation fault on Ctrl-C. Untried on hardware: the fix skips Python's exit after the stop is done.
+- `scene store` refuses, with the reason, where it cannot read the lit colour for sure: a colour loaded and not activated, a fade running, or a channel with no level. On hardware, set the fade to 0 first.
+- Writing a look to a slot, or writing the safety profile again, no longer takes tape B from its colours to its whites at the next level.
+- The simulated DA5-L takes no WAF load in C5, and its colour status names a loaded colour's side, as on the bench. Two new simulator settings hold the other readings.
 - The property tests send colour loads of "no change" to driver B, and a hardware test shows each one counted as a hard step.
 
 - The hardware server works with the real hasseb, firmware 2.3. It asks for a report on every frame, matches the firmware version reply by its kind, waits 0.4 s for a frame and 0.7 s for a send-twice frame, waits for a send-twice frame's second report, and closes the device before it exits.
