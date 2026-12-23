@@ -129,9 +129,9 @@ test('tape B in 5C, and white beside a colour', async ({ page }) => {
   await shot(page, 'tape-b-light-type', {
     of: page.getByTestId('tape-b'),
     callouts: [
-      { at: page.getByTestId('tape-b-type'), corner: 'left' },
-      { at: page.getByTestId('tape-b-output-1'), corner: 'left' },
-      { at: page.getByTestId('tape-b-pwm'), corner: 'left' },
+      { at: page.getByTestId('tape-b-type'), corner: 'top-right' },
+      { at: page.getByTestId('tape-b-output-1'), corner: 'top-right' },
+      { at: page.getByTestId('tape-b-pwm'), corner: 'top-right' },
     ],
   });
 
@@ -148,9 +148,9 @@ test('tape B in 5C, and white beside a colour', async ({ page }) => {
   await shot(page, 'playground-colour-and-white', {
     of: page.getByTestId('panel-1'),
     callouts: [
-      { at: page.getByTestId('side-1'), corner: 'left' },
-      { at: colour.getByRole('slider', { name: /Warm white/ }), corner: 'left' },
-      { at: colour.getByRole('slider', { name: /Cool white/ }), corner: 'left' },
+      { at: page.getByTestId('side-1'), corner: 'top-right' },
+      { at: colour.getByRole('slider', { name: /Warm white/ }), corner: 'top-right' },
+      { at: colour.getByRole('slider', { name: /Cool white/ }), corner: 'top-right' },
     ],
   });
 });

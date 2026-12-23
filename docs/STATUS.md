@@ -538,7 +538,7 @@ Branch `stage-12b-light-type`, on Opus, planned in plan mode and approved by the
 - In 5C a look can light white and colour together. In C5 the same look shows the nearest colour, with a note.
 - Group 15 is the five outputs. Slots hold five levels, which are read back.
 
-**What was found on the way.** Tape B's driver reports each output's place in memory bank 0, location 0x1A. A "no change" colour left waiting in a driver explains a stored look that loses its colour, and is a likely cause of S12-G5.
+**What was found on the way.** Tape B's driver reports each output's place in memory bank 0, location 0x1A. A "no change" colour left waiting in a driver can make a stored look lose its colour on tape B in the simulator, and is a possible cause of S12-G5 on tape A.
 
 **Faster sending** waits on `tools/pace_bench.py` (bench session 3, part 1). The server waits for the hasseb's report on every frame, which gives about 6.3 frames a second. 174 of 175 frames sent without a report arrived on 2026-12-22, and many in a row have not been tried. If the test passes, a colour in 5C could take about 0.2 s in place of 0.8 s. If it does not, sending stays as it is.
 

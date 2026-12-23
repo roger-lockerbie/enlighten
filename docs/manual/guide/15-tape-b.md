@@ -27,6 +27,8 @@ Do this on the simulator first.
 2. Choose 5C.
 3. Wait for the top bar to say "2/2 verified" again.
 
+![Tape B's light type on Devices: 1 C5 or 5C, 2 what an address lights, 3 a note of the PWM frequency](../img/tape-b-light-type.png)
+
 Tape B is switched off first, and anything running is stopped. The simulated driver is then built again in the new light type, scanned, and given its safety profile. In the inventory its address now reads "A1 to A5", and "Driven by" says "5 plain dimmers, as one light".
 
 The app is in C5 until you change it, and it remembers your choice.
@@ -50,6 +52,8 @@ With tape B in 5C, open its panel on the Playground.
 1. Set a level.
 2. Under "Light by", choose "Colour and white".
 3. Pick a colour, then raise "Warm white (W)" or "Cool white (A)" under the picker.
+
+![Tape B's panel in 5C: 1 whites, or colour and white, 2 warm white, 3 cool white](../img/playground-colour-and-white.png)
 
 W is the warm white and A is the cool white. DALI has a channel called amber, and the app uses it for tape B's second white.
 

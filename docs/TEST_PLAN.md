@@ -330,9 +330,10 @@ Faults: what happens when something is lost?
 
 Short, and best run with the server started as `pnpm server --trace`, so every frame is on record.
 
-- [ ] Write a look with a colour temperature to a slot from the Looks page, move the tape to another colour, and recall the slot. If the colour does not come back, the trace shows what the page sent (S12-G5, HW-09). A likely cause was fixed on 2026-12-24, so this is now part 2f of `docs/BENCH_SESSION_3.md`.
+- [ ] Write a look with a colour temperature to a slot from the Looks page, move the tape to another colour, and recall the slot. If the colour does not come back, the trace shows what the page sent (S12-G5, HW-09). A possible cause was removed on 2026-12-24, so this is now part 2f of `docs/BENCH_SESSION_3.md`. One hand-over in five did not take last time (S12-G6), so once is not enough: repeat it ten times on A0 and count.
 - [ ] The same store by hand, with and without a colour load of "no change" after SET SCENE, to see whether that last load is what loses the colour.
 - [ ] `scene 0 store 3` from the console with a colour lit, another colour, then `scene 0 recall 3`: the colour comes back, and nothing moves at the store (S12-G4). The same on tape B lit by its colours.
+- [ ] Store a scene with a colour, load a colour temperature of 65535 with no ACTIVATE, then GO TO SCENE: whether the scene's colour shows, or the one that was waiting (`waitingColourAtRecall` in the simulator's profile).
 - [ ] Load a temporary colour, send SET SCENE, then a level: whether the level brings the colour in tells whether SET SCENE clears the temporary colour (S12-G7).
 - [ ] Repeat the store by hand ten times and count the hand-overs that do not take (S12-G6).
 - [ ] Stop the server with Ctrl-C and read what the terminal prints: no segmentation fault (S12-G10).
@@ -350,6 +351,7 @@ Run from `docs/BENCH_SESSION_3.md`, which has the steps in order, what to look f
 - [ ] One colour to another and back in 5C, as five levels and as one scene recalled by the group, each with no fade and with a 2 s fade. Whether the five levels show as a ripple, and whether the group and its scene work on five outputs at all.
 - [ ] Red to blue over 8 s in 5C, straight and by way of the point half way: whether the light dips, and whether the join shows.
 - [ ] The pastels in 5C, with white and colour lit together, against the nearest colours in C5, with photographs at one exposure.
+- [ ] One white (4000 K at 10%) and one colour at half level (channels 127 0 127) in each light type, photographed at one exposure. The app assumes that a channel's level is its share of the light, and that a white in C5 is split between the warm and the cool output by mirek. If the two types do not match, correct `src/design/fitting.ts`.
 - [ ] The ten effects and the colour sequences in each light type: how smooth each is, whether it keeps up, and whether the colour drifts on the way.
 - [ ] The level slider and the colour field on the Playground in each light type: whether the tape follows, lags or steps.
 - [ ] PWM at 2 kHz (F2) and at 16 kHz (FA) in each light type: slow fades, pastels, the lowest levels, and shimmer on a phone camera.

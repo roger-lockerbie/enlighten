@@ -218,9 +218,11 @@ Read by `tools/read_as_shipped.py` in C2, C5 and 5C. Every address gave the valu
 
 | Location     | Read              | Meaning                                                                                          |
 | ------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
+| 0x01         | No answer         | Not used                                                                                         |
 | 0x02         | 1                 | The last memory bank there is. Bank 1 has not been read                                          |
 | 0x03 to 0x08 | 06 58 23 32 A8 FC | The GTIN, 6975617411324, as in the DALI Alliance listing                                         |
 | 0x09, 0x0A   | 2, 1              | Firmware 2.1. The listing has 2.0                                                                |
+| 0x15, 0x16   | 8, 8              | The parts 101 and 102 it follows, both 2.0                                                       |
 | 0x17         | 255               | No part 103: it is not a control device                                                          |
 | 0x18, 0x19   | 0, 1              | No control devices, and one control gear in the unit. It says one in 5C too, where five answer   |
 | 0x1A         | 0 to 4            | The place of this gear in its unit. 0 in C2 and C5. In 5C the five addresses give 0 to 4 in turn |

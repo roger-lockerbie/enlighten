@@ -27,7 +27,7 @@ DALI drivers have 16 scene slots each. A slot holds a level, and on a colour dri
 The app stores the level and colour in the driver and reads the level back. The row then says what the driver holds.
 
 > [!WARNING] Untried on hardware (HW-09)
-> On the bench the DA5-L keeps a colour in a slot when the colour is handed to it directly before the store, and the console's `scene store` was changed to do that. A look written from this page on 2026-12-23 kept its level and not its colour. The likely cause, a colour the app left waiting in the driver, was removed on 2026-12-24, and that has not been tried on the driver. If a recalled slot has the wrong colour, set the colour again, or store the slot from the console with the look showing: send the colour again first (`tc` or `rgb`), then `scene <addr> store <n>`. This is about colour drivers. Tape B's slots in 5C hold levels alone.
+> On the bench the DA5-L keeps a colour in a slot when the colour is handed to it directly before the store, and the console's `scene store` was changed to do that. A look written from this page on 2026-12-23 kept its level and not its colour. A possible cause, a colour the app left waiting in the driver, was removed on 2026-12-24, and that has not been tried on the driver. If a recalled slot has the wrong colour, set the colour again, or store the slot from the console with the look showing: send the colour again first (`tc` or `rgb`), then `scene <addr> store <n>`. This is about colour drivers. Tape B's slots in 5C hold levels alone.
 
 ![The slots of a driver: 1 the state, 2 Write, 3 Recall](../img/looks-slots.png)
 

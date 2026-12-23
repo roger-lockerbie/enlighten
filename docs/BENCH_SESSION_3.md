@@ -110,7 +110,7 @@ Give each a mark from 1 to 5, and a word where something bothers you:
 
 **2e. A slider.** On the **Playground**, with "Live" on, move tape B's level slider slowly up and down, then fast. Do the same with the hue in the colour field.
 
-**2f. A look kept in the driver.** Last time a look written from the Looks page lost its colour on tape A. The likely cause is fixed, and this checks it.
+**2f. A look kept in the driver.** Last time a look written from the Looks page lost its colour on tape A. A possible cause was removed, and this checks it. One hand-over of a colour in five did not take last time, so once is not enough.
 
 1. On **Looks**, choose A0 and write "Warm white" to slot 1. Choose A1 and write "Plain blue" to slot 1.
 2. Light both tapes in another colour:
@@ -122,8 +122,11 @@ Give each a mark from 1 to 5, and a word where something bothers you:
 
 3. Back on **Looks**, recall slot 1 on A0, then on A1. Tape A should turn warm and tape B blue.
 4. Change the level of each a little on the **Playground**. The colours should stay.
+5. Do steps 1 to 3 for A0 ten times in all, writing the look again each time. Count how many times tape A turned warm.
 
-**Report:** the marks, how the slider felt (does the tape follow, lag or step?), whether the stored looks kept their colours, and anything the app refused or held back.
+If any of them failed, start the server with `pnpm server --trace` and do five more, so there is a record of every frame. Part 9 of `docs/TEST_PLAN.md` has the same store by hand, which tells whether the app or the driver loses the colour.
+
+**Report:** the marks, how the slider felt (does the tape follow, lag or step?), how many of the ten recalls kept their colour, and anything the app refused or held back.
 
 ## Part 3: change tape B to 5C (10 minutes)
 
