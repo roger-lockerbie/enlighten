@@ -712,13 +712,16 @@ describe('P-rate: a light steps up while an earlier fade takes it down', () => {
 
 /**
  * A new highest or lowest level moves a light that is outside it at once, and a fade that is under way goes
- * on from there. With a colour in the same transaction the light goes down to the limit and up again.
+ * on from there. With a colour in the same transaction the light goes down to the limit and up again. With no
+ * fade it does so as well: up with a brighter colour, and down to the limit after it.
  */
 describe('P-rate: a limit set as a light fades', () => {
-  for (const [name, target] of [
-    ['on the simulator', 'simulator'],
-    ['on hardware', 'hardware'],
-  ] as [string, Target][])
+  for (const [name, target, steady] of [
+    ['on the simulator', 'simulator', false],
+    ['on hardware', 'hardware', false],
+    ['with no fade, on the simulator', 'simulator', true],
+    ['with no fade, on hardware', 'hardware', true],
+  ] as [string, Target, boolean][])
     it(
       `counts the way to the limit and back, ${name}`,
       async () => {
@@ -748,8 +751,8 @@ describe('P-rate: a limit set as a light fades', () => {
               await send([...mixed(green), c('DAPC', B, 215)]);
               await send(fadeCommands(B, { kind: 'standard', value: fade }));
               await b.clock.advance(2000);
-              await send([c('DAPC', B, 0)]);
-              // The fade that is under way goes on. The colours come at once.
+              if (!steady) await send([c('DAPC', B, 0)]);
+              // A fade that is under way goes on. The colours come at once.
               await send(fadeCommands(B, { kind: 'standard', value: 0 }));
               const n = counted(b);
               const { rec } = await play(
@@ -762,9 +765,10 @@ describe('P-rate: a limit set as a light fades', () => {
                     c('DTR0', undefined, highest ? max : Math.min(max, 100 + by)),
                     c(id, B),
                   ];
-                  const cmds = limitFirst
-                    ? [...limit, ...mixed(green)]
-                    : [...mixed(green), ...limit];
+                  const cmds =
+                    limitFirst && !steady
+                      ? [...limit, ...mixed(green)]
+                      : [...mixed(green), ...limit];
                   return { kind: 'tx', dt, source: 'script', cmds };
                 }),
               );

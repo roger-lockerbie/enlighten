@@ -28,6 +28,8 @@ export const WINDOW_MS = 1000;
 export const TURN_RATIO = 0.1;
 /** Red is strong when it is this share of all the light's drive, or more (WCAG's saturated red). */
 export const RED_SHARE = 0.8;
+/** A colour of just that share is strong at every level: a rounding must not take it in and out. */
+const RED_FROM = RED_SHARE * (1 - 1e-9);
 
 export const ROOM = 'room';
 /**
@@ -53,7 +55,7 @@ export function add(a: Glow, b: Glow): Glow {
 
 /** The strong red in a light: its red when that is nearly all of it, or none. */
 export function strongRed(g: Glow): number {
-  return g.red > 0 && g.red >= RED_SHARE * g.all ? g.red : 0;
+  return g.red > 0 && g.red >= RED_FROM * g.all ? g.red : 0;
 }
 
 /** A unit's light at a time, or where it is heading when no time is given. */
@@ -152,6 +154,8 @@ interface Step {
   readonly way: Way;
   /** For one driver: a fade that an earlier step began goes on through this one. */
   readonly through?: boolean;
+  /** When its last command so far was made, which is when `now` was read. */
+  readonly acted?: number;
   /**
    * For one command that moves several outputs and may have gone out sooner than it is dated: how much
    * sooner, and the whole way, as it was set to go before any later command cut it short.
@@ -413,6 +417,11 @@ export class Track {
     return this.open?.step.t;
   }
 
+  /** When the last command of the step under way was made. */
+  acted(): number | undefined {
+    return this.open?.step.acted;
+  }
+
   /** When the change under way began, with its first step. */
   began(): number | undefined {
     return this.open?.done[0]?.t ?? this.open?.step.t;
@@ -453,12 +462,16 @@ export class Track {
     if (o !== undefined) this.open = { ...o, from: v, step: { ...o.step, now: v, to: v } };
   }
 
-  /** What the step under way does, as its commands arrive. How it may have begun early is said after. */
-  reach(now: Glow, to: Glow, unsure: boolean, through = false): void {
+  /**
+   * What the step under way does, as its commands arrive, the last of them at `acted`. How it may have
+   * begun early is said after.
+   */
+  reach(now: Glow, to: Glow, unsure: boolean, through = false, acted?: number): void {
     const o = this.open;
     if (o === undefined) return;
     const { t, way } = o.step;
-    this.open = { ...o, step: { t, way, now, to, through }, unsure: o.unsure || unsure };
+    const step = { t, way, now, to, through, ...(acted === undefined ? {} : { acted }) };
+    this.open = { ...o, step, unsure: o.unsure || unsure };
   }
 
   /** The turns with the change under way at its end, where it gets to by `way`: brightness, then red. */
@@ -539,7 +552,9 @@ export class FlashCount {
 
   /**
    * How a light got from one time to another. The room is read where one of its lights went both ways.
-   * How it looks between two lights that fade opposite ways is not counted (S12b-K1).
+   * How it looks between two lights that fade opposite ways is not counted (S12b-K1). A step can be
+   * several commands to one light, such as a colour and its level, the last of them at `acted`. A light
+   * beside it that is still on its way is read from there on: before that the step is not all made.
    */
   private wayOf(
     units: readonly SimUnit[],
@@ -547,16 +562,19 @@ export class FlashCount {
     from: number,
     to: number,
     through: ReadonlySet<string> = this.through,
+    acted = from,
   ): Way {
-    // A light that has settled by then is not on its way any more, whatever took it there.
-    const one = (us: readonly SimUnit[]): Way =>
-      crossing(
-        us,
-        from,
-        to,
-        us.length === 1 &&
-          us.some((u) => through.has(this.lightOf(u)) && u.gear.settlesAt() > from),
-      );
+    // A light that had settled by then was not on its way any more, whatever took it there. The gear is
+    // asked for what it was doing then: it may have a newer command already.
+    const moving = (u: SimUnit): boolean => {
+      const { level, colour } = u.gear.fadesAt(from);
+      return Math.max(level.end, colour.end) > from;
+    };
+    const one = (us: readonly SimUnit[]): Way => {
+      const goesOn = us.length === 1 && us.some((u) => through.has(this.lightOf(u)) && moving(u));
+      const start = goesOn && room ? Math.min(to, Math.max(from, acted)) : from;
+      return crossing(us, start, to, goesOn);
+    };
     if (!room) return one(units);
     const lights = new Map<string, SimUnit[]>();
     for (const u of units) {
@@ -677,7 +695,7 @@ export class FlashCount {
         const since = track?.since();
         return since === undefined
           ? STRAIGHT
-          : this.wayOf(us, room, Math.max(since, at - PAST_MS), upTo, were);
+          : this.wayOf(us, room, Math.max(since, at - PAST_MS), upTo, were, track?.acted());
       };
       // Whether one driver's fade from before `from` goes on through this step.
       const goesOn = (from: number): boolean => {
@@ -712,7 +730,7 @@ export class FlashCount {
         const past = other ? this.unitsOf(sim, scope, this.hidden) : units;
         track.begin(other ? sumOf(past, upTo) : before, at, wayOf(past), this.txFrom);
         if (other) track.rebase(before);
-        track.reach(sum(at), sum(), isUnsure(scope), goesOn(at));
+        track.reach(sum(at), sum(), isUnsure(scope), goesOn(at), at);
         ahead();
         continue;
       }
@@ -723,7 +741,7 @@ export class FlashCount {
       // A new limit moves the light at its own time, so it is a step too.
       if (last !== to || wentOn || LIMITS.has(cmd.id)) track?.next(before, at, wayOf(units));
       // Gear that stopped being known part way through a change makes the whole of it unsure.
-      track?.reach(sum(at), sum(), other || isUnsure(scope), goesOn(began));
+      track?.reach(sum(at), sum(), other || isUnsure(scope), goesOn(began), at);
       ahead();
     }
     this.hidden = hidden;
@@ -740,7 +758,9 @@ export class FlashCount {
       const end = Math.max(...units.map((u) => u.gear.settlesAt()));
       const room = scope === ROOM || scope === ROOM_AS_MODELLED;
       const { lum, red } = t.turns(
-        since !== undefined && end > since ? this.wayOf(units, room, since, end) : STRAIGHT,
+        since !== undefined && end > since
+          ? this.wayOf(units, room, since, end, this.through, t.acted())
+          : STRAIGHT,
       );
       return [
         { scope, what: 'brightness' as const, times: lum },

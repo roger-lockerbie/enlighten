@@ -245,7 +245,8 @@ export class TraceRecorder {
       const wentOn = units.some(
         (u) => (scope === ROOM || driverOf(u) === scope) && o?.through.has(driverOf(u)) === true,
       );
-      if (again && o.units === to && !wentOn) {
+      // A new limit moves the light at its own time, whatever the command before it did.
+      if (again && o.units === to && !wentOn && !limit) {
         o.last = at;
         if (scope !== ROOM) goesOn(scope, o.began);
         o.through = new Set(this.through);

@@ -298,6 +298,28 @@ describe('strong red', () => {
     expect(strongRed(DARK)).toBe(0);
   });
 
+  it('is there at every level when it makes up just 80%', () => {
+    const b = short(1);
+    for (const rgb of [
+      [200, 50, 0],
+      [252, 63, 0],
+      [128, 13, 19],
+    ]) {
+      const [red = 0, green = 0, blue = 0] = rgb;
+      const sim = Simulator.bench();
+      const levels = Array.from({ length: 40 }, (_, i) => c('DAPC', b, 100 + 2 * i));
+      const shown: number[] = [];
+      let at = 100;
+      for (const cmd of [...rgbwafCommands(b, [red, green, blue, 0, 0, 255], true), ...levels]) {
+        for (const f of framesForAll([cmd])) sim.send(f, (at += 50), 0);
+        if (cmd.id === 'DAPC') shown.push(...sim.unitsOf('B').map((u) => strongRed(glowOf(u))));
+      }
+      // Brighter each time, and never not red.
+      expect(shown).toHaveLength(levels.length);
+      expect(shown.every((x, i) => x > (shown[i - 1] ?? 0))).toBe(true);
+    }
+  });
+
   it('is read from the outputs by their labels, and an unused one counts for nothing', () => {
     const sim = Simulator.bench({ b: da5l('C5', 'rgbwaf') });
     let at = 100;
@@ -1354,6 +1376,55 @@ describe('commands at the times a bus sends them', () => {
     const alone = count([]);
     expect(count(limit('SET_MIN_LEVEL', 1))).toBe(alone);
     expect(count(limit('SET_MAX_LEVEL', 200))).toBe(alone);
+  });
+
+  describe('a tape given a limit', () => {
+    const looks = [
+      [225, 166, 140],
+      [103, 180, 116],
+      [204, 128, 135],
+      [96, 135, 142],
+    ] as const;
+    const start = [...mix(0, 96, 0), c('DAPC', b, 135), c('DAPC', a, 142)];
+    /** Two rounds of the looks, 330 ms apart, after `before`. `also` is what else each one sends. */
+    const count = (
+      before: readonly Sent[],
+      also: (other: number, i: number) => { limit?: number; level?: number } = () => ({}),
+    ) => {
+      const sent = [...looks, ...looks].flatMap(([green, arc, other], i) => {
+        const { limit, level } = also(other, i);
+        return [
+          ...(limit === undefined
+            ? []
+            : upTo(3900 + 330 * i, 100 + i, [c('DTR0', undefined, limit), c('SET_MAX_LEVEL', a)])),
+          ...upTo(4000 + 330 * i, 10 + i, [
+            ...mix(0, green, 0),
+            c('DAPC', b, arc),
+            ...(level === undefined ? [] : [c('DAPC', a, level)]),
+          ]),
+        ];
+      });
+      return turnsOf(Simulator.bench(), start, [...before, ...sent]).get('room brightness');
+    };
+
+    it('and then changed with the other in one transaction is no turn of the room by that', () => {
+      // No level is over any of the limits, so they move nothing.
+      const limited = count([], (level, i) => ({ level, limit: 199 - i }));
+      expect(limited).toBe(count([], (level) => ({ level })));
+    });
+
+    it('as it fades slowly is no turn of the room as the other one changes', () => {
+      const down: Sent[] = [...fade(a, 11), c('DAPC', a, 100)].map((cmd, i) => [
+        2000 + 30 * i,
+        1,
+        cmd,
+      ]);
+      const limit: Sent[] = [
+        [2900, 2, c('DTR0', undefined, 199)],
+        [3000, 2, c('SET_MAX_LEVEL', a)],
+      ];
+      expect(count([...down, ...limit])).toBe(count(down));
+    });
   });
 });
 
