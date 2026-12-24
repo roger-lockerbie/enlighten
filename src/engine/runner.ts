@@ -36,7 +36,13 @@ export interface RunEnv {
 }
 
 export type RunResult =
-  | { readonly kind: 'done'; readonly lateMs: number; readonly endedAt: number }
+  | {
+      readonly kind: 'done';
+      readonly lateMs: number;
+      readonly endedAt: number;
+      /** What the governor changed in the rows, by row. Left out when it changed nothing. */
+      readonly notes?: ReadonlyMap<number, string>;
+    }
   | { readonly kind: 'stopped'; readonly lateMs: number }
   | {
       readonly kind: 'refused';
@@ -56,6 +62,13 @@ export async function runPlan(
   until = Infinity,
 ): Promise<RunResult> {
   let late = 0;
+  const notes = new Map<number, string>();
+  const done = (): RunResult => ({
+    kind: 'done',
+    lateMs: late,
+    endedAt: env.now(),
+    ...(notes.size === 0 ? {} : { notes }),
+  });
   for (let cycle = 0; ; cycle++) {
     // A repeating plan that is a whole pass or more behind skips the passes it missed.
     if (plan.periodMs !== undefined && plan.periodMs > 0)
@@ -63,7 +76,7 @@ export async function runPlan(
     const base = start + cycle * (plan.periodMs ?? 0);
     for (const [i, row] of plan.rows.entries()) {
       const due = base + row.atMs;
-      if (due >= until) return { kind: 'done', lateMs: late, endedAt: env.now() };
+      if (due >= until) return done();
       await env.until(due);
       if (env.stopped()) return { kind: 'stopped', lateMs: late };
       let began = env.now();
@@ -71,7 +84,10 @@ export async function runPlan(
       for (;;) {
         began = env.now();
         const r = await env.submitRow(row);
-        if (r.kind === 'done') break;
+        if (r.kind === 'done') {
+          if (r.note !== undefined && !notes.has(i)) notes.set(i, r.note);
+          break;
+        }
         if (env.stopped() || r.kind === 'dropped') return { kind: 'stopped', lateMs: late };
         const retryAt = r.kind === 'refused' ? r.retryAt : undefined;
         // A retry time that has passed still costs a moment, so the waits always add up.
@@ -88,7 +104,6 @@ export async function runPlan(
     const end = plan.periodMs === undefined ? base + plan.endMs : base + plan.periodMs;
     await env.until(Math.min(end, until));
     if (env.stopped()) return { kind: 'stopped', lateMs: late };
-    if (plan.periodMs === undefined || end >= until)
-      return { kind: 'done', lateMs: late, endedAt: env.now() };
+    if (plan.periodMs === undefined || end >= until) return done();
   }
 }

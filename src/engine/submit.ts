@@ -13,7 +13,8 @@ import type { SendResult, Source, Transaction } from '../safety/types.ts';
 export class StepError extends Error {}
 
 export function toSubmitted(r: TxResult): Submitted {
-  if (r.kind === 'done') return { kind: 'done', results: r.results };
+  if (r.kind === 'done')
+    return { kind: 'done', results: r.results, ...(r.note === undefined ? {} : { note: r.note }) };
   if (r.kind === 'refused')
     return {
       kind: 'refused',

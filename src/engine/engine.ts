@@ -201,6 +201,21 @@ export type Intent =
       readonly channels?: Channels;
     };
 
+/** How many of the governor's changes to a plan are told in full. */
+const TOLD = 3;
+
+/** What the governor changed in a plan's rows, in words: where each kind of change came first. */
+function changesText(plan: Plan, notes: ReadonlyMap<number, string> | undefined): string {
+  const first = new Map<string, number>();
+  for (const [i, note] of notes ?? []) if (!first.has(note)) first.set(note, i);
+  const told = [...first].slice(0, TOLD).flatMap(([note, i]) => {
+    const row = plan.rows[i];
+    return row === undefined ? [] : [` At ${timeText(row.atMs)}, A${String(row.address)}: ${note}`];
+  });
+  const more = first.size - told.length;
+  return `${told.join('')}${more > 0 ? ` ${String(more)} more like these.` : ''}`;
+}
+
 /** A white and colour mix sent to a driver that lights one or the other (ADR 0029). */
 const NEAR_SENT = `This ${NEAR_NOTE}`;
 /** Whites asked for below full, with no level, from a driver with one level for both. */
@@ -3155,9 +3170,16 @@ export class Engine {
       : planEffect(def.effect, drivers, this.ceiling);
   }
 
-  /** Run a plan on a copy of the simulated bench, and say where the governor would refuse it. */
-  private async dry(conn: Conn, plan: Plan, source: Source): Promise<string | undefined> {
-    if (this.dryTransport === undefined || conn !== this.simConn) return undefined;
+  /**
+   * Run a plan on a copy of the simulated bench. Says where the governor would refuse it, or what it
+   * would change.
+   */
+  private async dry(
+    conn: Conn,
+    plan: Plan,
+    source: Source,
+  ): Promise<{ readonly refused: string } | { readonly changes: string }> {
+    if (this.dryTransport === undefined || conn !== this.simConn) return { changes: '' };
     const stops = this.stops;
     // The check gives way to other work, a panic above all, whenever it has held the worker for
     // `CHECK_SLICE_MS` of real time, and in any case every `CHECK_SLICE_STEPS` steps. The real time
@@ -3193,11 +3215,11 @@ export class Engine {
     if (r.kind === 'refused') {
       const row = plan.rows[r.row];
       const at = row === undefined ? '' : ` at ${timeText(row.atMs)} for A${String(row.address)}`;
-      return `The governor would refuse the change${at}. ${r.reason}`;
+      return { refused: `The governor would refuse the change${at}. ${r.reason}` };
     }
-    if (r.kind === 'failed') return `The plan could not be checked: ${r.reason}`;
-    if (r.kind === 'stopped') return 'The check was stopped.';
-    return undefined;
+    if (r.kind === 'failed') return { refused: `The plan could not be checked: ${r.reason}` };
+    if (r.kind === 'stopped') return { refused: 'The check was stopped.' };
+    return { changes: changesText(plan, r.notes) };
   }
 
   /** Check a plan without running it (SPEC R4.2, ADR 0005). */
@@ -3214,18 +3236,17 @@ export class Engine {
       };
     if (this.checking) return no('A check is running. Wait for it to end.');
     this.checking = true;
-    let refused: string | undefined;
+    let r;
     try {
-      refused = await this.dry(conn, plan.value, source);
+      r = await this.dry(conn, plan.value, source);
     } finally {
       this.checking = false;
     }
-    return refused === undefined
-      ? {
-          ok: true,
-          text: 'Checked against the governor on a copy of the bench: nothing is refused.',
-        }
-      : no(refused);
+    if ('refused' in r) return no(r.refused);
+    return {
+      ok: true,
+      text: `Checked against the governor on a copy of the bench: nothing is refused.${r.changes}`,
+    };
   }
 
   /**
@@ -3254,13 +3275,13 @@ export class Engine {
   /** Check a plan that was made for a run, and start it. */
   private async start(conn: Conn, def: RunDef, plan: Plan, source: Source): Promise<Outcome> {
     this.checking = true;
-    let refused: string | undefined;
+    let r;
     try {
-      refused = await this.dry(conn, plan, source);
+      r = await this.dry(conn, plan, source);
     } finally {
       this.checking = false;
     }
-    if (refused !== undefined) return no(refused);
+    if ('refused' in r) return no(r.refused);
     if (this.active() !== conn) return no('The output target changed.');
     // Panic may have come while the check ran.
     if (this.isLatched()) return no('Panic is on. Resume first.');
@@ -3355,7 +3376,7 @@ export class Engine {
               kind,
               name,
               outcome: 'finished',
-              text: `Finished after ${timeText(took)}, ${timeText(Math.max(0, took - plan.endMs))} after its planned end. Every change was sent. The latest went out ${timeText(late)} after its time.${conn.tapeB.held ? ' Tape B was left alone.' : ''}${wall}`,
+              text: `Finished after ${timeText(took)}, ${timeText(Math.max(0, took - plan.endMs))} after its planned end. Every change was sent. The latest went out ${timeText(late)} after its time.${changesText(plan, r.notes)}${conn.tapeB.held ? ' Tape B was left alone.' : ''}${wall}`,
             }
           : r.kind === 'refused'
             ? { kind, name, outcome: 'refused', text: `Stopped at a refusal: ${r.reason}` }

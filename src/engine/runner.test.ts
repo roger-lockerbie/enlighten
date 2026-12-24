@@ -76,6 +76,15 @@ describe('the run loop', () => {
     ]);
   });
 
+  it('gives what the governor changed, once for each row', async () => {
+    const send = (r: PlanRow): Submitted => (r.arc === 1 ? DONE : { ...DONE, note: 'Lowered.' });
+    const once = await runPlan(env({ send }).e, plan([row(0, 1), row(1000, 2)], 2000), 0);
+    expect(once.kind === 'done' && once.notes).toEqual(new Map([[1, 'Lowered.']]));
+    const again = plan([row(0, 2), row(500, 1)], 1000, 1000);
+    const twice = await runPlan(env({ send }).e, again, 0, 3500);
+    expect(twice.kind === 'done' && twice.notes).toEqual(new Map([[0, 'Lowered.']]));
+  });
+
   it('sends a late row as soon as it wakes, and keeps later rows at their own times', async () => {
     // The wake-up for the row at 1000 comes 700 ms late, as in a hidden tab.
     const t = env({ late: (time) => (time === 1000 ? 700 : 0) });

@@ -10,7 +10,12 @@ import type { SendResult, Source, Transaction } from './types.ts';
 
 /** The scheduler's answer to a transaction, as much of it as these runners need. */
 export type Submitted =
-  | { readonly kind: 'done'; readonly results: readonly SendResult[] }
+  | {
+      readonly kind: 'done';
+      readonly results: readonly SendResult[];
+      /** What the governor changed in it, in words. */
+      readonly note?: string;
+    }
   | { readonly kind: 'refused'; readonly reason: string; readonly retryAt?: number }
   | { readonly kind: 'dropped' | 'fault'; readonly reason: string };
 

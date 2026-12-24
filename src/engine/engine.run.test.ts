@@ -97,6 +97,44 @@ describe('running a sequence', () => {
     expect(jobs(b)).toEqual([]);
   });
 
+  it('says what the governor changes in a plan, in the check and after the run', async () => {
+    const white = { kind: 'tc', mirek: 250 } as const;
+    const pink = { kind: 'rgbwaf', channels: [203, 8, 254, 255, 255, 255] } as const;
+    const off = 'Its new colour would be above the ceiling on the way, so it goes off at once.';
+    const b = await ready();
+    const def = run(
+      'Pink to dark',
+      step({ target: short(1), arc: 200, colour: white, durationMs: 1000 }),
+      step({ target: short(1), arc: 0, colour: pink, durationMs: 3000 }),
+    );
+    expect(await b.drive(b.engine.planCheck(def, 'ui'))).toEqual({
+      ok: true,
+      text: `Checked against the governor on a copy of the bench: nothing is refused. At 1 s, A1: ${off}`,
+    });
+    await b.drive(b.engine.runDesign(def, 'ui'));
+    await b.settle();
+    expect(level(b, 'B')).toBe(0);
+    expect(b.engine.snapshot().lastRun?.text).toContain(`after its time. At 1 s, A1: ${off}`);
+  });
+
+  it('tells the first three kinds of change in full, and counts the rest', async () => {
+    const b = await ready();
+    const pink = (blue: number) =>
+      ({ kind: 'rgbwaf', channels: [254, 254, blue, 255, 255, 255] }) as const;
+    const def = run(
+      'Bright',
+      ...[254, 200, 150, 100, 50, 0].map((blue) =>
+        step({ target: short(1), arc: 254, colour: pink(blue), durationMs: 2000 }),
+      ),
+    );
+    const r = await b.drive(b.engine.planCheck(def, 'ui'));
+    expect(r.ok).toBe(true);
+    const text = 'text' in r ? r.text : '';
+    expect(text).toMatch(/nothing is refused\. At 0 s, A1: /);
+    expect(text.match(/ A1: /g)).toHaveLength(3);
+    expect(text).toMatch(/ \d more like these\.$/);
+  });
+
   it('refuses a plan the flash limit would refuse, with its reason, and sends none of it', async () => {
     const b = await ready();
     const flashes = (n: number) =>
