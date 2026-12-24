@@ -1,11 +1,29 @@
 /**
  * The order in which changes were asked for, by the lights they reach. A change can wait: for its turn on
- * tape B's five outputs, or for the flash limit. This tells it whether something asked for later has
- * taken its place, so that a light a person switched off does not come on again by itself.
+ * tape B's five outputs, for the bus, or for the flash limit. This tells it whether something asked for
+ * later has taken its place, so that a light a person switched off does not come on again by itself.
  */
+import type { Source } from '../safety/types.ts';
 
 /** The lights a change reaches, by the address each goes by, or all of them. */
 export type Lights = readonly number[] | 'all';
+
+/** What a change sets. A newer colour does not take the place of a level, nor a level that of a colour. */
+export type Part = 'level' | 'colour';
+
+/** What a change does to the light. */
+export interface Reach {
+  readonly lights: Lights;
+  readonly sets: readonly Part[];
+  /** True when it only switches off. */
+  readonly off: boolean;
+}
+
+/** A change that was asked for, and its place in the order. */
+export interface Change extends Reach {
+  readonly place: number;
+  readonly source: Source;
+}
 
 /** The place in the order that a request keeps while it is tried again. */
 export interface Turn {
@@ -25,47 +43,71 @@ export function touches(lights: Lights, address: number): boolean {
   return lights === 'all' || lights.includes(address);
 }
 
+type Places = Map<number | 'all', number>;
+
 export class Asked {
   /** The place of the last thing asked for. */
   private last = 0;
-  private readonly changed = new Map<number | 'all', number>();
-  private readonly dark = new Map<number | 'all', number>();
+  private readonly changed: Record<Part, Places> = { level: new Map(), colour: new Map() };
+  private readonly dark: Places = new Map();
+  /** The last stop, and the last that ended scripts too. */
   private stopped = 0;
+  private halted = 0;
 
   /** The place of the last thing asked for: what comes after it was asked for later. */
   get place(): number {
     return this.last;
   }
 
-  /** Note a change to some lights, and whether it only switches them off. Gives its place. */
-  note(lights: Lights, off = false): number {
+  /** Note a change. Gives its place. */
+  note({ lights, sets, off }: Reach): number {
     const n = ++this.last;
     for (const x of lights === 'all' ? (['all'] as const) : lights) {
-      this.changed.set(x, n);
+      for (const part of sets) this.changed[part].set(x, n);
       if (off) this.dark.set(x, n);
     }
     return n;
   }
 
-  /** Note a stop. What waits is not sent after it. */
-  stop(): void {
+  /** Note a stop. What waits is not sent after it, but for a line of a script that goes on. */
+  stop(scripts = true): void {
     this.stopped = ++this.last;
+    if (scripts) this.halted = this.last;
   }
 
   /**
-   * What was asked for since `place` that ends a change to these lights, if anything. Switching off any
-   * of them does. A newer change does only when it reaches them all, or the others would go without.
+   * What took the place of a change on one light, if anything did. Switching it off does, except that a
+   * colour is kept for when the light is on. A newer change does, except that a script goes on over a
+   * control that a person moves meanwhile. Nothing takes the place of switching off.
    */
-  since(place: number, lights: Lights): Over | undefined {
-    const after = (m: ReadonlyMap<number | 'all', number>, x: number | 'all'): boolean =>
-      (m.get(x) ?? 0) > place || (m.get('all') ?? 0) > place;
-    const each = lights === 'all' ? (['all'] as const) : lights;
-    const off =
-      lights === 'all'
-        ? [...this.dark.values()].some((n) => n > place)
-        : lights.some((x) => after(this.dark, x));
-    if (off) return 'off';
-    if (this.stopped > place) return 'stopped';
-    return each.length > 0 && each.every((x) => after(this.changed, x)) ? 'newer' : undefined;
+  private one(c: Change, x: number | 'all'): Over | undefined {
+    const after = (m: Places): boolean =>
+      (m.get(x) ?? 0) > c.place || (m.get('all') ?? 0) > c.place;
+    if (c.off) return undefined;
+    if (c.sets.includes('level') && after(this.dark)) return 'off';
+    return c.source !== 'script' && c.sets.some((part) => after(this.changed[part]))
+      ? 'newer'
+      : undefined;
+  }
+
+  /** The lights, of some, that a change still stands for. */
+  left(c: Change, lights: readonly number[]): number[] {
+    return lights.filter((x) => this.one(c, x) === undefined);
+  }
+
+  /**
+   * What was asked for since that ends a change, if anything: a stop, or something newer for each of its
+   * lights. Where it is for all lights and they are not known, switching any of them off ends it.
+   */
+  since(c: Change): Over | undefined {
+    if (c.off) return undefined;
+    const each = c.lights === 'all' ? (['all'] as const) : c.lights;
+    const why = each.map((x) => this.one(c, x));
+    const none = why.length > 0 && !why.includes(undefined);
+    const dark = [...this.dark.values()].some((n) => n > c.place);
+    if (none && why.includes('off')) return 'off';
+    if (c.lights === 'all' && dark && c.sets.includes('level')) return 'off';
+    if ((c.source === 'script' ? this.halted : this.stopped) > c.place) return 'stopped';
+    return none ? 'newer' : undefined;
   }
 }

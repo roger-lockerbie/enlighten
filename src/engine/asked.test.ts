@@ -1,69 +1,137 @@
 /** U-engine: the order changes were asked for in, and what ends one that waits. */
 import { describe, expect, it } from 'vitest';
-import { Asked, touches } from './asked.ts';
+import type { Source } from '../safety/types.ts';
+import { Asked, touches, type Change, type Lights, type Part, type Reach } from './asked.ts';
+
+const BOTH: readonly Part[] = ['level', 'colour'];
+
+/** Ask for a change, and give it as it waits. */
+function ask(
+  a: Asked,
+  lights: Lights,
+  { sets = BOTH, off = false, source = 'ui' }: Partial<Reach & { source: Source }> = {},
+): Change {
+  const c = { lights, sets, off };
+  return { ...c, source, place: a.note(c) };
+}
+const off = (a: Asked, lights: Lights): Change => ask(a, lights, { sets: ['level'], off: true });
 
 describe('what was asked for since', () => {
   it('is nothing until a later change reaches the same light', () => {
     const a = new Asked();
-    const mine = a.note([1]);
-    expect(a.since(mine, [1])).toBeUndefined();
-    a.note([0]);
-    expect(a.since(mine, [1])).toBeUndefined();
-    a.note([1]);
-    expect(a.since(mine, [1])).toBe('newer');
-    expect(a.since(a.place, [1])).toBeUndefined();
+    const mine = ask(a, [1]);
+    expect(a.since(mine)).toBeUndefined();
+    ask(a, [0]);
+    expect(a.since(mine)).toBeUndefined();
+    const next = ask(a, [1]);
+    expect(a.since(mine)).toBe('newer');
+    expect(a.since(next)).toBeUndefined();
   });
 
   it('takes a change to all as one to each', () => {
     const a = new Asked();
-    const mine = a.note([1]);
-    a.note('all');
-    expect(a.since(mine, [1])).toBe('newer');
-    expect(a.since(mine, [7])).toBe('newer');
-    expect(a.since(mine, 'all')).toBe('newer');
+    const [one, all] = [ask(a, [1]), ask(a, 'all')];
+    expect(a.since(one)).toBe('newer');
+    expect(a.since(all)).toBeUndefined();
+    ask(a, 'all');
+    expect(a.since(all)).toBe('newer');
   });
 
   it('keeps a change to several lights until each has a newer one', () => {
     const a = new Asked();
-    const two = a.note([0, 1]);
-    a.note([0]);
-    expect(a.since(two, [0, 1])).toBeUndefined();
-    // Which lights there are is not known here, so one light is never all of them.
-    expect(a.since(two, 'all')).toBeUndefined();
-    a.note([1]);
-    expect(a.since(two, [0, 1])).toBe('newer');
+    const [two, all] = [ask(a, [0, 1]), ask(a, 'all')];
+    ask(a, [0]);
+    expect(a.since(all)).toBeUndefined();
+    const again = ask(a, [0, 1]);
+    ask(a, [0]);
+    expect(a.since(again)).toBeUndefined();
+    expect(a.left(again, [0, 1])).toEqual([1]);
+    ask(a, [1]);
+    expect(a.since(again)).toBe('newer');
+    expect(a.left(again, [0, 1])).toEqual([]);
+    // Which lights there are is not known here, so one light and another are never all of them.
+    expect(a.since(all)).toBeUndefined();
+    expect(a.left(two, [0, 1])).toEqual([]);
   });
 
-  it('gives a change up when any of its lights is switched off', () => {
+  it('leaves out a light that was switched off, and ends when each of them was', () => {
     const a = new Asked();
-    const two = a.note([0, 1]);
-    const all = a.note('all');
-    a.note([0], true);
-    expect(a.since(two, [0, 1])).toBe('off');
-    expect(a.since(all, 'all')).toBe('off');
-    expect(a.since(two, [1])).toBe('newer');
-    a.note('all', true);
-    expect(a.since(all, [1])).toBe('off');
+    const two = ask(a, [0, 1]);
+    off(a, [0]);
+    expect(a.since(two)).toBeUndefined();
+    expect(a.left(two, [0, 1])).toEqual([1]);
+    off(a, [1]);
+    expect(a.since(two)).toBe('off');
+    const three = ask(a, [0, 1]);
+    ask(a, [0]);
+    off(a, 'all');
+    expect(a.since(three)).toBe('off');
+  });
+
+  it('ends a change to lights that are not known when any light is switched off', () => {
+    const a = new Asked();
+    const all = ask(a, 'all');
+    off(a, [0]);
+    expect(a.since(all)).toBe('off');
+  });
+
+  it('takes a colour and a level as two things', () => {
+    const a = new Asked();
+    const level = ask(a, [1], { sets: ['level'] });
+    const colour = ask(a, [1], { sets: ['colour'] });
+    expect(a.since(level)).toBeUndefined();
+    ask(a, [1], { sets: ['level'] });
+    expect(a.since(level)).toBe('newer');
+    expect(a.since(colour)).toBeUndefined();
+    // A colour is kept for when the light is on.
+    off(a, [1]);
+    expect(a.since(level)).toBe('off');
+    expect(a.since(colour)).toBeUndefined();
+    ask(a, [1]);
+    expect(a.since(colour)).toBe('newer');
+  });
+
+  it('lets nothing take the place of switching off', () => {
+    const a = new Asked();
+    const dark = off(a, [0, 1]);
+    ask(a, [0, 1]);
+    off(a, 'all');
+    a.stop();
+    expect(a.since(dark)).toBeUndefined();
+    expect(a.left(dark, [0, 1])).toEqual([0, 1]);
   });
 
   it('gives everything up at a stop', () => {
     const a = new Asked();
-    const mine = a.note([1]);
-    a.note([1]);
+    const [mine, none] = [ask(a, [1]), ask(a, [])];
     a.stop();
-    expect(a.since(mine, [1])).toBe('stopped');
-    expect(a.since(mine, [])).toBe('stopped');
+    expect(a.since(mine)).toBe('stopped');
+    expect(a.since(none)).toBe('stopped');
     // Switched off says more than stopped.
-    a.note([1], true);
-    expect(a.since(mine, [1])).toBe('off');
-    expect(a.since(a.note([1]), [1])).toBeUndefined();
+    off(a, [1]);
+    expect(a.since(mine)).toBe('off');
+    expect(a.since(ask(a, [1]))).toBeUndefined();
+  });
+
+  it('ends a line of a script only for a light switched off, or a stop of everything', () => {
+    const a = new Asked();
+    const line = ask(a, [0, 1], { source: 'script' });
+    ask(a, 'all');
+    a.stop(false);
+    expect(a.since(line)).toBeUndefined();
+    off(a, [0]);
+    expect(a.left(line, [0, 1])).toEqual([1]);
+    a.stop();
+    expect(a.since(line)).toBe('stopped');
+    off(a, [1]);
+    expect(a.since(line)).toBe('off');
   });
 
   it('has nothing newer for a change that reaches no light', () => {
     const a = new Asked();
-    const none = a.note([]);
-    a.note('all');
-    expect(a.since(none, [])).toBeUndefined();
+    const none = ask(a, []);
+    ask(a, 'all');
+    expect(a.since(none)).toBeUndefined();
   });
 });
 

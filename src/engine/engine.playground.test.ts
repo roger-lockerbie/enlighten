@@ -517,7 +517,6 @@ describe('start and set-up', () => {
       dapcA: send('DAPC', 0, 150),
       maxA: send('RECALL_MIN_LEVEL', 0),
       queryA: send('QUERY_ACTUAL_LEVEL', 0),
-      offA: send('OFF', 0),
       applyB: engine.request({ kind: 'apply', address: 1, arc: 150 }, 'ui'),
     };
     const rebuild = engine.setBench(
@@ -535,10 +534,10 @@ describe('start and set-up', () => {
       expect(r.ok ? 0 : r.retryAt).toBeGreaterThan(start);
     }
     expect(await drive(queued.queryA)).toEqual({ ok: true, answers: [150] });
-    expect((await drive(queued.offA)).ok).toBe(true);
+    expect((await drive(send('OFF', 0))).ok).toBe(true);
     expect((await drive(queued.applyB)).ok).toBe(true);
     expect(await drive(rebuild)).toEqual({ ok: true });
-    expect(heard(from).slice(0, 4)).toEqual(['DAPC', 'QUERY_ACTUAL_LEVEL', 'OFF', 'DAPC']);
+    expect(heard(from).slice(0, 4)).toEqual(['DAPC', 'QUERY_ACTUAL_LEVEL', 'DAPC', 'OFF']);
     expect(sim.unit('B')?.gear.levelAt(clock.now())).toBe(150);
     // A takes a level again at once, while the scan that follows is still running.
     expect(engine.snapshot().jobs.map((j) => j.kind)).toEqual(['scan']);

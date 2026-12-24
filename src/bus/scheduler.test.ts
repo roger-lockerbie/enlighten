@@ -167,6 +167,28 @@ describe('scheduler queue', () => {
     expect(log.map((r) => r.frame.frame.a)).toEqual([0x01, 0xa3, 0xc3, 0xc5, 0xa3]);
     expect(scheduler.queued).toBe(0);
   });
+  it('passes over a transaction that is no longer wanted when its turn comes', async () => {
+    const { b, log, scheduler } = recordingBench();
+    const now: { over?: string } = {};
+    const asked: string[] = [];
+    const level = (value: number) => tx([{ id: 'DAPC', address: A, value }], 'ui', String(value));
+    const unless = (name: string) => () => {
+      asked.push(name);
+      return now.over;
+    };
+    const first = scheduler.submit(level(100), 'interactive', unless('first'));
+    const second = scheduler.submit(level(120), 'interactive', unless('second'));
+    const third = scheduler.submit(level(140));
+    // It is asked as each one starts, and not when it is queued.
+    expect(asked).toEqual(['first']);
+    now.over = 'Not wanted.';
+    expect((await b.drive(first)).kind).toBe('done');
+    expect(await b.drive(second)).toEqual({ kind: 'dropped', reason: 'Not wanted.', results: [] });
+    expect((await b.drive(third)).kind).toBe('done');
+    expect(asked).toEqual(['first', 'second']);
+    expect(log.map((r) => r.frame.frame.b)).toEqual([100, 140]);
+  });
+
   it('reports a refusal with its reason and sends nothing', async () => {
     const { log, run } = recordingBench();
     const r = await run(tx([{ id: 'IDENTIFY_DEVICE', address: A }]));

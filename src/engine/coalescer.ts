@@ -58,11 +58,10 @@ export class Coalescer<T> {
     return keys;
   }
 
-  /** Drop everything waiting: runners stop, a target changes, or panic. */
-  cancel(): void {
+  /** Drop everything, as when runners stop, a target changes, or at panic, and give the keys. */
+  cancel(): string[] {
     this.generation++;
-    for (const s of this.slots.values()) s.wake?.();
-    this.slots.clear();
+    return this.drop(() => true);
   }
 
   private async flush(key: string, slot: Slot<T>): Promise<void> {

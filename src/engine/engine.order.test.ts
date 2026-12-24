@@ -14,7 +14,7 @@ import { Simulator } from '../sim/simulator.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
 import { FakeHardware } from '../../tests/harness/hardware.ts';
 import type { Source } from '../safety/types.ts';
-import type { FadeSetting, Intent } from './engine.ts';
+import type { FadeSetting, Intent, RunDef } from './engine.ts';
 
 const off = (address: Address, light = false): Intent => ({
   kind: 'commands',
@@ -197,7 +197,11 @@ describe('OFF', () => {
               state: 'refused',
               text: 'Not sent. It was switched off since.',
             });
-          else expect(waits.r, name).toMatchObject({ ok: false });
+          else {
+            // A scene for all still goes to the lights that were left on.
+            const others = what === 'scene to all' && 'commands' in last && 'light' in last;
+            expect(waits.r, name).toMatchObject({ ok: others });
+          }
           b.engine.dispose();
         }
   });
@@ -405,4 +409,428 @@ describe('a line of the console that waits', () => {
     expect(other.text).not.toContain('A newer change');
     expect(other.lit.every((v) => v === 0)).toBe(false);
   });
+});
+
+/** Red on tape A in C5 is one light; tape B's five outputs are read as they are. */
+const tapes = (b: Bench) => [...b.lit('A'), ...b.lit('B')];
+const FADE = { kind: 'extended', value: 0x11 } as const;
+const slow = (i: number): Intent => white(i, { fade: FADE });
+
+describe('a colour that waits its turn on tape B', () => {
+  const colours: [string, Intent][] = [
+    ['a colour', { kind: 'rgbwaf', address: 1, channels: [0, 254, 0, 0, 0, 0] }],
+    ['a white', { kind: 'tc', address: 1, mirek: 160 }],
+    ['a look of a colour alone', { kind: 'apply', address: 1, channels: [0, 254, 0, 0, 0, 0] }],
+  ];
+  const offs = [off(short(1), true), off(broadcast), { kind: 'raw', a: 0xff, b: 0 }] as Intent[];
+
+  it.each(colours)('is kept and not shown when OFF comes: %s', async (_, colour) => {
+    for (const hasseb of [false, true])
+      for (const last of offs)
+        for (const gap of hasseb ? [5, 300] : [5, 20]) {
+          const b = await bench('5C', hasseb);
+          await b.ask(white(0));
+          await b.clock.advance(3000);
+          b.start(b.engine.request(slow(0), 'ui'));
+          b.start(b.engine.request(colour, 'ui'));
+          await b.clock.advance(gap);
+          b.start(b.engine.request(last, 'ui'));
+          await b.clock.advance(6000);
+          expect(b.lit('B'), `${String(hasseb)} ${String(gap)}`).toEqual(DARK);
+          b.engine.dispose();
+        }
+  });
+
+  it('shows when the light is on again', async () => {
+    const b = await bench('5C', true);
+    await b.ask(white(0));
+    await b.clock.advance(3000);
+    b.start(b.engine.request(slow(0), 'ui'));
+    b.start(b.engine.request({ kind: 'rgbwaf', address: 1, channels: [0, 254, 0, 0, 0, 0] }, 'ui'));
+    await b.clock.advance(100);
+    b.start(b.engine.request(off(short(1), true), 'ui'));
+    await b.clock.advance(4000);
+    await b.ask(on(1));
+    await b.clock.advance(4000);
+    expect(b.lit('B').map((v) => v > 0)).toEqual([false, true, false, false, false]);
+    b.engine.dispose();
+  });
+
+  it('does not undo a look asked for after the OFF', async () => {
+    for (const hasseb of [false, true]) {
+      const b = await bench('5C', hasseb);
+      await b.ask(white(0));
+      await b.clock.advance(3000);
+      b.start(b.engine.request(slow(0), 'ui'));
+      b.start(b.engine.request({ kind: 'tc', address: 1, mirek: 160 }, 'ui'));
+      b.start(b.engine.request(off(short(1), true), 'ui'));
+      b.start(b.engine.request(green, 'ui'));
+      await b.clock.advance(6000);
+      expect(b.lit('B')).toEqual(GREEN);
+      b.engine.dispose();
+    }
+  });
+});
+
+it('a row of a run that waited behind a look does not light tape B after OFF', async () => {
+  for (const type of ['C5', '5C'] as const)
+    for (const gap of [0, 60, 100]) {
+      const b = await bench(type, true);
+      await b.ask(white(0));
+      await b.clock.advance(3000);
+      const step = { target: short(1), colour: blue.colour };
+      const steps = [
+        { ...step, arc: 100, durationMs: 3000 },
+        { ...step, arc: 200, durationMs: 0 },
+      ];
+      const run: RunDef = { kind: 'sequence', sequence: { name: 'Two', steps } };
+      expect(await b.drive(b.engine.runDesign(run, 'ui'))).toEqual({ ok: true });
+      await b.clock.advance(2900);
+      b.start(b.engine.request(slow(1), 'ui'));
+      await b.clock.advance(150 + gap);
+      b.start(b.engine.request(off(short(1), true), 'ui'));
+      await b.clock.advance(8000);
+      expect(b.lit('B').map(Boolean), `${type} ${String(gap)}`).not.toContain(true);
+      expect(b.engine.snapshot().lastRun?.outcome).toBe('finished');
+      b.engine.dispose();
+    }
+});
+
+describe('a change to all lights', () => {
+  /** The ways to send one, at 170 for tape A. */
+  const wide: [string, (b: Bench) => Promise<unknown>][] = [
+    ['a scene', (b) => b.engine.sceneRecall(broadcast, 3, undefined, 'ui')],
+    ['a scene with a fade', (b) => b.engine.sceneRecall(broadcast, 3, FADE, 'ui')],
+    [
+      'a level',
+      (b) =>
+        b.engine.request(
+          {
+            kind: 'commands',
+            light: true,
+            commands: [{ id: 'DAPC', address: broadcast, value: 170 }],
+          },
+          'ui',
+        ),
+    ],
+    [
+      'a typed level',
+      (b) =>
+        b.engine.request(
+          { kind: 'commands', commands: [{ id: 'DAPC', address: broadcast, value: 170 }] },
+          'console',
+        ),
+    ],
+    ['a typed frame', (b) => b.engine.request({ kind: 'raw', a: 0xfe, b: 170 }, 'ui')],
+  ];
+  const ready = async (type: TapeBType, hasseb: boolean) => {
+    const b = await bench(type, hasseb);
+    await b.drive(
+      b.engine.sceneWrite(0, 3, { name: 'A', arc: 170, colour: { kind: 'none' } }, 'ui'),
+    );
+    await b.drive(b.engine.sceneWrite(1, 3, blue, 'ui'));
+    for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 90, mirek: 160 });
+    await b.clock.advance(3000);
+    return b;
+  };
+
+  it.each(wide)('leaves out a light that a newer change has reached: %s', async (_, go) => {
+    for (const type of ['C5', '5C'] as const)
+      for (const newer of [
+        { kind: 'apply', address: 0, arc: 60 },
+        { kind: 'level', address: 0, arc: 60 },
+      ] as Intent[])
+        for (const gap of [50, 800]) {
+          const b = await ready(type, true);
+          const name = `${type} ${newer.kind} ${String(gap)}`;
+          b.start(b.engine.request(slow(0), 'ui'));
+          await b.clock.advance(50);
+          const all = b.start(go(b));
+          await b.clock.advance(gap);
+          b.start(b.engine.request(newer, 'ui'));
+          await b.clock.advance(8000);
+          expect(all.r, name).toMatchObject({ ok: true });
+          expect(b.lit('A'), name).toEqual([60]);
+          // The other tape still takes it.
+          expect(
+            b.lit('B').some((v) => v > 160),
+            name,
+          ).toBe(true);
+          b.engine.dispose();
+        }
+  });
+
+  it.each(wide)(
+    'leaves out a light that was switched off, and the other takes it: %s',
+    async (_, go) => {
+      for (const type of ['C5', '5C'] as const)
+        for (const n of [0, 1])
+          for (const gap of [0, 800]) {
+            const b = await ready(type, true);
+            const name = `${type} A${String(n)} ${String(gap)}`;
+            b.start(b.engine.request(slow(0), 'ui'));
+            const all = b.start(go(b));
+            await b.clock.advance(gap);
+            b.start(b.engine.request(off(short(n), true), 'ui'));
+            await b.clock.advance(8000);
+            expect(all.r, name).toMatchObject({ ok: true });
+            expect(b.lit(n === 0 ? 'A' : 'B').map(Boolean), name).not.toContain(true);
+            expect(
+              b.lit(n === 0 ? 'B' : 'A').some((v) => v > 160),
+              name,
+            ).toBe(true);
+            b.engine.dispose();
+          }
+    },
+  );
+
+  it('is given up when each light has had a newer one', async () => {
+    const b = await ready('5C', true);
+    b.start(b.engine.request(slow(0), 'ui'));
+    const all = b.start(b.engine.sceneRecall(broadcast, 3, undefined, 'ui'));
+    b.start(b.engine.request({ kind: 'apply', address: 0, arc: 60 }, 'ui'));
+    b.start(b.engine.request(green, 'ui'));
+    await b.clock.advance(8000);
+    expect(all.r).toMatchObject({
+      ok: false,
+      reason: 'recall BC scene 3: A newer change took its place.',
+    });
+    expect(tapes(b)).toEqual([60, ...GREEN]);
+    b.engine.dispose();
+  });
+
+  it('still sets the level of a light whose colour alone is newer', async () => {
+    const b = await ready('5C', true);
+    b.start(b.engine.request(slow(0), 'ui'));
+    const level = b.start(wide[2]?.[1](b) ?? Promise.reject(new Error('none')));
+    b.start(b.engine.request({ kind: 'tc', address: 0, mirek: 300 }, 'ui'));
+    await b.clock.advance(8000);
+    expect(level.r).toMatchObject({ ok: true });
+    expect(b.lit('A')).toEqual([170]);
+    b.engine.dispose();
+  });
+
+  it('does not go over a newer look for one of them once the flash limit lets it go', async () => {
+    for (const type of ['C5', '5C'] as const) {
+      const b = await ready(type, false);
+      await held(b, 1);
+      const all = b.start(b.engine.sceneRecall(broadcast, 3, undefined, 'ui'));
+      await b.clock.advance(60);
+      expect(all.done).toBe(false);
+      b.start(b.engine.request({ kind: 'apply', address: 0, arc: 60 }, 'ui'));
+      await b.clock.advance(4000);
+      expect(all.r).toEqual({ ok: true });
+      expect(b.lit('A')).toEqual([60]);
+      expect(b.lit('B').some((v) => v > 160)).toBe(true);
+      b.engine.dispose();
+    }
+  });
+});
+
+describe('a slider value that waits', () => {
+  const newer: [string, (b: Bench) => Promise<unknown>][] = [
+    ['a look', (b) => b.engine.request({ kind: 'apply', address: 1, arc: 90 }, 'ui')],
+    ['a scene', (b) => b.engine.sceneRecall(short(1), 4, undefined, 'ui')],
+    ['a typed level', (b) => b.say('level 1 90')],
+  ];
+  const ready = async (type: TapeBType, hasseb: boolean) => {
+    const b = await bench(type, hasseb);
+    await b.drive(b.engine.sceneWrite(1, 4, { ...blue, arc: 90 }, 'ui'));
+    await b.ask({ kind: 'apply', address: 1, arc: 200, channels: [0, 0, 254, 0, 0, 0] });
+    await b.clock.advance(3000);
+    return b;
+  };
+  const level = (b: Bench) => Math.max(...b.lit('B'));
+
+  it.each(newer)('does not go over %s asked for after it', async (_, go) => {
+    for (const type of ['C5', '5C'] as const)
+      for (const hasseb of [false, true])
+        for (const gap of [0, 50, 150]) {
+          const b = await ready(type, hasseb);
+          // Up and down until the last value waits, or is on its way behind the one before.
+          for (let i = 0; i < 8; i++) {
+            b.start(
+              b.engine.request(
+                { kind: 'level', address: 1, arc: i % 2 === 0 ? 20 : 200, live: true },
+                'ui',
+              ),
+            );
+            await b.clock.advance(60);
+          }
+          await b.clock.advance(gap);
+          const last = b.start(go(b));
+          await b.clock.advance(6000);
+          const name = `${type} ${String(hasseb)} ${String(gap)}`;
+          // In C5 a look that is held is refused, and says so. The slider does not move the light then.
+          const refused = (last.r as { kind?: string } | undefined)?.kind === 'refused';
+          expect(refused && (type === '5C' || hasseb), name).toBe(false);
+          expect(level(b), name).toBe(refused ? 200 : 90);
+          expect(
+            b.engine.snapshot().feedback.map((f) => f.state),
+            name,
+          ).not.toContain('waiting');
+          b.engine.dispose();
+        }
+  });
+
+  it('stands when only the colour is newer', async () => {
+    const b = await ready('C5', true);
+    for (const arc of [40, 60, 80])
+      b.start(b.engine.request({ kind: 'level', address: 1, arc, live: true }, 'ui'));
+    b.start(b.engine.request({ kind: 'tc', address: 1, mirek: 300 }, 'ui'));
+    await b.clock.advance(4000);
+    expect(level(b)).toBe(80);
+    b.engine.dispose();
+  });
+});
+
+it('a scene with a fade of its own is not shown over a look asked for just after it', async () => {
+  for (const type of ['C5', '5C'] as const)
+    for (const hasseb of [false, true])
+      for (const gap of [5, 100, 400]) {
+        const b = await bench(type, hasseb);
+        await b.drive(b.engine.sceneWrite(1, 3, blue, 'ui'));
+        await b.ask(white(0));
+        await b.clock.advance(3000);
+        b.start(b.engine.sceneRecall(short(1), 3, FADE, 'ui'));
+        await b.clock.advance(gap);
+        b.start(b.engine.request(green, 'ui'));
+        await b.clock.advance(6000);
+        const green5 = b.lit('B');
+        expect(green5, `${type} ${String(hasseb)} ${String(gap)}`).toEqual(
+          type === '5C' ? GREEN : [200],
+        );
+        b.engine.dispose();
+      }
+});
+
+describe('what a control says', () => {
+  const state = (b: Bench) => b.engine.snapshot().feedback.find((f) => f.key === 'level:1');
+
+  it('is not that it waits, when OFF comes while its value is on its way', async () => {
+    for (const type of ['C5', '5C'] as const)
+      for (const gap of [2, 15, 40]) {
+        const b = await bench(type);
+        await held(b, 1);
+        // Two questions keep the bus busy, so the value is judged after the OFF is asked for.
+        for (let i = 0; i < 2; i++) b.start(b.engine.request({ kind: 'raw', a: 1, b: 0xa0 }, 'ui'));
+        b.start(b.engine.request({ kind: 'level', address: 1, arc: 200 }, 'ui'));
+        await b.clock.advance(gap);
+        b.start(b.engine.request(off(short(1), true), 'ui'));
+        await b.clock.advance(5000);
+        expect(state(b), `${type} ${String(gap)}`).toMatchObject({
+          state: 'refused',
+          text: 'Not sent. It was switched off since.',
+        });
+        expect(b.lit('B').map(Boolean)).not.toContain(true);
+        b.engine.dispose();
+      }
+  });
+
+  it('is that it was not sent, after a stop or a change of light type', async () => {
+    const ends: [string, (b: Bench) => unknown][] = [
+      [
+        'stop',
+        (b) => {
+          b.engine.stopRunners('test');
+        },
+      ],
+      ['panic', (b) => b.engine.panic()],
+      ['type', (b) => b.engine.setTapeB('C5', ['R', 'G', 'B', 'WW', 'CW'], 'ui')],
+    ];
+    for (const [name, end] of ends) {
+      const b = await bench('5C', name === 'type');
+      if (name === 'type') {
+        b.start(b.engine.request(slow(0), 'ui'));
+        b.start(b.engine.request(slow(1), 'ui'));
+        b.start(b.engine.request({ kind: 'level', address: 1, arc: 200 }, 'ui'));
+      } else {
+        await held(b, 1);
+        b.start(b.engine.request({ kind: 'level', address: 1, arc: 200 }, 'ui'));
+        await b.clock.advance(60);
+        expect(state(b)?.state, name).toBe('waiting');
+      }
+      void end(b);
+      await b.clock.advance(12_000);
+      expect(state(b)?.state, name).not.toBe('waiting');
+      b.engine.dispose();
+    }
+  });
+});
+
+describe('a stop', () => {
+  it('ends the looks that wait their turn, and not a line of a script when only a run is stopped', async () => {
+    const b = await bench('5C', true);
+    await b.ask(white(1));
+    await b.clock.advance(3000);
+    const looks = [0, 1, 2].map((i) => b.start(b.engine.request(slow(i), 'ui')));
+    const line = b.start(b.engine.runScript('One', 'level 1 60', { aliases: new Map() }));
+    await b.clock.advance(100);
+    b.engine.stopRun();
+    await b.clock.advance(8000);
+    expect(looks.slice(1).map((l) => l.r)).toEqual(
+      [1, 2].map(() => ({ ok: false, kind: 'dropped', reason: 'Stopped.' })),
+    );
+    expect(line.r).toEqual({ ok: true });
+    b.engine.dispose();
+  });
+
+  it('by Panic leaves nothing to light the tape when Resume comes soon', async () => {
+    for (const hasseb of [false, true])
+      for (const gap of [0, 50, 200, 330]) {
+        const b = await bench('5C', hasseb);
+        await b.ask(white(1));
+        await b.clock.advance(3000);
+        for (let i = 0; i < 3; i++) b.start(b.engine.request(slow(i), 'ui'));
+        b.start(b.engine.request({ kind: 'tc', address: 1, mirek: 200 }, 'ui'));
+        await b.clock.advance(100);
+        b.start(b.engine.panic());
+        await b.clock.advance(gap);
+        b.engine.resume('ui');
+        await b.clock.advance(8000);
+        expect(b.lit('B'), `${String(hasseb)} ${String(gap)}`).toEqual(DARK);
+        b.engine.dispose();
+      }
+  });
+});
+
+it('OFF does not wait for the looks queued before it on the same light', async () => {
+  for (const [type, n] of [
+    ['C5', 0],
+    ['C5', 1],
+    ['5C', 0],
+  ] as const) {
+    const b = await bench(type, true);
+    for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 180, mirek: 160 });
+    await b.clock.advance(3000);
+    const looks = [370, 160, 370, 160].map((mirek) =>
+      b.start(b.engine.request({ kind: 'apply', address: n, arc: 180, mirek, fade: FADE }, 'ui')),
+    );
+    await b.clock.advance(300);
+    const dark = b.start(b.engine.request(off(short(n), true), 'ui'));
+    await b.clock.advance(9000);
+    // One look is on the bus, and is finished: nine frames or fewer at 160 ms.
+    expect(dark.ms, `${type} A${String(n)}`).toBeLessThan(1800);
+    expect(looks.at(-1)?.r).toMatchObject({ ok: false, reason: 'It was switched off since.' });
+    expect(b.lit(n === 0 ? 'A' : 'B').map(Boolean)).not.toContain(true);
+    b.engine.dispose();
+  }
+});
+
+it('a look for tape A waits for the flash limit too while tape B is in 5C', async () => {
+  const b = await bench();
+  const look = (address: number, i: number): Intent => ({ ...white(i), address }) as Intent;
+  for (const a of [0, 1]) await b.ask(look(a, 1));
+  await b.clock.advance(3000);
+  const all = [];
+  for (let i = 0; i < 10; i++) {
+    for (const a of [1, 0]) all.push(b.start(b.engine.request(look(a, i), 'ui')));
+    await b.clock.advance(300);
+  }
+  await b.clock.advance(5000);
+  // One that gave way to a newer look for the same tape is not lost: that one shows.
+  for (const l of all)
+    if (l.r?.ok !== true) expect(l.r).toMatchObject({ reason: 'A newer change took its place.' });
+  expect(all.slice(-2).map((l) => l.r?.ok)).toEqual([true, true]);
+  b.engine.dispose();
 });

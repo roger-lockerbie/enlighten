@@ -68,6 +68,7 @@ export const PANIC_FRAMES: readonly TxFrame[] = framesForAll([
 interface Queued {
   readonly tx: Transaction;
   readonly resolve: (r: TxResult) => void;
+  readonly over: (() => string | undefined) | undefined;
 }
 
 /** A record of what went on the bus, for the bus monitor and the tests. */
@@ -157,13 +158,21 @@ export class Scheduler {
     return this.onWay;
   }
 
-  /** Queue a transaction. It is judged when it reaches the head of the queue. */
-  submit(tx: Transaction, priority: Priority = 'interactive'): Promise<TxResult> {
+  /**
+   * Queue a transaction. It is judged when it reaches the head of the queue. `over` is asked then too: it
+   * says why the transaction is no longer wanted, so that what is behind it does not wait for it.
+   */
+  submit(
+    tx: Transaction,
+    priority: Priority = 'interactive',
+    over?: () => string | undefined,
+  ): Promise<TxResult> {
     if (this.closed)
       return Promise.resolve({ kind: 'dropped', reason: CLOSED_REASON, results: [] });
     return new Promise((resolve) => {
-      if (priority === 'urgent') this.interactive.unshift({ tx, resolve });
-      else (priority === 'interactive' ? this.interactive : this.background).push({ tx, resolve });
+      const q = { tx, resolve, over };
+      if (priority === 'urgent') this.interactive.unshift(q);
+      else (priority === 'interactive' ? this.interactive : this.background).push(q);
       this.pump();
     });
   }
@@ -230,6 +239,11 @@ export class Scheduler {
   }
 
   private async run(q: Queued): Promise<void> {
+    const over = q.over?.();
+    if (over !== undefined) {
+      q.resolve({ kind: 'dropped', reason: over, results: [] });
+      return;
+    }
     const start = Math.max(this.clock.now(), this.freeAt);
     const verdict = this.judge(q.tx, start);
     if (verdict.kind === 'refuse') {
