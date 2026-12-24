@@ -564,16 +564,13 @@ export class FlashCount {
     through: ReadonlySet<string> = this.through,
     acted = from,
   ): Way {
-    // A light that had settled by then was not on its way any more, whatever took it there. The gear is
-    // asked for what it was doing then: it may have a newer command already.
-    const moving = (u: SimUnit): boolean => {
-      const { level, colour } = u.gear.fadesAt(from);
-      return Math.max(level.end, colour.end) > from;
-    };
+    const start = Math.min(to, Math.max(from, acted));
     const one = (us: readonly SimUnit[]): Way => {
-      const goesOn = us.length === 1 && us.some((u) => through.has(this.lightOf(u)) && moving(u));
-      const start = goesOn && room ? Math.min(to, Math.max(from, acted)) : from;
-      return crossing(us, start, to, goesOn);
+      // A light that has settled by then is not on its way any more, whatever took it there.
+      const goesOn =
+        us.length === 1 &&
+        us.some((u) => through.has(this.lightOf(u)) && u.gear.settlesAt() > from);
+      return crossing(us, goesOn && room ? start : from, to, goesOn);
     };
     if (!room) return one(units);
     const lights = new Map<string, SimUnit[]>();
@@ -603,7 +600,7 @@ export class FlashCount {
     const red = all('red');
     return {
       lum: all('lum'),
-      red: red.length === 0 ? red : withEdges([read(from), ...red], read).slice(1),
+      red: red.length === 0 ? red : withEdges([read(start), ...red], read).slice(1),
     };
   }
 

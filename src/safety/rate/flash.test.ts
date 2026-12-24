@@ -1425,6 +1425,30 @@ describe('commands at the times a bus sends them', () => {
       ];
       expect(count([...down, ...limit])).toBe(count(down));
     });
+
+    it('as it fades slowly is no red turn of the room as the other one turns red and gets brighter', () => {
+      const down: Sent[] = [...fade(a, 10), c('DAPC', a, 100)].map((cmd, i) => [
+        2000 + 30 * i,
+        1,
+        cmd,
+      ]);
+      const limit: Sent[] = [
+        [2900, 2, c('DTR0', undefined, 199)],
+        [3000, 2, c('SET_MAX_LEVEL', a)],
+      ];
+      const looks: Sent[] = [0, 1, 2, 3].flatMap((i) =>
+        upTo(4000 + 400 * i, 10 + i, [
+          ...(i % 2 === 0 ? mix(254, 0, 0) : mix(0, 0, 254)),
+          c('DAPC', b, i % 2 === 0 ? 215 : 100),
+        ]),
+      );
+      const lit = [...mix(0, 0, 254), c('DAPC', b, 100), c('DAPC', a, 120)];
+      const red = (before: readonly Sent[]) =>
+        turnsOf(Simulator.bench(), lit, [...before, ...looks]).get('room red');
+      // On and off, twice.
+      expect(red(down)).toBe(4);
+      expect(red([...down, ...limit])).toBe(4);
+    });
   });
 });
 
