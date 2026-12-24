@@ -42,6 +42,8 @@ Every frame waits for the hasseb's report today, which holds the bench to about 
 
 This does not change the app yet. If the result is good, the app is changed to send this way, and a short session compares the two.
 
+The file also says how long the frames that waited took. The flash limit was built on reports that come 121 to 173 ms after the write. If many come later than about 175 ms, it can hold a scene on tape B in 5C that makes no flash (S12b-T12), and that has to be looked at.
+
 ## Part 2: C5 (40 minutes)
 
 **2a. Start.**
