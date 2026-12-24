@@ -1206,7 +1206,9 @@ export class Governor {
       [...this.info].filter(([n, i]) => i.empty !== true && !sure(n)).map(([n]) => unit(n)),
     );
     const unsure: Unsure[] = members
-      .filter((n) => !sure(n) && this.info.get(n)?.empty !== true)
+      // An address a scan heard nothing at may have gear again, once its supply is back. A command that
+      // names it counts: nothing else would show that it flashes.
+      .filter((n) => !sure(n) && (a.kind === 'short' || this.info.get(n)?.empty !== true))
       .map((n) => ({ id: unit(n), light: name(five.includes(n) ? (five[0] ?? n) : n) }));
     // Gear the scan did not find can hear a group or a broadcast too (SPEC S3.6).
     if (

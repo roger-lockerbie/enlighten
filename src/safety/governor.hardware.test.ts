@@ -1073,6 +1073,22 @@ describe('the flash limit on hardware (ADR 0028)', () => {
     expect(turnsIn(g, 'A0').filter((t) => t >= 12_000)).toEqual([12_031]);
   });
 
+  it('counts commands that name an address a scan heard nothing at', () => {
+    const g = hw();
+    heard(g, 0);
+    // Its supply was off for the scan, and is on again.
+    tell(g, c('QUERY_CONTROL_GEAR_PRESENT', B), NONE, 200);
+    g.markEmpty(1);
+    expect(g.addressInfo(1)?.empty).toBe(true);
+    for (let k = 0; k < 6; k++)
+      tell(g, c('DAPC', B, k % 2 === 0 ? 220 : 1), undefined, 9000 + 100 * k, k);
+    expect(turnsIn(g, 'A1')).toHaveLength(6);
+    expect(turnsIn(g, 'room')).toHaveLength(6);
+    // A broadcast does not count what is most likely not there.
+    tell(g, c('DAPC', broadcast, 1), undefined, 9700, 9);
+    expect(turnsIn(g, 'A1')).toHaveLength(6);
+  });
+
   it('takes all five outputs as not known while one of them is', () => {
     const five = (fault: boolean) => {
       const g = hw();
@@ -1243,7 +1259,7 @@ describe('the flash limit on hardware (ADR 0028)', () => {
     expect(reason(seventh(fresh, [c('DAPC', unaddressed, 100)]))).toBe(unfound);
   });
 
-  it('counts nothing for an address a scan found empty, and one lost reply does not make it so', () => {
+  it('does not count an address a scan found empty in a broadcast, and one lost reply does not make it so', () => {
     const g = hw();
     expect(scanInto(g, 0, { level: 100, groups: 1 }).ok).toBe(true);
     heard(g, 1);
@@ -1251,8 +1267,9 @@ describe('the flash limit on hardware (ADR 0028)', () => {
     g.markInventoryFresh(false);
     expect(reason(seventh(g, [c('DAPC', broadcast, 100)]))).toBe(FLASHES('A1'));
     g.markEmpty(1);
-    expect(seventh(g, [c('DAPC', B, 100)], 20_000).kind).toBe('allow');
-    expect(seventh(g, [c('DAPC', broadcast, 100)], 30_000).kind).toBe('allow');
+    expect(seventh(g, [c('DAPC', broadcast, 100)], 20_000).kind).toBe('allow');
+    // Named, it counts: its supply may be back since the scan.
+    expect(reason(seventh(g, [c('DAPC', B, 100)], 30_000))).toBe(FLASHES('A1'));
   });
 
   it('follows the groups the app writes, with no scan between', () => {
