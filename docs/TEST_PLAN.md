@@ -355,6 +355,7 @@ Run from `docs/BENCH_SESSION_3.md`, which has the steps in order, what to look f
 - [ ] The ten effects and the colour sequences in each light type: how smooth each is, whether it keeps up, and whether the colour drifts on the way.
 - [ ] The level slider and the colour field on the Playground in each light type: whether the tape follows, lags or steps.
 - [ ] PWM at 2 kHz (F2) and at 16 kHz (FA) in each light type: slow fades, pastels, the lowest levels, and shimmer on a phone camera.
+- [ ] What a light comes back to after OFF cut its fade short (S12b-F6): from 100, a 4 s fade to 200, OFF half way, then GO TO LAST ACTIVE LEVEL and QUERY ACTUAL LEVEL. The simulator takes it as 200, with no source.
 - [ ] Faster sending: `tools/pace_bench.py`, for how many frames a second the hasseb carries when none waits for a report, and how many are lost.
 
 What follows from the answers:

@@ -546,12 +546,13 @@ Branch `stage-12b-light-type`, on Opus, planned in plan mode and approved by the
 
 **The pictures of the pages** (`pnpm e2e:visual`, by hand) are from Stage 7, so the test fails at the first page. The pages were looked at in fresh pictures and are as intended, but for one small thing: the kelvin boxes cut off the last digit of 2500. New pictures are to be saved on the owner's machine.
 
-**The reviews** and the tests they asked for made 32 findings, and two checks of the fixes made 22 more. A longer run of the flash limit's properties made five (S12b-P2 to S12b-P6). A fourth check failed the fix for one of them, and with the tracing after it made seven more (S12b-C1 to S12b-C7). A fifth check passed the fixes and made five more (S12b-E1 to S12b-E5). A sixth failed one answer to those, a rescan by itself in Hardware, which is out again (S12b-F1 to S12b-F6). They are all in `docs/SECURITY_FINDINGS.md`. Two small ones are accepted (S12b-R6 and S12b-R16) and eleven are open. The rest are fixed. The open ones:
+**The reviews** and the tests they asked for made 32 findings, and two checks of the fixes made 22 more. A longer run of the flash limit's properties made five (S12b-P2 to S12b-P6). A fourth check failed the fix for one of them, and with the tracing after it made seven more (S12b-C1 to S12b-C7). A fifth check passed the fixes and made five more (S12b-E1 to S12b-E5). A sixth failed one answer to those, a rescan by itself in Hardware, which is out again (S12b-F1 to S12b-F6). A seventh passed that and made six (S12b-G1 to S12b-G6). They are all in `docs/SECURITY_FINDINGS.md`. Two small ones are accepted (S12b-R6 and S12b-R16), S12b-G1 is part of what the owner gave up in ADR 0028, and eleven are open. The rest are fixed. The open ones:
 
 - S12b-1, a flash inside one colour change in 5C. It waits for the owner's decision and has to be settled before faster sending is built.
 - S12b-P5, flashes missed through the hasseb while one light fades and another steps: up to five and a half a second in the simulator. For the owner. S12b-P6 is a rarer way past three. S12b-P4 with S12b-E1 lasts from a lost frame to the next scan. Both are for the owner too.
 - S12b-C6, fast steps up held for about a second straight after "On". Before faster sending.
-- S12b-F2 and S12b-F3, the rescan in Both. It can cut levels and spoil commissioning. Older than this stage, and Hardware has no such rescan.
+- S12b-G5, a level taken before CONTINUOUS UP has ended, by hand in the console only.
+- S12b-G6, raw commands sent fast to an address where nothing answers can hold the real lights. For the owner.
 - S12b-F6, what a light comes back to when OFF cut its fade short. For the bench.
 - S12b-A11, a long fade from bright white to a colour refused in C5, which is older than this stage.
 - S12b-D10, two laws of colour in 5C that the bench has to show.

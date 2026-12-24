@@ -35,6 +35,9 @@ Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer sl
 - After "On" the app asks a light on Hardware for its level, once its fade is over. Before, dimming two tapes together could be held until a level was set.
 - The flash limit counts commands to an address that did not answer a scan, as its supply may be back.
 - The safety profile asks again for a reply that was lost, up to three times.
+- A level sent while the drivers are being scanned is no longer cut to about 5% on a colour driver.
+- A colour driver no longer loses its stored colours when the safety profile is written after a scan that was stopped, or during one.
+- A list of device types asked for by hand is no longer ended by the app's own background question.
 
 ## Stage 12, not yet released
 

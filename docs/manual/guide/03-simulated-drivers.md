@@ -32,6 +32,8 @@ query 0
 
 "Scan again" (1) reads everything afresh. Use it after anything that changes addresses, or after another tool has written to the drivers. The app follows the groups it sets itself.
 
+On the real tapes, leave the lights alone until it is done. A driver that is moved while it is read counts as not read, so choose "Scan again" once more.
+
 ## Add a driver that does not exist
 
 A design often has more tapes than the bench. The simulator can carry up to four more.
