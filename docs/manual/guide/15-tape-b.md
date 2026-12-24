@@ -146,7 +146,7 @@ The app cannot change the real driver's light type. DALI has no command for it, 
 
 It looks when it connects, when you choose "Scan again", when you change the setting, and when you choose "Check again". This takes 2 to 4 seconds. It changes no setting in the driver. If the two differ and tape B is lit, it is switched off.
 
-A check that loses a reply, or that Panic stops, has no answer, and tape B stays left alone. Choose "Check again". After a panic, Resume does that for you.
+A check that loses a reply, or that Panic stops, has no answer, and tape B stays left alone. A scan that is stopped does the same. Choose "Check again". After a panic, Resume does that for you.
 
 When the two differ, a banner says "Tape B is left alone", and Devices says what was found and what to press. You can change the driver to match the app, or set the app to what the driver is in.
 
