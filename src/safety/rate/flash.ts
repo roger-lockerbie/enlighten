@@ -24,6 +24,11 @@ export const TURN_RATIO = 0.1;
 export const RED_SHARE = 0.8;
 
 export const ROOM = 'room';
+/**
+ * The room again, with gear whose light is not known taken to give what the model says. A light that
+ * fades while others step makes a flash of each step, and only a sum with that light in it shows them.
+ */
+export const ROOM_AS_MODELLED = 'room as modelled';
 
 /** What a light gives, as sums over its outputs, so that lights add up to the room. */
 export interface Glow {
@@ -190,6 +195,7 @@ export class Track {
 
 /** Gear whose light is not known, and the light it is part of. */
 export interface Unsure {
+  /** What its unit is called once its light is known. */
   readonly id: string;
   readonly light: string;
 }
@@ -198,7 +204,10 @@ export interface Unsure {
 export interface Reached {
   readonly units: readonly SimUnit[];
   readonly unsure: readonly Unsure[];
-  /** All the gear whose light is not known, reached or not. The room is added up without it. */
+  /**
+   * All the gear whose light is not known, reached or not. The room is added up twice then: without it,
+   * so a light taken to be on, and not on, cannot hide what the others do, and with it as modelled.
+   */
   readonly hidden?: ReadonlySet<string>;
 }
 
@@ -248,8 +257,9 @@ export class FlashCount {
    */
   note(sim: Simulator, cmd: Command, at: number, tx: number | undefined, r: Reached): void {
     const same = tx !== undefined && tx === this.tx;
+    const gear = [...r.units.map((u) => u.id), ...r.unsure.map((x) => x.id)];
     if (LOADS_TEMPORARY.has(cmd.id)) {
-      for (const u of r.units) this.waiting.add(u.id);
+      for (const x of gear) this.waiting.add(x);
       return;
     }
     if (!LIGHT_CHANGING.has(cmd.id) || (r.units.length === 0 && r.unsure.length === 0)) return;
@@ -258,10 +268,10 @@ export class FlashCount {
       : cmd.id === 'GO_TO_SCENE' || cmd.id === 'RESET'
         ? ['colour', 'level']
         : ['level'];
-    const keys = [...r.units.map((u) => u.id), ...r.unsure.map((x) => x.id)].flatMap((x) =>
+    const keys = gear.flatMap((x) =>
       [...parts, ...(this.waiting.has(x) ? ['colour'] : [])].map((p) => `${x} ${p}`),
     );
-    for (const u of r.units) this.waiting.delete(u.id);
+    for (const x of gear) this.waiting.delete(x);
     if (!same || keys.some((k) => this.touched.has(k))) {
       this.touched.clear();
       this.tx = tx;
@@ -275,24 +285,25 @@ export class FlashCount {
     const isUnsure = (scope: string): boolean =>
       scope === ROOM ? unsure.size > 0 : unsure.has(scope);
     const hidden = r.hidden ?? NONE;
-    for (const scope of new Set([...lights, ...unsure, ROOM])) {
-      // The room is added up without gear whose light is not known. A light taken to be on, and not on,
-      // would hide what the others do.
+    const rooms = r.hidden === undefined ? [ROOM] : [ROOM, ROOM_AS_MODELLED];
+    for (const scope of new Set([...lights, ...unsure, ...rooms])) {
+      const modelled = scope === ROOM_AS_MODELLED;
+      const room = scope === ROOM || modelled;
       const partsOf = (out: ReadonlySet<string>): readonly SimUnit[] =>
-        sim.all.filter((u) => (scope === ROOM ? !out.has(u.id) : this.lightOf(u) === scope));
+        sim.all.filter((u) => (room ? modelled || !out.has(u.id) : this.lightOf(u) === scope));
       const sumOf = (us: readonly SimUnit[], t?: number): Glow =>
         us.reduce<Glow>((g, u) => add(g, glowOf(u, t)), DARK);
       const units = partsOf(hidden);
       const sum = (t?: number): Glow => sumOf(units, t);
       let track = this.tracks.get(scope);
-      const made = units.map((u) => `${u.id} ${String(hidden.has(u.id))}`).join();
+      const made = units.map((u) => `${u.id} ${String(!modelled && hidden.has(u.id))}`).join();
       const other = track !== undefined && this.madeOf.get(scope) !== made;
       this.madeOf.set(scope, made);
       if (!this.begun.has(scope)) {
         this.begun.add(scope);
         const before = sum(at - JUST_BEFORE_MS);
         if (track === undefined) {
-          track = new Track(before, scope === ROOM);
+          track = new Track(before, room);
           this.tracks.set(scope, track);
         }
         track.begin(

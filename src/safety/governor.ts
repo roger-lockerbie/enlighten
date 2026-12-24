@@ -20,7 +20,14 @@ import { driverOf, type Simulator, type SimUnit } from '../sim/simulator.ts';
 import { Da5l, RESET_DEAF_MS } from '../sim/gear.ts';
 import { da5l, OUTPUT_INDEXES, type Da5lProfile, type OutputOrder } from '../sim/profile.ts';
 import { maxArcForMix, measure, mixSum, WORST_FACTS, type ColourFacts, type Side } from './mix.ts';
-import { breach, FlashCount, type Reached, type Unsure } from './rate/flash.ts';
+import {
+  breach,
+  FlashCount,
+  ROOM,
+  ROOM_AS_MODELLED,
+  type Reached,
+  type Unsure,
+} from './rate/flash.ts';
 import {
   LIGHT_CHANGING,
   LOADS_TEMPORARY,
@@ -45,12 +52,15 @@ import {
 /** Level commands after which the gear's last active level is what the shadow says. */
 const SETS_LAST_ACTIVE: ReadonlySet<string> = new Set([
   'DAPC',
+  'RECALL_MAX_LEVEL',
+  'RECALL_MIN_LEVEL',
+]);
+/** The same, from a level that is known. All but ON AND STEP UP do nothing to a light that is off. */
+const MOVES_LAST_ACTIVE: ReadonlySet<string> = new Set([
   'UP',
   'DOWN',
   'STEP_UP',
   'STEP_DOWN',
-  'RECALL_MAX_LEVEL',
-  'RECALL_MIN_LEVEL',
   'ON_AND_STEP_UP',
   'CONTINUOUS_UP',
   'CONTINUOUS_DOWN',
@@ -1190,15 +1200,14 @@ export class Governor {
     const sure = (n: number | null): boolean =>
       known(n) && !(doubt && n !== null && five.includes(n));
     const name = (n: number): string => `A${String(n)}`;
-    // Named as its unit in the shadow is.
+    // Named as its unit in the shadow is, so it is the same gear to the limit when it becomes known.
+    const unit = (n: number): string => `hw${String(n)}`;
     const hidden = new Set(
-      [...this.info]
-        .filter(([n, i]) => i.empty !== true && !sure(n))
-        .map(([n]) => `hw${String(n)}`),
+      [...this.info].filter(([n, i]) => i.empty !== true && !sure(n)).map(([n]) => unit(n)),
     );
     const unsure: Unsure[] = members
       .filter((n) => !sure(n) && this.info.get(n)?.empty !== true)
-      .map((n) => ({ id: name(n), light: name(five.includes(n) ? (five[0] ?? n) : n) }));
+      .map((n) => ({ id: unit(n), light: name(five.includes(n) ? (five[0] ?? n) : n) }));
     // Gear the scan did not find can hear a group or a broadcast too (SPEC S3.6).
     if (
       a.kind === 'unaddressed' ||
@@ -1261,7 +1270,7 @@ export class Governor {
     }
     if (worst === undefined) return undefined;
     return {
-      reason: `Flash limit: more than three ${worst.what === 'red' ? 'red ' : ''}flashes a second (${worst.scope}).`,
+      reason: `Flash limit: more than three ${worst.what === 'red' ? 'red ' : ''}flashes a second (${worst.scope === ROOM_AS_MODELLED ? ROOM : worst.scope}).`,
       ...(Number.isFinite(wait) ? { retryAt: Math.ceil(now + wait + 1) } : {}),
     };
   }
@@ -1346,8 +1355,9 @@ export class Governor {
         }
       }
       const setsLast =
-        SETS_LAST_ACTIVE.has(cmd.id) &&
-        !(cmd.id === 'DAPC' && (cmd.value === 0 || cmd.value === 255));
+        (SETS_LAST_ACTIVE.has(cmd.id) &&
+          !(cmd.id === 'DAPC' && (cmd.value === 0 || cmd.value === 255))) ||
+        (MOVES_LAST_ACTIVE.has(cmd.id) && (this.heading(n) ?? 0) > 0);
       if (setsLast && !fault) i.lastActiveKnown = true;
       if (this.target === 'hardware' && !fault)
         followColour(this.shadow.byShortAddress(n)?.gear, i, cmd);
@@ -1455,6 +1465,8 @@ export class Governor {
         break;
       case 'QUERY_MAX_LEVEL':
         i.maxLevel = v;
+        // Its buttons may have been used since its profile was written, which puts MAX LEVEL to 254.
+        if (v !== undefined && v > this.ceiling) i.verified = false;
         break;
       case 'DT6_QUERY_DIMMING_CURVE':
         i.linearCurve = v === undefined ? undefined : v !== 0;
@@ -1523,8 +1535,10 @@ export class Governor {
         // correction from the hardware is Both mode's job (Stage 4).
         if (v !== undefined && v !== 255) {
           i.level = v;
-          if (i.modelled && !i.levelKnown) {
-            this.shadow.byShortAddress(n)?.gear.applyFacts({ level: v }, this.lastAt);
+          const u = this.shadow.byShortAddress(n);
+          // Part way through a fade it is not the level the gear is heading for.
+          if (i.modelled && !i.levelKnown && (u?.gear.settlesAt() ?? 0) <= this.lastAt) {
+            u?.gear.applyFacts({ level: v }, this.lastAt);
             i.levelKnown = true;
           }
         }

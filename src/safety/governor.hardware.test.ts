@@ -171,22 +171,22 @@ describe('what observe remembers', () => {
     ]);
   });
   it('the last active level is known after a level command that sets it', () => {
-    for (const id of [
-      'UP',
-      'DOWN',
-      'STEP_UP',
-      'STEP_DOWN',
-      'RECALL_MAX_LEVEL',
-      'RECALL_MIN_LEVEL',
-      'ON_AND_STEP_UP',
-      'CONTINUOUS_UP',
-      'CONTINUOUS_DOWN',
-    ]) {
+    const after = (id: string, level: number, first: readonly Command[] = []) => {
       const g = hw();
-      scanInto(g, 0);
+      expect(scanInto(g, 0, { level }).ok).toBe(true);
       expect(g.addressInfo(0)?.lastActiveKnown).toBe(false);
+      for (const cmd of first) tell(g, cmd);
       tell(g, c(id, A));
-      expect([id, g.addressInfo(0)?.lastActiveKnown]).toEqual([id, true]);
+      return [id, g.addressInfo(0)?.lastActiveKnown];
+    };
+    for (const id of ['RECALL_MAX_LEVEL', 'RECALL_MIN_LEVEL', 'ON_AND_STEP_UP'])
+      for (const level of [0, 100]) expect(after(id, level)).toEqual([id, true]);
+    // These do nothing to a light that is off, so they leave the last level as it was.
+    for (const id of ['UP', 'DOWN', 'STEP_UP', 'STEP_DOWN', 'CONTINUOUS_UP', 'CONTINUOUS_DOWN']) {
+      expect(after(id, 100)).toEqual([id, true]);
+      expect(after(id, 0)).toEqual([id, false]);
+      // A step from a level that is not known ends at another one.
+      expect(after(id, 0, [c('GO_TO_LAST_ACTIVE_LEVEL', A)])).toEqual([id, false]);
     }
     const g = hw();
     scanInto(g, 0);
@@ -211,6 +211,32 @@ describe('what observe remembers', () => {
     tell(s, c('QUERY_CONTROL_GEAR_PRESENT', A), reply(255));
     tell(s, c('GO_TO_LAST_ACTIVE_LEVEL', A));
     expect(s.addressInfo(0)?.levelKnown).toBe(true);
+  });
+  it('a level read part way through a fade is not taken as where the light is going', () => {
+    const g = hw();
+    expect(scanInto(g, 0, { level: 0, fade: 0x47 }).ok).toBe(true);
+    tell(g, c('GO_TO_LAST_ACTIVE_LEVEL', A), undefined, 5000);
+    tell(g, c('QUERY_ACTUAL_LEVEL', A), reply(100), 5500);
+    expect(g.heading(0)).toBeUndefined();
+    // The fade takes 2 s.
+    tell(g, c('QUERY_ACTUAL_LEVEL', A), reply(120), 7500);
+    expect(g.heading(0)).toBe(120);
+  });
+  it('gear whose MAX LEVEL reads above the ceiling is not verified any more', () => {
+    const g = hw();
+    expect(scanInto(g, 0).ok).toBe(true);
+    expect(verify(g).ok).toBe(true);
+    // At the ceiling, and with no answer, it stays as it was.
+    tell(g, c('QUERY_MAX_LEVEL', A), reply(220));
+    tell(g, c('QUERY_MAX_LEVEL', A), NONE);
+    expect(g.addressInfo(0)?.verified).toBe(true);
+    // A reset at its buttons puts MAX LEVEL back to 254.
+    tell(g, c('QUERY_MAX_LEVEL', A), reply(254));
+    expect(g.addressInfo(0)?.verified).toBe(false);
+    expect(g.judge(tx([c('RECALL_MAX_LEVEL', A)]), 60_000)).toMatchObject({
+      kind: 'refuse',
+      reason: 'RECALL MAX LEVEL: Address 0 is not verified.',
+    });
   });
   it('a level is known after DAPC or OFF, but not after DAPC 255 or a fault', () => {
     const g = hw();
@@ -992,6 +1018,59 @@ describe('the flash limit on hardware (ADR 0028)', () => {
     // Beside a light at full, a dim one coming and going is under 10% of the room.
     expect(turns(false)).toEqual([]);
     expect(turns(true)).toEqual([10_000, 10_100, 10_200, 10_300]);
+  });
+
+  it('adds it up again as modelled, so a light not known cannot make flashes that are not seen', () => {
+    // A1 fades up over 0.7 s, and A0 goes down in steps. Each step is a fall of the room, and the fade
+    // brings the light back before the next.
+    const during = (fault: boolean) => {
+      const g = hw();
+      for (const n of [0, 1])
+        expect(scanInto(g, n, { level: n === 0 ? 215 : 0, fade: n === 0 ? 0x07 : 0x17 }).ok).toBe(
+          true,
+        );
+      g.markInventoryFresh(false);
+      if (fault) tell(g, c('QUERY_STATUS', B), FAULT, 9000);
+      tell(g, c('DAPC', B, 215), undefined, 10_000, 1);
+      for (const [k, v] of [205, 195, 185, 175].entries())
+        tell(g, c('DAPC', A, v), undefined, 10_120 + 120 * k, 10 + k);
+      return g;
+    };
+    const known = during(false);
+    const not = during(true);
+    // Added up without A1, the room only gets darker, after the one turn its command counts for.
+    expect(turnsIn(known, 'room').length).toBeGreaterThan(5);
+    expect(turnsIn(not, 'room').length).toBeLessThan(3);
+    expect(turnsIn(not, 'room as modelled')).toEqual(turnsIn(known, 'room'));
+    // Both are the room to a person.
+    const next = tx([c('DAPC', A, 160), c('DAPC', B, 85), c('DAPC', A, 215)]);
+    for (const g of [known, not]) expect(reason(g.judge(next, 10_600))).toBe(FLASHES('room'));
+  });
+
+  it('counts a second level in one transaction as another change when the first made the light known', () => {
+    const g = hw();
+    expect(scanInto(g, 0, { level: 0 }).ok).toBe(true);
+    g.markInventoryFresh(false);
+    // Its last active level is not known, so neither is the light. OFF makes it known.
+    tell(g, c('GO_TO_LAST_ACTIVE_LEVEL', A), undefined, 9000, 1);
+    tell(g, c('OFF', A), undefined, 9100, 2);
+    tell(g, c('DAPC', A, 215), undefined, 9130, 2);
+    for (const scope of ['A0', 'room', 'room as modelled'])
+      expect([scope, turnsIn(g, scope)]).toEqual([scope, [9000, 9100, 9130]]);
+  });
+
+  it('counts a colour loaded in gear that is not known as coming in with its next level', () => {
+    const g = hw();
+    heard(g, 0);
+    const load = c('DT8_SET_TEMPORARY_TC', A);
+    // The level brings the first colour in, so the second is another change.
+    for (const [k, cmd] of [load, c('DAPC', A, 100), load, c('DT8_ACTIVATE', A)].entries())
+      tell(g, cmd, undefined, 9000 + 30 * k, 1);
+    expect(turnsIn(g, 'A0')).toEqual([9030, 9091]);
+    // A colour and its level are one.
+    for (const [k, cmd] of [load, c('DT8_ACTIVATE', A), c('DAPC', A, 100)].entries())
+      tell(g, cmd, undefined, 12_000 + 30 * k, 2);
+    expect(turnsIn(g, 'A0').filter((t) => t >= 12_000)).toEqual([12_031]);
   });
 
   it('takes all five outputs as not known while one of them is', () => {

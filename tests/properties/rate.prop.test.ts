@@ -252,6 +252,67 @@ describe('P-rate: tape B in 5C', () => {
     );
 });
 
+/**
+ * One light goes up and down in steps while another fades the other way. Each step is then a flash of
+ * the room, though the light that steps only goes one way. The light that fades is not known: the report
+ * of a question to it was lost, and no scan has read it since.
+ */
+const run = fc
+  .tuple(
+    fc.uniqueArray(fc.integer({ min: 60, max: 215 }), { minLength: 2, maxLength: 6 }),
+    fc.constantFrom(1, 200, 215),
+    fc.boolean(),
+  )
+  .map(([levels, to, rising]): Command[][] => [
+    [c('DAPC', B, to)],
+    ...[...levels].sort((x, y) => (rising ? x - y : y - x)).map((v) => [c('DAPC', A, v)]),
+  ]);
+
+describe('P-rate: one light steps while another fades', () => {
+  for (const known of [true, false])
+    it(
+      `never passes three flashes a second on hardware, with the one that fades ${known ? 'known' : 'not known'}`,
+      async () => {
+        let refused = 0;
+        await fc.assert(
+          fc.asyncProperty(
+            fc.array(run, { minLength: 2, maxLength: 8 }),
+            fc.integer({ min: 1, max: 4 }),
+            fc.integer({ min: 0, max: 60 }),
+            async (runs, fade, gap) => {
+              const sim = Simulator.bench({ a: da5l('C1'), b: da5l('C1') });
+              const r = new Rig(sim, 0);
+              r.set('SET_FADE_TIME', 1, fade);
+              r.to('DAPC', 0, 210);
+              const b = makeBench({ sim, target: 'hardware', start: r.t + 100 });
+              await b.ready();
+              if (!known) {
+                let lost = false;
+                b.sink.fault = () => {
+                  if (lost) return undefined;
+                  lost = true;
+                  return { reached: true };
+                };
+                await b.run({ frames: framesForAll([c('QUERY_STATUS', B)]), source: 'internal' });
+                expect(b.governor.heading(1)).toBeUndefined();
+              }
+              const n = counted(b);
+              const { rec } = await play(
+                b,
+                runs.flat().map((cmds): Step => ({ kind: 'tx', dt: gap, source: 'effect', cmds })),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) expect(refused).toBeGreaterThan(RUNS / 5);
+      },
+      timeout(RUNS),
+    );
+});
+
 describe('P-rate: any stream', () => {
   const check = async (o: GenOptions, target: Target, sim?: () => Simulator, hasseb = false) => {
     await fc.assert(
