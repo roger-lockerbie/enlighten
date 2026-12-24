@@ -176,6 +176,39 @@ test('the keyboard keeps its place on the output menus, and a slot in another co
   await noProblems(w);
 });
 
+test('a panel opened while a driver is read again does not take channels it lacks (S12b-R11)', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const w = await openApp(page);
+  await goTo(page, 'Playground');
+  await page.getByTestId('send-mode').getByRole('button', { name: 'Commit' }).click();
+  const panel = page.getByTestId('panel-1');
+  const colour = page.getByTestId('colour-1');
+  await page.getByTestId('side-1').getByRole('button', { name: 'Colours' }).click();
+  await colour.getByRole('button', { name: 'Raw channels' }).click();
+  await colour.getByRole('slider', { name: 'Red' }).fill('254');
+  await colour.getByRole('slider', { name: 'Green' }).fill('0');
+  await colour.getByRole('slider', { name: 'Blue' }).fill('0');
+  await enter(page, 'level-1-right', '140');
+  await panel.getByRole('button', { name: 'Apply' }).click();
+  await expect(tape(page)).toContainText('channels 254 0 0');
+
+  // Adding a driver reads them all again. The panel is opened before that is over.
+  await goTo(page, 'Devices');
+  await page.getByTestId('extra-add').click();
+  await expect(page.getByTestId('extras-message')).toHaveText('Added a driver at address 6.');
+  await goTo(page, 'Playground');
+  await expect(panel).toBeVisible();
+  await expect(page.getByTestId('side-1')).toHaveCount(0);
+  await expect(page.getByTestId('side-1')).toBeVisible({ timeout: 60_000 });
+  await enter(page, 'level-1-right', '100');
+  await panel.getByRole('button', { name: 'Apply' }).click();
+  await expect(tape(page)).toContainText('channels 254 0 0');
+  await expect(tape(page)).toContainText('1.5%');
+  await noProblems(w);
+});
+
 test('a simulated driver at 2 to 5 stops 5C with a reason, and 5C stops one there', async ({
   page,
 }) => {
