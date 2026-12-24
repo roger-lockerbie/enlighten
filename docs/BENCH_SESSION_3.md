@@ -190,6 +190,16 @@ The same as part 2, with nothing changed but the light type.
 3. The five pastels on the Looks page. This time white and colour are lit together. Compare with your photographs from part 2.
 4. On the **Playground**, choose "Colour and white" on tape B's panel and mix a pastel of your own with the warm and cool white sliders beside the colour field.
 5. The level slider and the hue, as in 2e.
+6. A change from one white to the other. The app sends the white that rises first, so for a moment both are lit and the tape is about twice as bright. In the console, wait at least 2 seconds between the lines:
+
+   ```console
+   tc 1 2700K 20%
+   tc 1 5500K
+   tc 1 2700K
+   tc 1 5500K
+   ```
+
+   Can you see the bright moment? Is it worse than the change in C5? Do not swap them fast: that would flash, and the flash limit does not count it yet (S12b-1).
 
 **Report:** the marks, which pastels please more and in which light type, and how the slider and the colour field felt next to C5.
 
