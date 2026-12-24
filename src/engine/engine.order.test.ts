@@ -1136,6 +1136,26 @@ describe('a slider let go at off or lower, whose value has given way', () => {
   });
 });
 
+it('a scene asked for after a change of output order comes once the driver has been checked', async () => {
+  const b = await bench('5C', true);
+  for (const a of [0, 1])
+    await b.drive(
+      b.engine.sceneWrite(a, 3, { name: 'x', arc: 100, colour: { kind: 'none' } }, 'ui'),
+    );
+  for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 170, mirek: 160 });
+  await b.clock.advance(3000);
+  // Tape A is busy, so the check that follows starts after the scene was asked for.
+  b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+  b.start(b.engine.setTapeB('5C', ['G', 'R', 'B', 'WW', 'CW'], 'ui'));
+  await b.clock.advance(1700);
+  const scene = b.start(b.engine.sceneRecall(broadcast, 3, undefined, 'ui'));
+  await b.clock.advance(60_000);
+  expect(scene.r).toEqual({ ok: true });
+  expect(b.lit('A')).toEqual([100]);
+  expect(Math.max(...b.lit('B'))).toBeGreaterThan(80);
+  b.engine.dispose();
+});
+
 it('OFF for tape B in 5C reaches all five outputs while its driver is looked at', async () => {
   for (const how of ['page', 'line'] as const)
     for (const wait of [50, 1000, 3000]) {

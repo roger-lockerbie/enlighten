@@ -1319,7 +1319,8 @@ export class Engine {
     if (this.inventoryRunning(conn)) return no('A scan is running. Try again when it is done.');
     this.stopRunsFor('Tape B’s driver is being checked.');
     this.stopConsoleFor('Tape B’s driver is being checked.');
-    this.dropTapeB();
+    // Where it is held, what waits was asked for after it was.
+    if (!conn.tapeB.held) this.dropTapeB();
     const r = await this.runJob(conn, 'align', 'Tape B’s light type', async (job, submit) => {
       // Its buttons may have been used since, so what this app lit before does not count.
       for (const n of TAPE_B_ADDRESSES) conn.lit.delete(n);
