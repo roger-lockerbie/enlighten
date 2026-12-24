@@ -4,7 +4,7 @@
  * of its five addresses stops the change with a reason.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { enter, goTo, noProblems, openApp } from './app.ts';
+import { consoleLog, enter, goTo, noProblems, openApp, openConsole, typeLine } from './app.ts';
 
 const type = (page: Page, name: 'C5' | '5C') =>
   page.getByTestId('tape-b-type').getByRole('button', { name, exact: true });
@@ -134,6 +134,45 @@ test('one look, sequence and effect play in both light types', async ({ page }) 
     await page.getByTestId('run-stop').click();
     await expect(page.getByTestId('run-ended')).toContainText('Stopped by a person.');
   }
+  await noProblems(w);
+});
+
+test('the keyboard keeps its place on the output menus, and a slot in another colour says so', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const w = await openApp(page);
+  await change(page, '5C');
+  const first = page.getByTestId('tape-b-output-1');
+  await first.focus();
+  await first.selectOption('G');
+  await expect(page.getByTestId('tape-b-message')).toContainText('Kept.');
+  await expect(first).toHaveValue('G');
+  await expect(page.getByTestId('tape-b-output-2')).toHaveValue('R');
+  await expect(first).toBeFocused();
+  await expect(page.getByTestId('verified')).toHaveText('2/2 verified', { timeout: 60_000 });
+
+  // A look in white, then the same level stored from the console with red lit.
+  await goTo(page, 'Looks');
+  await page.getByTestId('look-new').click();
+  await page.getByTestId('look-name').fill('Whites');
+  await enter(page, 'look-level-right', '120');
+  await page.getByTestId('look-kind').getByRole('button', { name: 'Colour temperature' }).click();
+  await enter(page, 'look-tc-left', '2700');
+  await page.getByTestId('look-save').click();
+  await page.getByTestId('slots-driver').selectOption('1');
+  await page.getByTestId('slot-2-look').selectOption('Whites');
+  await page.getByTestId('slot-2-write').click();
+  await expect(page.getByTestId('slot-2-state')).toContainText('verified', { timeout: 15_000 });
+  await openConsole(page);
+  await typeLine(page, 'rgb 1 254 0 0');
+  await expect(consoleLog(page)).toContainText('A1 channels 254 0 0');
+  await typeLine(page, 'scene 1 store 2 120');
+  await expect(consoleLog(page)).toContainText('A5 scene 2 holds 0', { timeout: 15_000 });
+  await expect(page.getByTestId('slot-2-state')).toContainText(
+    "The driver holds arc 120 in another colour than this look's.",
+    { timeout: 15_000 },
+  );
   await noProblems(w);
 });
 
