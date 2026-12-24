@@ -710,6 +710,111 @@ describe('P-rate: a light steps up while an earlier fade takes it down', () => {
     );
 });
 
+/**
+ * One transaction that sets a colour and starts a fade down with it, again and again, on tape B in C5.
+ * The colour shows at once and the light falls from there. A level of 0 brings in a colour that waits,
+ * and is never refused, so it goes as OFF where it would flash.
+ */
+describe('P-rate: a colour that shows at once and fades away', () => {
+  const STEPS = 28;
+  type Mix = readonly [number, number, number];
+  const mix = (ch: Mix, activate: boolean): Command[] =>
+    rgbwafCommands(B, [...ch, 255, 255, 255], activate);
+  /** What the DTRs hold is a white of 256 mirek and this blue, so one frame loads either. */
+  const blue: Mix = [0, 1, 254];
+  const ACT = c('DT8_ACTIVATE', B);
+  const green = (i: number): number => Math.min(254, Math.round(4 * 1.34 ** i));
+  const load = (i: number): Command[] => [
+    c(i % 2 === 0 ? 'DT8_SET_TEMPORARY_TC' : 'DT8_SET_TEMPORARY_RGB', B),
+  ];
+  const next = (i: number): Command[] => [
+    c('DTR1', undefined, green(i + 1)),
+    c('DT8_SET_TEMPORARY_RGB', B),
+  ];
+  const swap = (i: number): Command[] => [
+    c('DTR1', undefined, i % 2 === 0 ? 254 : 1),
+    c('DT8_SET_TEMPORARY_RGB', B),
+  ];
+  const how: Record<string, { start: Mix; cmds: (i: number) => Command[] }> = {
+    'white and blue, off': { start: blue, cmds: (i: number) => [...load(i), c('DAPC', B, 0)] },
+    'bright and dim, off': {
+      start: [0, 1, 0],
+      cmds: (i: number) => [...swap(i), c('DAPC', B, 0)],
+    },
+    'brighter, down': { start: [0, 4, 0], cmds: (i: number) => [...next(i), ACT, c('DOWN', B)] },
+    'brighter, on down': {
+      start: [0, 4, 0],
+      cmds: (i: number) => [...next(i), ACT, c('CONTINUOUS_DOWN', B)],
+    },
+  };
+  for (const target of ['simulator', 'hardware'] as const)
+    it(
+      `never passes three flashes a second on ${target}, and never refuses to switch off`,
+      async () => {
+        let atOnce = 0;
+        let refused = 0;
+        await fc.assert(
+          fc.asyncProperty(
+            fc.constantFrom(...Object.entries(how)),
+            fc.integer({ min: 0x10, max: 0x2f }),
+            fc.integer({ min: 1, max: 6 }),
+            fc.constantFrom(0, 200, 254),
+            fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 60 })),
+            async ([what, { start, cmds }], fade, rate, other, gap) => {
+              const b = makeBench({ sim: Simulator.bench({}), target, start: 1000 });
+              await b.ready();
+              const send = (cmds: Command[]) => b.run({ frames: framesForAll(cmds), source: 'ui' });
+              const off = what.endsWith('off');
+              await send(fadeCommands(B, { kind: 'extended', value: 0 }));
+              await send([c('DAPC', A, other)]);
+              await send([...mix(start, true), c('DAPC', B, 215)]);
+              await send([c('DTR0', undefined, rate), c('SET_FADE_RATE', B)]);
+              await send(fadeCommands(B, { kind: 'extended', value: off ? fade : 0 }));
+              await send([
+                c('DTR0', undefined, 0),
+                c('DTR1', undefined, start[1]),
+                c('DTR2', undefined, start[2]),
+              ]);
+              await b.clock.advance(2000);
+              let held = 0;
+              const judge = b.governor.judge.bind(b.governor);
+              b.governor.judge = (tx, now) => {
+                const v = judge(tx, now);
+                if (v.kind === 'refuse' && tx.source === 'script') held++;
+                return v;
+              };
+              const from = b.sink.log.length;
+              const { rec } = await play(
+                b,
+                Array.from({ length: STEPS }, (_, i): Step[] => [
+                  { kind: 'tx', dt: gap, source: 'script', cmds: cmds(i) },
+                  // Lit again now and then, once it is off.
+                  ...(off && i % 14 === 13
+                    ? [{ kind: 'tx', dt: 300, source: 'ui', cmds: [c('DAPC', B, 215)] } as const]
+                    : []),
+                ]).flat(),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              if (off) expect(held).toBe(0);
+              refused += held;
+              // OFF to tape B.
+              atOnce += b.sink.log
+                .slice(from)
+                .filter(({ frame }) => frame.frame.a === 3 && frame.frame.b === 0).length;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) {
+          expect(refused).toBeGreaterThan(RUNS / 2);
+          expect(atOnce).toBeGreaterThan(RUNS / 5);
+        }
+      },
+      timeout(RUNS),
+    );
+});
+
 describe('P-rate: tape B in 5C', () => {
   for (const [name, target] of [
     ['on the simulator', 'simulator'],

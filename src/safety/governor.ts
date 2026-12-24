@@ -209,6 +209,25 @@ function decodeFrames(frames: readonly TxFrame[]): Command[] {
   return out;
 }
 
+/** A level of 0, which fades a light to off where a fade is set. */
+const isZero = (c: Command | undefined): c is Command & { address: Address } =>
+  c?.id === 'DAPC' && c.value === 0 && c.address !== undefined;
+const isOff = (c: Command): boolean => c.id === 'OFF' || isZero(c);
+
+/** The same frame as OFF, to the same address: a level sent as a command, with the value of OFF. */
+const offFrame = (f: TxFrame): TxFrame => ({ ...f, frame: { a: f.frame.a | 1, b: 0 } });
+
+/**
+ * A transaction that only switches off, with OFF in place of each level 0, or undefined for any other.
+ * Switching off is never refused, so what a level 0 would do on its way must not hold it.
+ */
+function asOff(tx: Transaction): Transaction | undefined {
+  const cmds = decodeFrames(tx.frames);
+  if (!cmds.some(isZero) || !cmds.every((c) => !LIGHT_CHANGING.has(c.id) || isOff(c)))
+    return undefined;
+  return { ...tx, frames: tx.frames.map((f, i) => (isZero(cmds[i]) ? offFrame(f) : f)) };
+}
+
 /** Approvals the governor has issued. Only `judge` adds to it. */
 const issued = new WeakSet<object>();
 
@@ -635,8 +654,12 @@ export class Governor {
     const fitted = confirmed
       ? { ok: true as const, tx: candidate, note: '' }
       : this.fitCeiling(candidate, now);
-    if (!fitted.ok) return { kind: 'refuse', reason: fitted.reason };
-    if (fitted.tx !== candidate) {
+    if (!fitted.ok) {
+      const dark = asOff(candidate);
+      if (dark === undefined) return { kind: 'refuse', reason: fitted.reason };
+      candidate = dark;
+      notes.push('Its new colour would be above the ceiling on the way, so it goes off at once.');
+    } else if (fitted.tx !== candidate) {
       candidate = fitted.tx;
       notes.push(fitted.note);
     }
@@ -648,7 +671,12 @@ export class Governor {
     }
 
     const late = this.limits(candidate, now);
-    if (late !== undefined) return { kind: 'refuse', ...late };
+    if (late !== undefined) {
+      const dark = asOff(candidate);
+      if (dark === undefined) return { kind: 'refuse', ...late };
+      candidate = dark;
+      notes.push('Its new colour would flash on the way, so it goes off at once.');
+    }
     // The approval holds a frozen copy, and the scheduler sends from it (security review M1).
     const sealed = freeze(candidate);
     const approval = approve(sealed, now);
@@ -1251,15 +1279,13 @@ export class Governor {
    * during a fade, goes up to it. Switching off is never held, so it must only ever go down.
    */
   private offAtOnce(tx: Transaction, now: number): Transaction | undefined {
-    const zero = (c: Command | undefined): c is Command & { address: Address } =>
-      c?.id === 'DAPC' && c.value === 0 && c.address !== undefined;
     const planned = this.schedule(tx, now);
-    if (!planned.some((p) => zero(p.cmd))) return undefined;
+    if (!planned.some((p) => isZero(p.cmd))) return undefined;
     const fork = this.shadow.fork();
     const rises = planned.map(({ frame, cmd, deliverAt }) => {
       fork.send(frame, deliverAt, this.twiceGap());
       return (
-        zero(cmd) &&
+        isZero(cmd) &&
         fork.reached(cmd.address).some(({ gear }) => {
           const { start, end } = gear.fadesAt(deliverAt).level;
           return end > start && gear.levelAt(end - 0.001) > gear.levelAt(start);
@@ -1267,23 +1293,34 @@ export class Governor {
       );
     });
     if (!rises.includes(true)) return undefined;
-    const frames = tx.frames.map((f, i) =>
-      rises[i] === true ? { ...f, frame: { a: f.frame.a | 1, b: 0 } } : f,
-    );
-    return { ...tx, frames };
+    return { ...tx, frames: tx.frames.map((f, i) => (rises[i] === true ? offFrame(f) : f)) };
+  }
+
+  /** Whether a level 0 brings in a colour that waits: the light can be brighter on its way off. */
+  private bringsColour(planned: readonly Planned[]): boolean {
+    if (!planned.some((p) => isZero(p.cmd))) return false;
+    const fork = this.shadow.fork();
+    return planned.some(({ frame, cmd, deliverAt }) => {
+      fork.send(frame, deliverAt, this.twiceGap());
+      if (!isZero(cmd)) return false;
+      return fork.reached(cmd.address).some(({ gear }) => {
+        const { level, colour } = gear.fadesAt(deliverAt);
+        return colour.start === deliverAt && level.end > deliverAt;
+      });
+    });
   }
 
   /**
    * The limits on a transaction that passed the rule table: addresses held for now, one RESET in 10 s,
    * and three flashes a second for each light and the room (ADR 0028). Switching off is never held:
-   * it ends a flash and cannot start one.
+   * it ends a flash and cannot start one. A level of 0 that brings in a colour can, so it is counted,
+   * and goes as OFF where it would be held.
    */
   private limits(tx: Transaction, now: number): { reason: string; retryAt?: number } | undefined {
     const planned = this.plan(tx, now);
     const changing = planned.filter((p) => LIGHT_CHANGING.has(p.cmd.id));
     if (changing.length === 0) return undefined;
-    const isOff = (c: Command): boolean => c.id === 'OFF' || (c.id === 'DAPC' && c.value === 0);
-    if (changing.every((p) => isOff(p.cmd))) return undefined;
+    if (changing.every((p) => isOff(p.cmd)) && !this.bringsColour(planned)) return undefined;
     if (this.held.size > 0)
       for (const { cmd } of changing) {
         if (isOff(cmd) || cmd.address === undefined) continue;

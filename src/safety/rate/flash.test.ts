@@ -453,6 +453,43 @@ describe('what counts as one change', () => {
       expect(got.get('B brightness')).toBe(4);
     });
 
+    /** A green in three frames, so the fade before it is still going when it shows. */
+    const quick = (g: number, ...then: Command[]) => [
+      c('DTR1', undefined, g),
+      c('DT8_SET_TEMPORARY_RGB', b),
+      ...then,
+    ];
+
+    it('goes up at each colour when the same transaction starts the fade again', () => {
+      const on = (g: number) => quick(g, c('DT8_ACTIVATE', b), c('DOWN', b));
+      const start = [
+        [...green(20), c('DAPC', b, 215)],
+        [c('DTR0', undefined, 1), c('SET_FADE_RATE', b)],
+        [c('DTR0', undefined, 0)],
+        [c('DOWN', b)],
+      ];
+      // On and down, and then up and down again for each colour.
+      const got = count([...start, on(40), on(80), on(160)]);
+      expect(got.get('B brightness')).toBe(8);
+      expect(got.get('room brightness')).toBe(8);
+      const hidden = count([[c('DAPC', short(0), 254)], ...start, on(40), on(80), on(160)]);
+      expect(hidden.get('B brightness')).toBe(8);
+      expect(hidden.get('room brightness')).toBe(1);
+    });
+
+    it('goes up at a waiting colour that a level of 0 brings in', () => {
+      const off = (g: number) => quick(g, c('DAPC', b, 0));
+      // Colours of one kind fade in with the level. From one kind to the other the change is at once.
+      const dark = [c('DAPC', b, 0)];
+      const got = count([[...green(1), c('DAPC', b, 215)], fade(4), dark, off(254)]);
+      expect(got.get('B brightness')).toBe(4);
+      const blue = [...rgbwafCommands(b, [0, 0, 254, 0, 0, 255]), c('DAPC', b, 215)];
+      const white = [...tcCommands(b, 250, false), c('DAPC', b, 0)];
+      expect(count([blue, fade(5), dark, white]).get('B brightness')).toBe(4);
+      // With no colour waiting it only goes down.
+      expect(count([blue, fade(5), dark, dark]).get('B brightness')).toBe(2);
+    });
+
     it('is one change as before when the colour and the level go together, or the fade is over', () => {
       expect(count([lit, fade(7), [...green(160), c('DAPC', b, 0)]]).get('B brightness')).toBe(2);
       // At a fade of 0 the level is there at once, so each colour only goes up.

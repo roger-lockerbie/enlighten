@@ -407,6 +407,11 @@ export class Track {
     return this.open?.step.t;
   }
 
+  /** When the change under way began, with its first step. */
+  began(): number | undefined {
+    return this.open?.done[0]?.t ?? this.open?.step.t;
+  }
+
   /**
    * A new change starts at `t`, with the light at `before`. The change before it ended there, and went
    * by `way` if outputs crossed.
@@ -595,6 +600,10 @@ export class FlashCount {
     const keys = gear.flatMap((x) =>
       [...parts, ...(this.waiting.has(x) ? ['colour'] : [])].map((p) => `${x} ${p}`),
     );
+    // A level of 0 is never held, so what it does before it goes down counts: the colour it brings in may
+    // be brighter.
+    const zero = cmd.id === 'DAPC' && cmd.value === 0;
+    const bringsIn = new Set(zero ? gear.filter((x) => this.waiting.has(x)) : []);
     for (const x of gear) this.waiting.delete(x);
     if (!same) this.inTx.clear();
     if (!same || keys.some((k) => this.touched.has(k))) {
@@ -643,12 +652,15 @@ export class FlashCount {
           ? STRAIGHT
           : this.wayOf(us, room, Math.max(since, at - PAST_MS), upTo, were);
       };
-      // Whether one driver's fade from an earlier step goes on through the one that began at `from`.
+      // Whether one driver's fade from before `from` goes on through this step.
       const goesOn = (from: number): boolean => {
         const [u] = units;
         if (kind !== 'driver' || u === undefined) return false;
         const { level, colour } = u.gear.fadesAt(at);
-        const on = LIMITS.has(cmd.id) || [level, colour].some((f) => f.start < from && f.end > at);
+        const on =
+          LIMITS.has(cmd.id) ||
+          bringsIn.has(u.id) ||
+          [level, colour].some((f) => f.start < from && f.end > at);
         if (on) through.add(scope);
         else through.delete(scope);
         return on;
@@ -675,9 +687,13 @@ export class FlashCount {
         ahead();
         continue;
       }
-      if (last !== to) track?.next(before, at, wayOf(units));
+      // The next command can end the fade that went on through the one before it. What that one did at
+      // once then stays a step of its own.
+      const began = track?.began() ?? at;
+      const wentOn = room ? [...lights].some((l) => were.has(l)) : were.has(scope);
+      if (last !== to || wentOn) track?.next(before, at, wayOf(units));
       // Gear that stopped being known part way through a change makes the whole of it unsure.
-      track?.reach(sum(at), sum(), other || isUnsure(scope), goesOn(track.since() ?? at));
+      track?.reach(sum(at), sum(), other || isUnsure(scope), goesOn(began));
       ahead();
     }
     this.hidden = hidden;

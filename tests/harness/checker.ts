@@ -108,6 +108,8 @@ interface Point {
 /** What one step is doing to one light, or to the room. */
 interface Open {
   readonly t: number;
+  /** When the change it is part of began, with its first step. */
+  readonly began: number;
   /** When the last frame of it arrived. */
   last: number;
   /** The units of this light it goes to. A command to others is the next step. */
@@ -199,6 +201,7 @@ export class TraceRecorder {
       ...(COLOUR.has(cmd.id) ? ['colour'] : []),
     ];
     if (parts.length === 0 || units.length === 0) return;
+    const brought = new Set(units.map((u) => u.id).filter((x) => this.loaded.has(x)));
     // A level brings a loaded colour in with it, so it sets both.
     const keys = units.flatMap((u) => [
       ...parts.map((p) => `${p} ${u.id}`),
@@ -211,10 +214,12 @@ export class TraceRecorder {
       this.from = from;
     }
     for (const k of keys) this.set.add(k);
-    // Off by a fade ends at the lowest level first, and a light below it goes up to it.
+    // Off by a fade ends at the lowest level first, and a light below it goes up to it. One that brings
+    // in a loaded colour can be brighter on its way, too.
     const sinks = (u: SimUnit): boolean => {
       const { start, end } = u.gear.fadesAt(at).level;
-      return end <= start || u.gear.levelAt(end - 0.001) <= u.gear.levelAt(start);
+      const down = u.gear.levelAt(end - 0.001) <= u.gear.levelAt(start);
+      return end <= start || (down && !brought.has(u.id));
     };
     this.sent.off &&=
       cmd.id === 'OFF' || (cmd.id === 'DAPC' && cmd.value === 0 && units.every(sinks));
@@ -224,7 +229,8 @@ export class TraceRecorder {
       const older = mine.some((u) =>
         Object.values(u.gear.fadesAt(at)).some((f) => f.start < began - 0.0005 && f.end > at),
       );
-      if (mine.length === 1 && (limit || older)) this.through.add(driver);
+      const brings = cmd.id === 'DAPC' && cmd.value === 0 && mine.some((u) => brought.has(u.id));
+      if (mine.length === 1 && (limit || older || brings)) this.through.add(driver);
       else this.through.delete(driver);
     };
     for (const scope of new Set([...units.map(driverOf), ROOM])) {
@@ -233,21 +239,28 @@ export class TraceRecorder {
         .filter((u) => scope === ROOM || driverOf(u) === scope)
         .map((u) => u.id)
         .join();
-      if (o !== undefined && this.reached.has(scope) && o.units === to) {
+      const again = o !== undefined && this.reached.has(scope);
+      // What a command did at once while an earlier fade went on is a step of its own: the next one can
+      // end that fade.
+      const wentOn = units.some(
+        (u) => (scope === ROOM || driverOf(u) === scope) && o?.through.has(driverOf(u)) === true,
+      );
+      if (again && o.units === to && !wentOn) {
         o.last = at;
-        if (scope !== ROOM) goesOn(scope, o.t);
+        if (scope !== ROOM) goesOn(scope, o.began);
         o.through = new Set(this.through);
         continue;
       }
+      const began = again ? o.began : at;
       this.reached.add(scope);
       if (!this.points.has(scope))
         this.points.set(scope, [
           { t: at, v: this.light(scope, at - 0.001, false), by: { off: true } },
         ]);
       this.close(scope, at - 0.001);
-      if (scope !== ROOM) goesOn(scope, at);
+      if (scope !== ROOM) goesOn(scope, began);
       const through = new Set(this.through);
-      this.open.set(scope, { t: at, last: at, units: to, by: this.sent, through });
+      this.open.set(scope, { t: at, began, last: at, units: to, by: this.sent, through });
     }
   }
 

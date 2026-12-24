@@ -98,6 +98,56 @@ describe('levels', () => {
     await send(c('DAPC', A, 0));
     expect(gear?.levelAt(b.clock.now())).toBe(0);
   });
+  describe('DAPC 0 with a fade and a colour that waits', () => {
+    // The driver on the bench, which has whites as well as colours.
+    beforeEach(async () => {
+      b = makeBench();
+      await b.ready();
+    });
+    const send = (...cmds: Command[]) => b.run(tx(cmds));
+    const asked = (...cmds: Command[]) => b.governor.judge(tx(cmds), b.clock.now());
+    const off = { kind: 'clamp', tx: { frames: [{ frame: { a: 3, b: 0 } }] } };
+    const fade = (value: number) =>
+      send(dtr0(0), c('SET_FADE_TIME', B), dtr0(value), c('SET_EXTENDED_FADE_TIME', B));
+
+    it('goes as OFF when the colour would take the light above the ceiling, and is not refused', async () => {
+      await send(...tcCommands(B, 250, false), c('DAPC', B, 215));
+      await fade(0x24);
+      await b.clock.advance(1000);
+      await send(...rgbwafCommands(B, [254, 254, 254, 255, 255, 255], false));
+      expect(asked(c('DAPC', B, 0))).toMatchObject({
+        ...off,
+        note: 'Its new colour would be above the ceiling on the way, so it goes off at once.',
+      });
+      // A level is still refused, or lowered.
+      expect(asked(c('UP', B)).kind).toBe('refuse');
+      await send(c('DAPC', B, 0));
+      expect(b.sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(0);
+    });
+
+    it('goes as OFF when it would flash once too often, and as a fade until then', async () => {
+      await send(...rgbwafCommands(B, [0, 1, 254, 255, 255, 255]), c('DAPC', B, 215));
+      await fade(0x2f);
+      // 256 mirek, and the same blue.
+      await send(dtr0(0), c('DTR1', undefined, 1), c('DTR2', undefined, 254));
+      const sides = ['DT8_SET_TEMPORARY_TC', 'DT8_SET_TEMPORARY_RGB'];
+      const kinds: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        const cmds = [c(sides[i % 2] ?? '', B), c('DAPC', B, 0)];
+        const v = asked(...cmds);
+        kinds.push(v.kind);
+        if (v.kind === 'clamp') {
+          expect(v.note).toBe('Its new colour would flash on the way, so it goes off at once.');
+          expect(v.tx.frames.at(-1)?.frame).toEqual({ a: 3, b: 0 });
+        }
+        await send(...cmds);
+      }
+      expect(kinds[0]).toBe('allow');
+      expect(kinds).toContain('clamp');
+      expect(kinds).not.toContain('refuse');
+      expect(b.sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(0);
+    });
+  });
   it('DAPC on RGBWAF gear is clamped further so the mix stays under the ceiling (R6.6)', async () => {
     await b.run(tx(rgbwafCommands(B, [254, 254, 254, 254, 254, 255])));
     const v = judge(b, [c('DAPC', B, 220)]);
