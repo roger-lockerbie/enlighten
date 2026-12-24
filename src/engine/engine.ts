@@ -19,6 +19,7 @@ import {
   type Frame,
 } from '../dali/codec.ts';
 import { spec } from '../dali/commands.ts';
+import { arcToFraction } from '../dali/curve.ts';
 import { LIGHT_CHANGING } from '../safety/rules.ts';
 import {
   DAPC_SEQUENCE_MS,
@@ -895,9 +896,9 @@ export class Engine {
     for (const c of this.conns()) c.governor.resume(source);
     this.latched = false;
     this.emit();
-    // Panic may have stopped the check of tape B's driver part way.
-    const hw = this.hwConn;
-    if (hw?.tapeB.state === 'unsure') void this.recheckWhenFree(hw, source);
+    // Panic may have stopped the check of tape B's driver part way, or be about to: a job ends at its
+    // next frame.
+    if (this.hwConn !== undefined) void this.recheckWhenFree(this.hwConn, source, true);
     return OK;
   }
 
@@ -1008,7 +1009,9 @@ export class Engine {
   private async inventory(conn: Conn, connecting = false): Promise<Outcome> {
     const r = await this.runJob(conn, 'scan', 'Scan and safety profile', async (job, submit) => {
       await this.inventoryIn(conn, job, submit, connecting);
+      return !job.aborted;
     });
+    this.holdUnlessSetUp(conn, !r.ok || r.value);
     return r.ok ? OK : no(r.reason);
   }
 
@@ -1086,6 +1089,8 @@ export class Engine {
     // On a new connection nothing is known yet, so a check without an answer holds there too.
     const was = conn.tapeB.held || conn.tapeB.state === 'unknown';
     this.holdTapeB(conn, 'Looking at tape B’s driver.');
+    // Its buttons may have been used, which clears what was written. It is verified again after this.
+    for (const n of this.tapeBAddresses()) conn.profiles.delete(n);
     let found: Found = { kind: 'unsure', what: 'the check did not finish' };
     try {
       found = await findTapeB(submit);
@@ -1134,6 +1139,27 @@ export class Engine {
     conn.governor.releaseAddresses(TAPE_B_ANYWHERE);
     conn.governor.holdAddresses(TAPE_B_ANYWHERE, 'tape B’s light type is not known yet');
     this.emit();
+  }
+
+  /**
+   * After a check or a scan, tape B is let go only when the work was not stopped and reached every
+   * address. A driver changed at its buttons has no MAX LEVEL of ours until its safety profile is
+   * written.
+   */
+  private holdUnlessSetUp(conn: Conn, ran: boolean): void {
+    if (this.hwConn !== conn || conn.tapeB.held) return;
+    // With nothing at the address there is nothing to set up.
+    const missed =
+      conn.tapeB.state === 'absent'
+        ? []
+        : this.tapeBAddresses().filter((n) => !conn.profiles.has(n));
+    if (ran && missed.length === 0) return;
+    this.holdUnsure(conn, {
+      kind: 'unsure',
+      what: ran
+        ? `${missed.map((n) => `A${String(n)}`).join(', ')} did not answer when it was set up`
+        : 'the check did not finish',
+    });
   }
 
   /** Look again at tape B's driver, and set it up when it now matches. */
@@ -1192,10 +1218,7 @@ export class Engine {
       await this.settleIn(conn, job, submit, here, true);
       return !stopped();
     });
-    // It matched, and was stopped before its safety profile was written. A driver changed at its
-    // buttons has no MAX LEVEL of ours, so it is held until a check gets to the end.
-    if (!(r.ok && r.value) && !conn.tapeB.held && this.hwConn === conn)
-      this.holdUnsure(conn, { kind: 'unsure', what: 'the check did not finish' });
+    this.holdUnlessSetUp(conn, r.ok && r.value);
     return r.ok ? OK : no(r.reason);
   }
 
@@ -1278,11 +1301,14 @@ export class Engine {
     );
   }
 
-  /** The check, once a scan that is running has finished. Tape B is held until then. */
-  private async recheckWhenFree(conn: Conn, source: Source): Promise<void> {
+  /**
+   * The check, once a scan that is running has finished. Tape B is held until then. With `ifUnsure`, only
+   * when what ran before it left tape B without an answer.
+   */
+  private async recheckWhenFree(conn: Conn, source: Source, ifUnsure = false): Promise<void> {
     const here = (): boolean => this.hwConn === conn;
     while (here() && this.inventoryRunning(conn)) await this.wait(REBUILD_RETRY_MS);
-    if (here()) await this.recheckTapeB(source);
+    if (here() && (!ifUnsure || conn.tapeB.state === 'unsure')) await this.recheckTapeB(source);
   }
 
   /** Build the simulated tape B again, in the light type that is set. */
@@ -1370,6 +1396,10 @@ export class Engine {
         return {
           mine: hit.some((d) => d.address === f.address),
           others: hit.filter((d) => d.address !== f.address).map((d) => d.address),
+          // Before the scan has read its groups, a group may or may not have tape B in it.
+          perhaps:
+            a.kind === 'group' &&
+            hit.some((d) => d.address === f.address && d.groups === undefined),
         };
       },
       {
@@ -1459,9 +1489,15 @@ export class Engine {
    */
   private async offIfLit(conn: Conn, n: number, submit: Submit): Promise<void> {
     // What a person has lit since then is theirs. Nothing they send lights a driver that is held.
-    if (conn.lit.has(n) && !conn.governor.isHeld(n)) return;
+    const held = conn.governor.isHeld(n);
+    if (conn.lit.has(n) && !held) return;
     const a = short(n);
     try {
+      // One that is held has no business being lit, so it is not asked: the answer could be lost.
+      if (held) {
+        await send(submit, [{ id: 'OFF', address: a }], 'profile', 'off: tape B is left alone');
+        return;
+      }
       const level = await ask(
         submit,
         [{ id: 'QUERY_ACTUAL_LEVEL', address: a }],
@@ -1661,7 +1697,10 @@ export class Engine {
       const i = f?.outputs.indexOf(n) ?? -1;
       if (f === undefined || i < 0) return undefined;
       const { light, levels } = this.fiveNow(conn, f);
-      return levels === undefined ? undefined : levelsFor(f.order, light, ceiling).levels[i];
+      if (levels === undefined) return undefined;
+      const sum = levels.reduce((s, v) => s + arcToFraction(v), 0);
+      if (light.arc <= ceiling && sum <= arcToFraction(ceiling)) return undefined;
+      return levelsFor(f.order, light, ceiling).levels[i];
     };
   }
 
@@ -2269,6 +2308,7 @@ export class Engine {
       await this.inventoryIn(conn, job, submit);
       return result;
     });
+    this.holdUnlessSetUp(conn, !this.latched);
     return r.ok ? OK : no(r.reason);
   }
 

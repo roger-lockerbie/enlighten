@@ -354,6 +354,87 @@ describe('a check that was stopped', () => {
     b.engine.dispose();
   });
 
+  it.each(['C5', '5C'] as const)(
+    'does the same for a scan that was stopped, in %s, and shows nothing as verified',
+    async (type) => {
+      const b = await bench(type, type);
+      await b.connect();
+      b.buttons(type, 1);
+      const max = () => b.hwSim.unitsOf('B').map((u) => u.gear.snapshot().maxLevel);
+      const scan = b.engine.rescan('ui');
+      for (let i = 0; i < 2000 && b.tapeB().state !== 'matches'; i++) await b.clock.advance(20);
+      await b.clock.advance(1000);
+      void b.engine.panic();
+      await b.drive(scan);
+      expect(max()).toContain(254);
+      expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+      const shown = () => b.engine.snapshot().devices.find((d) => d.address === 1);
+      expect(shown()?.profile?.verified ?? false).toBe(false);
+      b.engine.resume('ui');
+      await b.settle();
+      expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+      expect(new Set(max())).toEqual(new Set([220]));
+      expect(shown()?.profile?.verified).toBe(true);
+      b.engine.dispose();
+    },
+  );
+
+  it('holds tape B when one of its outputs did not answer as it was set up, and says which', async () => {
+    const b = await bench('5C', '5C');
+    await b.connect();
+    b.buttons('5C', 1);
+    const check = b.engine.recheckTapeB('ui');
+    for (let i = 0; i < 2000 && b.tapeB().state !== 'matches'; i++) await b.clock.advance(20);
+    b.hw.loses = (f) => {
+      const c = decode(f.frame);
+      return c?.address?.kind === 'short' && c.address.n === 3;
+    };
+    await b.drive(check);
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+    expect(b.tapeB().text).toContain('A3 did not answer');
+    b.hw.loses = () => false;
+    await b.recheck();
+    expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+    b.engine.dispose();
+  });
+
+  it.each([50, 400, 1000, 3000])(
+    'holds a driver changed at its buttons when panic stops the check after %i ms',
+    async (ms) => {
+      const b = await bench('C5', 'C5');
+      await b.connect();
+      b.buttons('C5', 1);
+      const check = b.engine.recheckTapeB('ui');
+      await b.clock.advance(ms);
+      void b.engine.panic();
+      await b.drive(check);
+      await b.settle();
+      expect(b.tapeB().held).toBe(true);
+      b.engine.resume('ui');
+      await b.clock.advance(50);
+      await b.settle();
+      expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+      expect(b.hwSim.unitsOf('B')[0]?.gear.snapshot().maxLevel).toBe(220);
+      b.engine.dispose();
+    },
+  );
+
+  it.each([0, 20, 60, 200])('looks again after a Resume %i ms after panic', async (gap) => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    const check = b.engine.recheckTapeB('ui');
+    for (let i = 0; i < 2000 && b.tapeB().state !== 'matches'; i++) await b.clock.advance(20);
+    await b.clock.advance(300);
+    void b.engine.panic();
+    await b.clock.advance(gap);
+    b.engine.resume('ui');
+    await b.drive(check);
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+    b.engine.dispose();
+  });
+
   it('holds tape B on a new connection that could not tell what it is, in either setting', async () => {
     const b = await bench('C5', '5C');
     b.hw.loses = (f) => decode(f.frame)?.id === 'QUERY_DEVICE_TYPE';
@@ -407,6 +488,21 @@ describe('a driver that does not match', () => {
     expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
     b.engine.dispose();
   });
+
+  it.each(['recheckTapeB', 'rescan'] as const)(
+    'is switched off by %s though it does not say what level it is at',
+    async (how) => {
+      const b = await bench('C5', 'C5');
+      await b.connect();
+      b.buttons('5C', 1);
+      b.hw.loses = (f) => decode(f.frame)?.id === 'QUERY_ACTUAL_LEVEL';
+      await b.drive(b.engine[how]('ui'));
+      await b.settle();
+      expect(b.tapeB()).toMatchObject({ state: 'differs', held: true });
+      expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
+      b.engine.dispose();
+    },
+  );
 
   it('is switched off by a scan asked for later, and a driver that matches is left lit by one', async () => {
     const b = await bench('C5', 'C5');

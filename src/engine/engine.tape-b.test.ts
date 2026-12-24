@@ -1,7 +1,7 @@
 /** Tape B in 5C, driven as one light by the whole engine on the simulated bench (ADR 0029). */
 import { describe, expect, it } from 'vitest';
 import { flushMicrotasks } from '../bus/clock.ts';
-import { broadcast, short } from '../dali/address.ts';
+import { broadcast, group, short } from '../dali/address.ts';
 import { frameText } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
@@ -452,6 +452,46 @@ describe('the same light in C5 and in 5C (app review)', () => {
       b.engine.dispose();
     },
   );
+
+  it('leaves outputs alone that are under a lowered ceiling already', async () => {
+    const b = await bench();
+    const set = [1, 31, 11, 0, 146];
+    for (const [i, value] of set.entries())
+      await b.ask({
+        kind: 'commands',
+        commands: [
+          value === 0
+            ? { id: 'OFF', address: short(i + 1) }
+            : { id: 'DAPC', address: short(i + 1), value },
+        ],
+      });
+    expect(b.levels()).toEqual(set);
+    expect(await b.drive(b.engine.setCeiling(170, 'ui'))).toEqual({ ok: true });
+    await b.settle();
+    expect(b.levels()).toEqual(set);
+    b.engine.dispose();
+  });
+
+  it('keeps its exact colour through OFF to a group it is not in, before the scan is over', async () => {
+    const b = simEngine({ tapeB: '5C' });
+    const channels = [254, 100, 30, 0, 0, 255] as const;
+    await b.drive(
+      b.engine.request({ kind: 'apply', address: 1, arc: 150, channels: channels }, 'ui'),
+    );
+    const levels = () => b.sim.unitsOf('B').map((u) => Math.round(u.gear.finalLevel()));
+    const lit = levels();
+    // Not lowered, though the drivers have not been read yet.
+    expect(lit[0]).toBe(150);
+    const shown = () => b.engine.snapshot().light.find((l) => l.address === 1)?.channels;
+    const before = shown();
+    const off = { kind: 'commands', commands: [{ id: 'OFF', address: group(3) }], light: true };
+    expect(await b.drive(b.engine.request(off as Intent, 'ui'))).toMatchObject({ ok: true });
+    expect(levels()).toEqual(lit);
+    expect(shown()).toEqual(before);
+    await b.settle();
+    expect(shown()).toEqual(before);
+    b.engine.dispose();
+  });
 
   it('does not take a scene for a dimmer light turned up past the ceiling', async () => {
     const b = await bench();

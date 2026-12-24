@@ -212,6 +212,16 @@ function stepFive(
   return { commands: together ? undefined : levelCommands(f, levels, was), light, levels };
 }
 
+/** The lights a group or a broadcast reaches. */
+export interface Hit {
+  /** Whether tape B is one of them. */
+  readonly mine: boolean;
+  /** The others. */
+  readonly others: readonly number[];
+  /** Whether tape B is in the group is not known yet. */
+  readonly perhaps?: boolean;
+}
+
 /** What a step up or down depends on in the driver. */
 export interface Steps {
   /** How many levels UP or DOWN moves an output. */
@@ -233,7 +243,7 @@ export function toOutputs(
   now: Now,
   commands: readonly Command[],
   ceiling: number,
-  reach: (a: Address) => { readonly mine: boolean; readonly others: readonly number[] },
+  reach: (a: Address) => Hit,
   steps: Steps = { dim: 9, fading: false, unfaded: (c) => c },
 ): { commands: Command[]; light?: LightState; levels?: readonly number[] } {
   const out: Command[] = [];
@@ -246,7 +256,12 @@ export function toOutputs(
       continue;
     }
     const own = a.kind === 'short' && a.n === f.address;
-    if (!own && (a.kind === 'short' || !reach(a).mine)) {
+    // OFF means the same to every output, so it needs no working out where it may not reach them.
+    const elsewhere = (): boolean => {
+      const hit = reach(a);
+      return !hit.mine || (c.id === 'OFF' && hit.perhaps === true);
+    };
+    if (!own && (a.kind === 'short' || elsewhere())) {
       out.push(c);
       continue;
     }

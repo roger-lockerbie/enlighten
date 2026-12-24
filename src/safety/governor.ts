@@ -848,6 +848,8 @@ export class Governor {
   }
 
   private factsFor(u: SimUnit): ColourFacts {
+    // One output of tape B in 5C is a plain dimmer, read yet or not. The five are added up elsewhere.
+    if (u.output !== undefined) return { tc: false, channels: 0 };
     const n = u.gear.shortAddress;
     const i = n === null ? undefined : this.info.get(n);
     if (i?.colour !== undefined) return i.colour;
