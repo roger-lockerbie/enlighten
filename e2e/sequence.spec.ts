@@ -1,6 +1,6 @@
 /**
  * E-sequence: a sequence's preview, export, check, run and stop (SPEC R5.4 to R5.6), a plan the
- * rate guard would refuse, and panic part way through a run (E-panic).
+ * flash limit would refuse, and panic part way through a run (E-panic).
  */
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
@@ -93,10 +93,11 @@ test('a sequence is built, saved, run to its end, and a flashing one is refused'
   await expect(page.getByTestId('verified')).toHaveText('2/2 verified', { timeout: 60_000 });
   await expect(page.getByTestId('sequences')).toContainText('Quick');
 
-  // On, off, on, off with no time between: the check says which rule refuses it, and Run sends none.
+  // On and off four times over with no time between is more than three flashes a second: the check
+  // says so, and Run sends none.
   await page.getByTestId('sequence-new').click();
   await page.getByTestId('sequence-name').fill('Flash');
-  for (const [i, arc] of [200, 0, 200, 0].entries()) {
+  for (const [i, arc] of [200, 0, 200, 0, 200, 0, 200, 0].entries()) {
     await page.getByTestId('step-add').click();
     await enter(page, `step-${String(i)}-look-level-right`, String(arc));
     await enter(page, `step-${String(i)}-s`, '0');
@@ -105,7 +106,7 @@ test('a sequence is built, saved, run to its end, and a flashing one is refused'
   await expect(page.getByTestId('run-message')).toContainText('The governor would refuse', {
     timeout: 60_000,
   });
-  await expect(page.getByTestId('run-message')).toContainText('Rate guard');
+  await expect(page.getByTestId('run-message')).toContainText('Flash limit');
   await page.getByTestId('run-start').click();
   await expect(page.getByTestId('run-message')).toContainText('The governor would refuse', {
     timeout: 60_000,
@@ -128,7 +129,6 @@ test('a run stops when a person stops it, and at panic', async ({ page }) => {
   await expect(page.getByTestId('run-ended')).toContainText('Stopped: Stopped by a person.');
 
   // Again, and this time Panic: the run ends and every light goes off.
-  await page.waitForTimeout(2500);
   await page.getByTestId('run-start').click();
   await expect(page.getByTestId('run-status')).toContainText('Running: "Wind down"', {
     timeout: 60_000,

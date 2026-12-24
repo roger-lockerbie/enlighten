@@ -66,6 +66,8 @@ describe('parseToWorker', () => {
 
   it('accepts the messages the page sends', () => {
     expect(parseToWorker({ type: 'init' })).toEqual({ type: 'init' });
+    const tapeB = { lightType: 'C5', order: ['R', 'G', 'B', 'WW', 'CW'] };
+    expect(parseToWorker({ type: 'init', tapeB })).toEqual({ type: 'init', tapeB });
     const token = new Uint8Array(32).fill(1);
     expect(parseToWorker({ type: 'init', token })).toEqual({ type: 'init', token });
     expect(parseToWorker({ type: 'heartbeat', visible: true })).toEqual({
@@ -80,9 +82,7 @@ describe('parseToWorker', () => {
       { op: 'setCeiling', arc: 200, confirmed: false },
       { op: 'unlock', unlock: 'reset', confirmed: true },
       { op: 'lock' },
-      { op: 'lock', unlock: 'rate' },
-      { op: 'swingLimit', n: 2 },
-      { op: 'canSee', can: true },
+      { op: 'lock', unlock: 'expert' },
       { op: 'request', intent: { kind: 'level', address: 1, arc: 100 } },
       { op: 'request', intent: { kind: 'raw', a: 1, b: 2 } },
       {
@@ -100,6 +100,16 @@ describe('parseToWorker', () => {
       },
       { op: 'rescan' },
       { op: 'reapplyProfile' },
+      { op: 'tapeB', setting: { lightType: '5C', order: ['G', 'R', 'B', 'CW', 'WW'] } },
+      { op: 'recheckTapeB' },
+      {
+        op: 'request',
+        intent: {
+          kind: 'commands',
+          commands: [{ id: 'OFF', address: { kind: 'short', n: 1 } }],
+          light: true,
+        },
+      },
       { op: 'commission', typed: 'commission' },
       { op: 'check', step: 'p2-limits', confirmed: true, note: 'n', skip: false },
       { op: 'check', step: 'p2-limits' },
@@ -115,6 +125,26 @@ describe('parseToWorker', () => {
     const bad = [
       { type: 'init', token: new Uint8Array(31) },
       { type: 'init', token: 'abc' },
+      { type: 'init', tapeB: { lightType: 'C2', order: ['R', 'G', 'B', 'WW', 'CW'] } },
+      { type: 'init', tapeB: { lightType: '5C' } },
+      {
+        type: 'call',
+        id: 1,
+        call: { op: 'tapeB', setting: { lightType: '5C', order: ['R', 'R', 'B', 'WW', 'CW'] } },
+      },
+      { type: 'call', id: 1, call: { op: 'tapeB', lightType: '5C' } },
+      {
+        type: 'call',
+        id: 1,
+        call: {
+          op: 'request',
+          intent: {
+            kind: 'commands',
+            commands: [{ id: 'OFF', address: { kind: 'short', n: 1 } }],
+            light: 1,
+          },
+        },
+      },
       { type: 'heartbeat' },
       { type: 'panic', id: -1 },
       { type: 'panic', id: 1.5 },
@@ -123,8 +153,11 @@ describe('parseToWorker', () => {
       { type: 'call', id: 1, call: { op: 'setCeiling', arc: 200 } },
       { type: 'call', id: 1, call: { op: 'unlock', unlock: 'all', confirmed: true } },
       { type: 'call', id: 1, call: { op: 'lock', unlock: 'all' } },
-      { type: 'call', id: 1, call: { op: 'swingLimit', n: 4 } },
-      { type: 'call', id: 1, call: { op: 'canSee', can: 'yes' } },
+      // The rate unlock, its limit and the question it rested on are gone (ADR 0028).
+      { type: 'call', id: 1, call: { op: 'unlock', unlock: 'rate', confirmed: true } },
+      { type: 'call', id: 1, call: { op: 'lock', unlock: 'rate' } },
+      { type: 'call', id: 1, call: { op: 'swingLimit', n: 2 } },
+      { type: 'call', id: 1, call: { op: 'canSee', can: true } },
       {
         type: 'call',
         id: 1,
@@ -222,6 +255,7 @@ describe('parseFromWorker', () => {
     switches: [],
     latched: false,
     ceilingArc: 220,
+    tapeB: { type: 'C5', state: 'matches' },
   };
   it('accepts what the worker sends', () => {
     expect(parseFromWorker({ type: 'snapshot', snapshot: snap })?.type).toBe('snapshot');

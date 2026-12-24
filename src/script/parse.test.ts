@@ -87,7 +87,7 @@ describe('parseScript', () => {
 
   it('refuses every command a script may not use', () => {
     const lines: Record<string, string> = {
-      unlock: 'unlock rate',
+      unlock: 'unlock reset',
       lock: 'lock',
       target: 'target sim',
       run: 'run x',

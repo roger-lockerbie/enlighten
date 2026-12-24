@@ -1,6 +1,6 @@
 # ADR 0022: on hardware, colour gear takes a level only in one moment
 
-Status: accepted
+Status: accepted. Superseded by ADR 0028.
 
 Date: 2026-11-26
 

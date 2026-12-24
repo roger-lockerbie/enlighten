@@ -82,6 +82,20 @@ export function takes(
   return control === 'tc' ? facts.colour.tc : facts.colour.channels > 0;
 }
 
+/**
+ * Whether gear lights its whites or its three colours and never both, as the DA5-L does in C5: it takes
+ * a colour temperature, and has channels but no white among them (ADR 0025).
+ */
+export function oneSided(facts: Pick<DriverFacts, 'colour'> | undefined): boolean {
+  const c = facts?.colour;
+  return c?.tc === true && c.channels > 0 && c.channels <= 3;
+}
+
+/** How many RGBWAF channels an address reports. All six when it has not been read. */
+export function channelsOf(facts: Pick<DriverFacts, 'colour'> | undefined): number {
+  return facts?.colour?.channels ?? 6;
+}
+
 /** SPEC D2: colour temperature when the gear says it is Tc capable, RGBWAF channels otherwise. */
 export function chooseDrive(
   deviceTypes: readonly number[],

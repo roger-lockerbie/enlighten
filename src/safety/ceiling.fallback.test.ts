@@ -60,7 +60,7 @@ describe('sendFresh', () => {
     expect(calls).toEqual([]);
   });
 
-  it('waits for the time the rate guard gives, then sends again', async () => {
+  it('waits for the time the governor gives, then sends again', async () => {
     const { r, calls, waits } = await run([{ kind: 'refused', reason: 'held', retryAt: 1400 }]);
     expect(r).toBe('done');
     expect(waits).toEqual([400]);
@@ -88,7 +88,7 @@ describe('sendFresh', () => {
     expect(waits).toEqual([]);
   });
 
-  it('with no deadline, waits however long the rate guard asks', async () => {
+  it('with no deadline, waits however long the governor asks', async () => {
     const { r, calls } = await run(
       [{ kind: 'refused', reason: 'held', retryAt: 60_000 }],
       () => [DAPC],
@@ -221,7 +221,7 @@ describe('lowering the ceiling when the light goes out before the hold alone', (
   });
 });
 
-describe('lowering the ceiling during an open-ended hold', () => {
+describe('lowering the ceiling while the addresses are held', () => {
   it('waits for the hold through its quarter-second retries and sends both drivers as one', async () => {
     const b = makeBench({ target: 'simulator', sim: Simulator.benchWithChannels({ at: 1000 }) });
     await b.ready();
@@ -234,11 +234,11 @@ describe('lowering the ceiling during an open-ended hold', () => {
       expect(lit.kind).toBe('done');
       await b.clock.advance(3000);
     }
-    // As while the simulated bench is rebuilt: an open hold, which ends 3 s later.
+    // As while the simulated bench is rebuilt: both addresses held, and let go 3 s later.
     const start = b.clock.now();
-    b.governor.holdLightChanges(start + 60_000, 'rebuilding', 250);
+    b.governor.holdAddresses([0, 1], 'the simulated bench is being rebuilt', 250);
     b.clock.at(start + 3000, () => {
-      b.governor.holdLightChanges(start + 3000, 'rebuilding');
+      b.governor.releaseAddresses([0, 1]);
     });
     const inner = asSubmit(b);
     const sent: string[] = [];
@@ -255,6 +255,7 @@ describe('lowering the ceiling during an open-ended hold', () => {
     expect(r.ok).toBe(true);
     const first = sent.findIndex((l) => l.endsWith('done'));
     expect(sent[first]).toBe('hold under the new ceiling: 6: done');
+    expect(first).toBeGreaterThan(5);
     expect(sent.slice(0, first).every((l) => l === 'hold under the new ceiling: 6: refused')).toBe(
       true,
     );

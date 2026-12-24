@@ -21,11 +21,9 @@ async function settled(page: Page, mount: number): Promise<void> {
 }
 
 /**
- * Run a console line and wait for the answer it should give. The rate guard holds a hard step that
- * follows another too soon, so the lines are spaced as a person would space them.
+ * Run a console line and wait for the answer it should give.
  */
 async function run(page: Page, line: string, answer: string | RegExp): Promise<void> {
-  await page.waitForTimeout(2200);
   await typeLine(page, line);
   await expect(consoleLog(page)).toContainText(answer, { timeout: 15_000 });
 }

@@ -93,14 +93,14 @@ test('an unlock needs its name typed, and a raise of the ceiling its value', asy
   const w = await openApp(page);
   await openConsole(page);
   const log = consoleLog(page);
-  await typeLine(page, 'unlock rate');
-  await expect(page.getByTestId('console-status')).toContainText('Type rate');
+  await typeLine(page, 'unlock expert');
+  await expect(page.getByTestId('console-status')).toContainText('Type expert');
   await typeLine(page, 'no');
   await expect(log).toContainText('Not confirmed. Nothing changed.');
   await expect(page.getByTestId('unlocks')).toContainText('none');
-  await typeLine(page, 'unlock rate');
-  await typeLine(page, 'rate');
-  await expect(log).toContainText('Unlocked rate until the page reloads.');
+  await typeLine(page, 'unlock expert');
+  await typeLine(page, 'expert');
+  await expect(log).toContainText('Unlocked expert until the page reloads.');
   await typeLine(page, 'lock');
   await expect(log).toContainText('Every unlock dropped.');
   // Lowering is at once; raising asks for the value.

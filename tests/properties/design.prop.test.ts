@@ -4,8 +4,7 @@
  * P-plan: any sequence the check accepts runs on the simulator without a refusal and ends close to
  * its planned end.
  * P-effect: for any effect and any settings in range, the check refuses it, or it runs with no
- * refusal. Either way the simulator's output trace keeps every clause of S3, at the default swing
- * limit and with the rate unlock at three.
+ * refusal. Either way the light the simulated drivers put out keeps to three flashes a second (S3).
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -32,17 +31,21 @@ interface Start {
   readonly arcs: readonly [number, number, number];
   readonly mirek: number;
   readonly extra: boolean;
+  /** Tape B's light type: one colour light, or five outputs driven as one (ADR 0029). */
+  readonly tapeB?: '5C';
 }
 
-const start: fc.Arbitrary<Start> = fc.record({
-  arcs: fc.tuple(
-    fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
-    fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
-    fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
-  ),
-  mirek: fc.integer({ min: 154, max: 370 }),
-  extra: fc.boolean(),
-});
+const start: fc.Arbitrary<Start> = fc
+  .record({
+    arcs: fc.tuple(
+      fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
+      fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
+      fc.oneof(fc.constant(0), fc.integer({ min: 86, max: 220 })),
+    ),
+    mirek: fc.integer({ min: 154, max: 370 }),
+    extra: fc.boolean(),
+  })
+  .chain((s) => fc.constantFrom(s, { ...s, tapeB: '5C' as const }));
 
 const colour: fc.Arbitrary<LookColour> = fc.oneof(
   fc.constant<LookColour>({ kind: 'none' }),
@@ -104,8 +107,11 @@ interface Outcome {
 }
 
 /** Set the bench up, run one definition, and record the simulator's output throughout. */
-async function runOne(def: RunDef, from: Start, swings: number): Promise<Outcome> {
-  const b = simEngine({ extras: from.extra ? [{ address: 7, lightType: 'C2' }] : [] });
+async function runOne(def: RunDef, from: Start): Promise<Outcome> {
+  const b = simEngine({
+    extras: from.extra ? [{ address: 7, lightType: 'C2' }] : [],
+    ...(from.tapeB === undefined ? {} : { tapeB: from.tapeB }),
+  });
   const live: { rec?: TraceRecorder } = {};
   const drive = async <T>(p: Promise<T>): Promise<T> => {
     const st: { done: boolean; value?: T } = { done: false };
@@ -120,7 +126,7 @@ async function runOne(def: RunDef, from: Start, swings: number): Promise<Outcome
       const n = b.clock.next();
       if (n === undefined) break;
       await b.clock.advanceTo(n);
-      live.rec?.record(b.clock.now());
+      live.rec?.record();
     }
     return st.value as T;
   };
@@ -135,12 +141,12 @@ async function runOne(def: RunDef, from: Start, swings: number): Promise<Outcome
     const end = b.clock.now() + ms;
     while (b.clock.now() < end) {
       await b.clock.advance(Math.min(500, end - b.clock.now()));
-      live.rec?.record(b.clock.now());
+      live.rec?.record();
     }
   };
   await idle();
   await pass(3000);
-  // The starting levels, each with a fade and time for the guard between them.
+  // The starting levels, each with a fade and time for it to end.
   const addresses = from.extra ? [0, 1, 7] : [0, 1];
   for (const [i, n] of addresses.entries()) {
     const arc = from.arcs[i] ?? 0;
@@ -159,11 +165,7 @@ async function runOne(def: RunDef, from: Start, swings: number): Promise<Outcome
     );
     await pass(3000);
   }
-  if (swings > 1) {
-    expect(b.engine.unlock('rate', 'ui', true).ok).toBe(true);
-    expect(b.engine.setSwingLimit(swings, 'ui').ok).toBe(true);
-  }
-  const rec = new TraceRecorder(b.sim, b.clock.now());
+  const rec = new TraceRecorder(b.sim, b.log);
   live.rec = rec;
   const r = await drive(b.engine.runDesign(def, 'ui'));
   const began = b.engine.snapshot().run;
@@ -188,74 +190,72 @@ async function runOne(def: RunDef, from: Start, swings: number): Promise<Outcome
     outcome: last?.outcome,
     text: last?.text ?? '',
     overMs,
-    problems: rateProblems(rec, swings),
+    problems: rateProblems(rec),
   };
 }
 
 describe('P-plan: a sequence the check accepts runs as planned', () => {
-  for (const swings of [1, 3])
-    it(
-      `keeps the rate rules and is never refused part way, at a swing limit of ${String(swings)}`,
-      async () => {
-        await fc.assert(
-          fc.asyncProperty(sequence, start, async (seq, from) => {
-            const o = await runOne({ kind: 'sequence', sequence: seq }, from, swings);
-            expect(o.problems).toEqual([]);
-            if (!o.started) return;
-            // Stopped only by this test, at its limit: never by a refusal.
-            expect(o.outcome === 'refused' ? o.text : 'not refused').toBe('not refused');
-            // A run that finished ended within two seconds of its planned end (SPEC S5.3).
-            if (o.outcome === 'finished') expect(o.overMs).toBeLessThan(2000);
-          }),
-          {
-            numRuns: RUNS,
-            examples: [
-              // Found at 120 runs (seed -59731273): a colour change planned for lights that were
-              // off, chained across two fades, lit them at their minimum between the fades. The
-              // planner now keeps them off. What the guard then let through is S9-P1.
-              [
-                {
-                  name: 'P',
-                  steps: [
-                    {
-                      target: short(1),
-                      arc: 0,
-                      colour: { kind: 'tc', mirek: 154 },
-                      durationMs: 0,
-                    },
-                    {
-                      target: broadcast,
-                      arc: 0,
-                      colour: { kind: 'rgbwaf', channels: [0, 157, 175, 7, 55, 255] },
-                      durationMs: 170_000,
-                    },
-                  ],
-                },
-                { arcs: [0, 86, 86], mirek: 154, extra: false },
-              ],
+  it(
+    'keeps the rate rules and is never refused part way',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(sequence, start, async (seq, from) => {
+          const o = await runOne({ kind: 'sequence', sequence: seq }, from);
+          expect(o.problems).toEqual([]);
+          if (!o.started) return;
+          // Stopped only by this test, at its limit: never by a refusal.
+          expect(o.outcome === 'refused' ? o.text : 'not refused').toBe('not refused');
+          // A run that finished ended within two seconds of its planned end (SPEC S5.3).
+          if (o.outcome === 'finished') expect(o.overMs).toBeLessThan(2000);
+        }),
+        {
+          numRuns: RUNS,
+          examples: [
+            // Found at 120 runs (seed -59731273): a colour change planned for lights that were
+            // off, chained across two fades, lit them at their minimum between the fades. The
+            // planner now keeps them off.
+            [
+              {
+                name: 'P',
+                steps: [
+                  {
+                    target: short(1),
+                    arc: 0,
+                    colour: { kind: 'tc', mirek: 154 },
+                    durationMs: 0,
+                  },
+                  {
+                    target: broadcast,
+                    arc: 0,
+                    colour: { kind: 'rgbwaf', channels: [0, 157, 175, 7, 55, 255] },
+                    durationMs: 170_000,
+                  },
+                ],
+              },
+              { arcs: [0, 86, 86], mirek: 154, extra: false },
             ],
-          },
-        );
-      },
-      timeout(RUNS, 4000),
-    );
+          ],
+        },
+      );
+    },
+    timeout(RUNS, 4000),
+  );
 });
 
 describe('P-effect: the check refuses an effect, or it runs clean', () => {
-  for (const swings of [1, 3])
-    it(
-      `keeps the rate rules for any effect and settings, at a swing limit of ${String(swings)}`,
-      async () => {
-        await fc.assert(
-          fc.asyncProperty(effect, start, async (def, from) => {
-            const o = await runOne({ kind: 'effect', effect: def }, from, swings);
-            expect(o.problems).toEqual([]);
-            if (!o.started) return;
-            expect(o.outcome === 'refused' ? o.text : 'not refused').toBe('not refused');
-          }),
-          { numRuns: RUNS },
-        );
-      },
-      timeout(RUNS, 4000),
-    );
+  it(
+    'keeps the rate rules for any effect and settings',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(effect, start, async (def, from) => {
+          const o = await runOne({ kind: 'effect', effect: def }, from);
+          expect(o.problems).toEqual([]);
+          if (!o.started) return;
+          expect(o.outcome === 'refused' ? o.text : 'not refused').toBe('not refused');
+        }),
+        { numRuns: RUNS },
+      );
+    },
+    timeout(RUNS, 4000),
+  );
 });

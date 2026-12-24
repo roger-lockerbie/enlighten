@@ -26,13 +26,17 @@ The preview (2) is what will be sent, and when.
 
 The fades are the part to read. No driver can fade for 25 minutes, so the planner made the rise from two fades, 16 minutes and 9, with a level in between chosen so that the two together follow the line one long fade would have followed. Five changes, and the drivers do the rest.
 
+Above the table, the page says anything you should know about the plan. For tape B in C5 that can be "it shows the nearest colour", when a step has white and colour together. When changes come close together, it says how long the longest one waits for those before it, and it warns when the plan needs more frames than the bus carries. That happens sooner on Hardware and Both, where the plan is timed at the hasseb's pace.
+
 "Every frame and its time" opens the list of frames, if you want to see the bus itself.
 
 ## Check, then run
 
 "Check" (3) runs the plan on a copy of the simulated bench, with the governor's own code, faster than real time. It reports what would be refused, in the governor's words, and changes nothing.
 
-"Run" (4) starts it. A plan the governor would refuse does not start at all. While it runs, the page shows where it is, and Stop ends it. Panic ends it too.
+"Run" (4) starts it. On the simulator, a plan the governor would refuse does not start at all. While it runs, the page shows where it is, and Stop ends it. Panic ends it too.
+
+On Hardware and Both a sequence runs the same way, but nothing is checked ahead: the governor judges each change as it is sent, and a change it refuses ends the run with the reason. Check it on the simulator first.
 
 ## Make one
 
@@ -43,9 +47,13 @@ The fades are the part to read. No driver can fade for 25 minutes, so the planne
 
 A step that changes nothing sends nothing. That is how to make a pause: a step to the same level, lasting as long as the pause.
 
-## What the rate guard will not let a sequence do
+A sequence made with tape B in C5 plays in 5C, and the other way round. In 5C a fade between two colours of 4 seconds or longer shows as two changes, by way of [the colour half way](05-fades.md#fades-between-colours).
 
-Try a sequence of steps that go up and down with no time between them, and Check says the governor would refuse it, with the rule. Steps in one direction pass. A sequence is held to the same limits as your hand on a slider. The planner tells you before the run, not during it.
+## What the flash limit will not let a sequence do
+
+Try a sequence that sends one tape to 30% and back to 0 four times, each step with no time, and Check says the governor would refuse it. That is a fourth flash inside one second. Three pass, and so does the same sequence with half a second to each step. A sequence is held to the same limit as your hand on a slider, and nothing slower than strobing is held at all.
+
+On tape B in 5C a change from one colour to another can be a flash by itself. The tape is brighter between the two when it jumps, and darker half way when it fades. Allow each such change half a second or more. Check refuses a sequence that goes much faster.
 
 ## Long runs and the browser
 
@@ -59,6 +67,6 @@ There is a limit to this. If the browser suspends the page, or the computer slee
 
 ## What to keep from this chapter
 
-- The preview is the whole truth of what will be sent.
-- Check before Run. A refused plan never starts.
+- The preview is the whole truth of what will be sent, and says when tape B will show something else.
+- Check before Run. On the simulator a refused plan never starts.
 - Long fades are the drivers' work. The app only starts them.

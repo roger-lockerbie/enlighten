@@ -16,7 +16,7 @@ import {
   type FromWorker,
   type ToWorker,
 } from '../engine/protocol.ts';
-import { fitBench, unitProfile } from '../sim/settings.ts';
+import { DEFAULT_TAPE_B, extraClash, fitBench, unitProfile } from '../sim/settings.ts';
 import { DEFAULT_CEILING_ARC } from '../safety/governor.ts';
 import { extraUnit, Simulator } from '../sim/simulator.ts';
 import { ServerTransport, type WebSocketLike } from '../transport/server.ts';
@@ -47,12 +47,16 @@ function start(m: Extract<ToWorker, { type: 'init' }>): Engine {
   const timing = withFloors({});
   // A stored set-up that cannot hold the starting ceiling starts from its defaults (SPEC R6.5).
   const bench = fitBench(m.bench ?? {}, m.ceilingArc ?? DEFAULT_CEILING_ARC);
+  const tapeB = m.tapeB ?? DEFAULT_TAPE_B;
+  const settings = { ...bench.B.settings, outputs5C: tapeB.order };
   const sim = Simulator.bench({
     at: clock.now(),
     a: unitProfile('A', bench.A),
-    b: unitProfile('B', bench.B),
+    b: unitProfile('B', { ...bench.B, settings }),
+    tapeB: tapeB.lightType,
   });
-  const extras = m.extras ?? [];
+  // An extra at an address tape B takes in 5C is left out: two drivers cannot share one.
+  const extras = (m.extras ?? []).filter((x) => extraClash([x], tapeB.lightType) === undefined);
   for (const x of extras) sim.add(extraUnit(x, clock.now()));
   const simTransport = new SimTransport(sim, clock, timing);
   let hardware: ServerTransport | undefined;
@@ -80,6 +84,8 @@ function start(m: Extract<ToWorker, { type: 'init' }>): Engine {
     timing,
     bench,
     extras,
+    tapeB: tapeB.lightType,
+    outputs5C: tapeB.order,
     dryTransport: (copy, virtual) => new SimTransport(copy, virtual, timing),
     wallNow: () => Date.now(),
     ...(m.ceilingArc === undefined ? {} : { ceilingArc: m.ceilingArc }),
@@ -109,10 +115,6 @@ async function handle(e: Engine, call: Call): Promise<CallResult> {
     case 'lock':
       e.lock(call.unlock);
       return { ok: true };
-    case 'swingLimit':
-      return e.setSwingLimit(call.n, src);
-    case 'canSee':
-      return e.answerCanSee(call.can, src);
     case 'request':
       return e.request(call.intent, src);
     case 'rescan':
@@ -139,6 +141,10 @@ async function handle(e: Engine, call: Call): Promise<CallResult> {
       return e.setBench(call.setup, src);
     case 'extras':
       return e.setExtras(call.extras, src);
+    case 'tapeB':
+      return e.setTapeB(call.setting.lightType, call.setting.order, src);
+    case 'recheckTapeB':
+      return e.recheckTapeB(src);
     case 'planCheck':
       return e.planCheck(call.run, src);
     case 'runPlan':

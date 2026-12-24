@@ -120,7 +120,7 @@ export const CHECK_STEP_INFO: readonly CheckStepInfo[] = [
     id: 'p3-throughput',
     part: 3,
     title: 'Throughput',
-    how: 'One hundred commands, then one hundred queries, each sent when the last result arrives. The commands are DTR0 loads: the same 16-bit frame with no reply as a level command, and no light changes, so the rate guard does not slow them.',
+    how: 'One hundred commands, then one hundred queries, each sent when the last result arrives. The commands are DTR0 loads: the same 16-bit frame with no reply as a level command, and no light changes, so the flash limit does not slow them.',
     kind: 'auto',
   },
   {

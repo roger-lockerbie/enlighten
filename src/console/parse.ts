@@ -23,7 +23,7 @@ import {
 
 export type Target = readonly Address[];
 export type Channels6 = readonly [number, number, number, number, number, number];
-export type UnlockName = 'rate' | 'reset' | 'expert';
+export type UnlockName = 'reset' | 'expert';
 export type TargetName = 'simulator' | 'hardware' | 'both';
 
 /** What `query <addr> <what>` asks: a summary, a group of queries, or one query by id. */
@@ -153,7 +153,7 @@ export const QUERY_WORDS: Readonly<Record<string, QueryWhat>> = {
   tc: 'tc',
 };
 
-export const UNLOCKS: readonly UnlockName[] = ['rate', 'reset', 'expert'];
+export const UNLOCKS: readonly UnlockName[] = ['reset', 'expert'];
 const TARGETS: Readonly<Record<string, TargetName>> = {
   sim: 'simulator',
   simulator: 'simulator',
@@ -588,7 +588,7 @@ export function parseLine(line: string, ctx: ParseContext): ParseResult {
       const w = word(args[0]);
       if (name === 'lock' && n === 0) return ok({ cmd: 'lock' });
       const u = UNLOCKS.find((x) => x === w);
-      if (u === undefined || n > 1) return fail(`${name} takes rate, reset or expert.`);
+      if (u === undefined || n > 1) return fail(`${name} takes reset or expert.`);
       return ok(name === 'lock' ? { cmd: 'lock', name: u } : { cmd: 'unlock', name: u });
     }
     case 'run': {

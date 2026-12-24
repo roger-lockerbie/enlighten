@@ -4,14 +4,21 @@
   in the Simulator target only and never reach the hardware.
 -->
 <script lang="ts">
-  import { EXTRA_MIN_ADDRESS, MAX_EXTRAS, type ExtraUnit } from '../../sim/settings.ts';
+  import {
+    EXTRA_MIN_ADDRESS,
+    MAX_EXTRAS,
+    suggestExtraAddress,
+    type ExtraUnit,
+  } from '../../sim/settings.ts';
   import NumberField from '../components/NumberField.svelte';
   import type { AppState } from '../state.svelte.ts';
 
   let { app }: { app: AppState } = $props();
 
   const extras = $derived(app.snap?.extras ?? []);
-  let address = $state(EXTRA_MIN_ADDRESS);
+  // The address offered moves on as drivers are added, until a person sets one.
+  let typed = $state<number | undefined>(undefined);
+  const address = $derived(typed ?? suggestExtraAddress(extras) ?? EXTRA_MIN_ADDRESS);
   let lightType = $state<ExtraUnit['lightType']>('C5');
   let message = $state('');
 
@@ -23,6 +30,7 @@
       return;
     }
     app.update({ extras: next });
+    typed = undefined;
     message = done;
   }
 
@@ -40,6 +48,7 @@
   <p class="muted">
     The bench has two drivers. Up to {MAX_EXTRAS} more can be simulated, each a DA5-L with the default
     settings. They exist in the simulator only. A change turns the drivers that go off and scans again.
+    Tape B takes addresses 2 to 5 as well in 5C, so new drivers are offered addresses from 6.
   </p>
   {#if extras.length > 0}
     <ul data-testid="extras">
@@ -68,7 +77,7 @@
       min={EXTRA_MIN_ADDRESS}
       max={63}
       onchange={(v: number) => {
-        address = v;
+        typed = v;
       }}
       testid="extra-address"
     />

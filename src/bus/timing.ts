@@ -42,6 +42,13 @@ export const DEFAULT_TIMING: BusTiming = {
 export const HASSEB_PACE = { frameMinMs: 120, twiceMinMs: 290 } as const;
 
 /**
+ * What one frame takes through the hasseb on average, with the settling time: 160 ms, 6.3 frames a
+ * second, and 320 ms for a send-twice pair. For saying what a plan costs, where the least time seen
+ * would make it look cheaper than it is.
+ */
+export const HASSEB_MEAN = { frameMinMs: 145, twiceMinMs: 304 } as const;
+
+/**
  * Floors no setting may go below: the priority 2 minimum for a first frame (29.1 ms a command), the
  * priority 1 minimum inside a transaction, and the earliest reply (5.5 ms) with a 7.5 ms backward frame.
  */

@@ -1,6 +1,6 @@
 # ADR 0011: The core as built, and the rate guard's exact rules
 
-Status: accepted
+Status: accepted. The rate guard's parts are superseded by ADR 0028.
 
 Date: 2026-11-14
 

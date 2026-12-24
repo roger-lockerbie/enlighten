@@ -50,6 +50,8 @@ There are gaps. Above 160 seconds the steps are whole minutes, so nothing lies b
 | Dim up and dim down, held                       | At the fade rate, a separate setting |
 | Off, and a nudge of one step                    | Never. They are instant              |
 
+Dim up, Dim down or a nudge during a fade stops the fade where it is.
+
 Off is always instant. To fade to off, send a level of 0 with a fade set:
 
 ```console
@@ -57,21 +59,32 @@ fade 0 4s
 level 0 0
 ```
 
-## Fades and the rate guard
+## Fades and the flash limit
 
-The rate guard limits fast changes, and a fade is how to stay on its right side. A change over 0.7 seconds or longer is not a hard step, however large it is. A sudden jump from dim to bright is.
+You do not need a fade to get a change through. The app holds nothing back but flashing: more than three full flashes in any one second, on one light or in the room. A flash is a change up and a change down again, each by a tenth of the light or more. A jump from dark to the ceiling is half a flash, so it goes at once, and so does the next one. One kind of change is a whole flash by itself: a colour on tape B in 5C that is brighter, or darker, on its way than at either end ([chapter 15](15-tape-b.md#what-it-costs-in-5c)).
 
-If you move a level back and forth quickly with no fade, the app starts to hold your changes and says "waiting" with the reason. Set a fade of a second or more and the same changes go through.
+Fades run on every driver, on hardware as on the simulator, and any number of them at the same time. A fade that a new level cuts short counts for the part that ran.
+
+If you do reach the limit, by switching a tape on and off as fast as the bus goes, the app says "waiting" with the reason and sends the change within about a second.
+
+## Fades between colours
+
+On tape A, and on tape B in C5, one driver fades from one colour to the other. In 5C tape B is five dimmers, and each fades its own output. White and colour can then cross over in a fade, which C5 cannot do. The cost is in the middle of the way: with red going down as blue comes up, both are dim half way.
+
+For that reason a sequence or an effect that fades tape B between two colours in 5C, over 4 seconds or longer, goes by way of the colour half way. You see it in the preview as two changes for one step. A fade you set by hand on the Playground is a single fade.
+
+> [!WARNING] Untried on hardware (HW-15)
+> No colour fade in 5C has been seen on the real tape, with the point half way or without it.
 
 ## Why long fades are worth having
 
 A driver can fade for 16 minutes by itself. A night-time rise, a slow wind-down in the evening, a sunrise: each can be one or two commands, after which the driver does the work. If the computer sleeps or the browser tab is suspended mid-fade, the light keeps moving.
 
 > [!WARNING] Untried on hardware (HW-08)
-> The DA5-L's fades were measured on 2026-12-23 with a script that goes round the app. A level fade and a colour temperature fade take the time set (4 and 16 seconds were tried). A fade up from off starts with a visible first step, and a fade down to off is steppy as it ends. A new level during a fade turns it round and takes a fresh fade time. OFF during a fade is dark at once. A change between tape B's whites and its colours is always a jump, whatever fade is set. The other fade times, and DAPC sequences, have not been tried. The app still does not rely on fades on hardware: that rule is relaxed in a later change.
+> The DA5-L's fades were measured on 2026-12-23 with a script that goes round the app. A level fade and a colour temperature fade take the time set (4 and 16 seconds were tried). A fade up from off starts with a visible first step, and a fade down to off is steppy as it ends. A new level during a fade turns it round and takes a fresh fade time. OFF during a fade is dark at once. In C5 a change between tape B's whites and its colours is always a jump, whatever fade is set. The other fade times, and DAPC sequences, have not been tried. The app sends every one of them to a real driver when you ask.
 
 ## What to keep from this chapter
 
 - The driver fades, not the app. Set the fade, then send the level.
 - A driver has a fixed set of times. The app picks the nearest and says which.
-- A fade of 0.7 seconds or more keeps a large change from being a hard step.
+- A fade is there for how the light feels. The flash limit does not ask for one.

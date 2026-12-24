@@ -1,6 +1,6 @@
 # ADR 0005: The rate guard and panic
 
-Status: accepted
+Status: accepted. The rate guard's parts are superseded by ADR 0028.
 
 Date: 2026-11-14
 

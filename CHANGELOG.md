@@ -4,6 +4,54 @@ All notable changes to this project are recorded here. The format follows Keep a
 
 ## Unreleased
 
+Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer slows the lights (ADR 0028 and ADR 0029).
+
+### Added
+
+- **Tape B's light type.** One setting on the Devices page, C5 or 5C, kept in the browser and in a workspace file. Looks, sequences, effects, mounts and names play in both with nothing changed. In 5C the driver's five outputs are driven as one light at address 1.
+- **White and colour together** in 5C, on the Playground and in looks, sequence steps and the console. In C5 the same design shows the nearest colour, and the app says so.
+- **A check of the real driver's light type** on connecting, on a scan and when the setting changes. While the two differ, tape B is left alone apart from OFF, and Devices gives the button steps.
+- In 5C the app says which address lights which colour, keeps the five outputs in group 15, and takes a colour fade of 4 s or longer by way of the colour half way.
+- A place to note the PWM frequency, which DALI can neither read nor set.
+- Effects and Sequences show the bus at the pace of the target in use, how long a change waits, and a warning when a plan needs more frames than the bus carries.
+- Check, and the line at the end of a run, say what the governor changed, and how often: a level lowered for the ceiling, or a fade to off that went off at once. A run that is stopped says it too.
+- `tools/pace_bench.py` and `tools/bench_5c.py`, for bench session 3 (`docs/BENCH_SESSION_3.md`), with a workspace to import.
+- The simulator models the DA5-L in 5C, and the fake hasseb has tape B in either light type.
+
+### Changed
+
+- **The rate guard is one flash limit:** no more than three full flashes a second from any light or the room. The holds, waits, forced steps, fade refusals and the `rate` unlock are gone (the owner's decision, ADR 0028). Fades, sliders and all ten effects run on the real tapes, and commands to a group or to all are allowed.
+- A colour goes out with its level in one transaction. In C5 that is six frames through the hasseb, about 1 s, where it took 4.6 s. In 5C it is up to five, about 0.8 s.
+- Hue drift and accent tint work beside white in 5C. In C5 they are still refused on a driver lit by its whites.
+- Workspace files are version 6 and preferences version 5. Older ones load with tape B in C5.
+
+### Fixed
+
+- A scene of a colour recalled on tape B kept its colour only until the next level. A "no change" colour left waiting in the driver after a slot write or the safety profile brought the other side back. It is cleared now, on both tapes.
+- An address that no longer answers a scan is no longer shown as verified.
+- An empty scene slot no longer makes the app forget the colour that is lit.
+- Writing a look to a slot, or the safety profile again, no longer stops a fade that is running. The slot write is refused until the fade ends.
+- The flash limit counts the light between two outputs of tape B in 5C. From one white to the other the tape is twice as bright for a moment, and swapped fast through the hasseb that made up to 4 flashes a second. The dark moment as one output fades into another counts too. So does strong red that comes and goes inside a fade. Colour sliders, Apply and sequences in 5C send a colour in whichever order the limit lets through, so sliders wait less than before. A look applied in 5C that the limit holds waits and is not lost. Nothing in C5 is sent later.
+- OFF goes ahead of everything that waits, and nothing asked for before it puts the light on again. Before, a slider value or a scene that the flash limit held could light a tape again after OFF, in C5 and in 5C.
+- Each light keeps what was asked for it last. A change that waited could go over a newer one: a scene for both tapes over a look for one of them, or a held slider value over a look. A slider's last value is no longer lost to a request that was refused, a step up or down, or a scene that leaves the light alone. It does not come back over a light that has been dimmed past it since. In 5C a button for tape A no longer waits behind looks for tape B. A look for tape A that the flash limit holds while tape B is in 5C now waits, and is not lost.
+- The flash limit counts a driver that steps brighter while an earlier fade takes it down. Before, tape A could hide it. A level of 0 that would light a tape first is sent as OFF: from under its lowest level, or with a colour that waits and is too much for the limit or the ceiling.
+- The flash limit counts a waiting colour that a level brings in.
+- The flash limit counts what a new MIN or MAX LEVEL does to a light on a fade, and no longer forgets the flashes just before a transaction that takes more than a second. It dates the end of a fade right, and holds fewer changes that do not flash.
+- In 5C, OFF for tape B while its driver is being looked at reaches all five outputs, and so does a slider let go at 0 just before. It went to one.
+- In 5C, Stop for a run no longer ends a slider's last value, and a colour picked right after Panic and Resume no longer lights tape B again.
+- The flash limit no longer holds colours on tape B as tape A fades slowly after a new MAX LEVEL, or a colour that is exactly 80% red as its level rises.
+- A driver changed at its buttons and scanned again is no longer taken as verified when its MAX LEVEL reads above the ceiling.
+- After "On" the app asks a light on Hardware for its level, once its fade is over. Before, dimming two tapes together could be held until a level was set.
+- The flash limit counts commands to an address that did not answer a scan, as its supply may be back.
+- The safety profile asks again for a reply that was lost, up to three times.
+- A level sent while the drivers are being scanned is no longer cut to about 5% on a colour driver.
+- A colour driver no longer loses its stored colours when the safety profile is written after a scan that was stopped, or during one.
+- A list of device types asked for by hand is no longer ended by the app's own background question.
+- Tape B's light type is found while tape A is being moved.
+- A colour sent while a driver is being scanned is no longer refused as one it does not have.
+
+## Stage 12, not yet released
+
 The first day on hardware (Stage 12): a real hasseb, two DA5-L drivers and both tapes. ADR 0025 and ADR 0026 record what was found.
 
 ### Measured

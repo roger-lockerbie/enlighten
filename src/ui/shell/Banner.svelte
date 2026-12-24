@@ -1,6 +1,6 @@
 <!--
   The banner line under the top bar (docs/UI.md section 2): states that need an answer. The panic
-  latch with Resume, a lost connection, the can-you-see question, an unverified driver, a stored
+  latch with Resume, a lost connection, tape B in the wrong light type, an unverified driver, a stored
   record set aside, and a saved ceiling above the default waiting to be confirmed.
 -->
 <script lang="ts">
@@ -52,21 +52,12 @@
       <button type="button" onclick={() => void app.call({ op: 'reconnect' })}>Reconnect</button>
     </p>
   {/if}
-  {#if snap?.askCanSee}
-    <p class="banner" role="alert">
+  {#if snap?.tapeB.held && snap.tapeB.state !== 'checking' && snap.connection === 'ready'}
+    <p class="banner warn" role="status" data-testid="tape-b-held">
       <span>
-        Can you see the lights from where you are? If you cannot, the rate unlock stays off for this
-        session.
+        Tape B is left alone: its driver was not found in {snap.tapeB.type}, which the app is set
+        to. See Devices.
       </span>
-      <button type="button" onclick={() => void app.call({ op: 'canSee', can: true })}>
-        Yes, I can see them
-      </button>
-      <button type="button" onclick={() => void app.call({ op: 'canSee', can: false })}>No</button>
-    </p>
-  {/if}
-  {#if snap?.operatorCanSee === false && snap.target !== 'simulator'}
-    <p class="banner">
-      The operator cannot see the lights. The rate unlock is off for this session.
     </p>
   {/if}
   {#if unverified.length > 0}

@@ -28,7 +28,7 @@
     />
     <span class="muted small">
       {app.prefs.playgroundMode === 'live'
-        ? 'Live: changes go out as you move a control, as fast as the bus and the rate guard allow.'
+        ? 'Live: changes go out as you move a control, as fast as the bus and the flash limit allow.'
         : 'Commit: nothing goes out until you press Apply.'}
     </span>
   </header>

@@ -351,10 +351,14 @@ describe('friendly commands', () => {
 
   it('unlock, lock, run, history, help, echo, wait, pause, use, raw', () => {
     expect(cmd('unlock reset')).toEqual({ cmd: 'unlock', name: 'reset' });
-    expect(err('unlock')).toBe('unlock takes rate, reset or expert.');
+    expect(cmd('unlock expert')).toEqual({ cmd: 'unlock', name: 'expert' });
+    expect(err('unlock')).toBe('unlock takes reset or expert.');
     expect(cmd('lock')).toEqual({ cmd: 'lock' });
-    expect(cmd('lock rate')).toEqual({ cmd: 'lock', name: 'rate' });
-    expect(err('lock all')).toBe('lock takes rate, reset or expert.');
+    expect(cmd('lock reset')).toEqual({ cmd: 'lock', name: 'reset' });
+    expect(err('lock all')).toBe('lock takes reset or expert.');
+    // The rate unlock is gone (ADR 0028).
+    expect(err('unlock rate')).toMatch(/^unlock takes /);
+    expect(err('lock rate')).toMatch(/^lock takes /);
     expect(cmd('run first-light')).toEqual({ cmd: 'run', name: 'first-light' });
     expect(cmd('run "my script"')).toEqual({ cmd: 'run', name: 'my script' });
     expect(err('run')).toBe('run takes the name of a script.');

@@ -3,7 +3,8 @@
 It binds to 127.0.0.1:47821 only and has no option to listen anywhere else. For remote use, forward the
 port over SSH (README). It prints a one-time URL with the session token. Press Enter to print a fresh
 one, for a reload. In demo mode, `unplug` and `plug` on the same terminal take the fake hasseb away and
-bring it back.
+bring it back, and `light-type C5`, `light-type 5C` and `address N` do what the buttons on tape B's driver
+do.
 """
 
 from __future__ import annotations
@@ -30,6 +31,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--demo", action="store_true", help="use a fake hasseb and fake bench, no device")
     ap.add_argument("--demo-quirk", choices=fake.QUIRKS, help="make the fake differ, for tests")
     ap.add_argument("--demo-unaddressed", action="store_true", help="add a fake driver with no address")
+    ap.add_argument(
+        "--demo-light-type",
+        choices=fake.LIGHT_TYPES,
+        default="C5",
+        help="the light type the fake driver of tape B starts in (default: C5)",
+    )
     ap.add_argument("--trace", action="store_true", help="print every hasseb report but idle ones")
     ap.add_argument(
         "--gap-ms",
@@ -72,7 +79,7 @@ async def run(args: argparse.Namespace) -> int:
     trace = say if args.trace else None
     device: fake.FakeHasseb | None = None
     if args.demo:
-        bus = fake.FakeBus(fake.bench(args.demo_quirk, args.demo_unaddressed), echo=say)
+        bus = fake.FakeBus(fake.bench(args.demo_quirk, args.demo_unaddressed, args.demo_light_type), echo=say)
         device = fake.FakeHasseb(bus, args.demo_quirk)
         demo = device
         opener = lambda: demo if demo.plugged else None  # noqa: E731
@@ -95,6 +102,10 @@ async def run(args: argparse.Namespace) -> int:
                 device.plugged = False
             elif device is not None and word == "plug":
                 device.plugged = True
+            elif device is not None:
+                said = device.bus.buttons(word)
+                if said is not None:
+                    say(f"enlighten: {said}")
 
     async with running(site, hub, PORT):
         say(f"enlighten: serving {args.dist} on {HOST}:{PORT}{' with a fake hasseb' if args.demo else ''}")

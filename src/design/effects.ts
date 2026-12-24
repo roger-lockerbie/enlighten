@@ -5,13 +5,14 @@
  * its plan can start again each period.
  *
  * The ranges are the research's starting points, to be tuned by eye on the bench. Nothing here is
- * measured. The rate guard judges every plan, in the check and again when it runs.
+ * measured. The flash limit judges every plan, in the check and again when it runs.
  */
 import { arcToFraction, percentToArcNearest } from '../dali/curve.ts';
 import { kelvinToMirek } from '../dali/sequences.ts';
 import type { Channels } from '../engine/engine.ts';
+import { asChannels, highestArc } from './fitting.ts';
 import type { Edit, LookColour } from './look.ts';
-import { planTimed, type Driver, type Plan, type TimedStep } from './plan.ts';
+import { planTimed, type Driver, type Plan, type PlanOptions, type TimedStep } from './plan.ts';
 
 export const EFFECT_IDS = [
   'breathe',
@@ -238,9 +239,13 @@ const only = (
   return other === undefined ? undefined : `A${String(other.address)} does not take ${what}.`;
 };
 
+/** How high a driver's light goes. A mix of white and colour on tape B in 5C is at the ceiling sooner. */
+const roomFor = (d: Driver, ceiling: number): number =>
+  d.fitting === undefined ? ceiling : highestArc(d.colour, ceiling);
+
 /** Up by `by` and back, or down and back when there is no room above. */
 function wave(d: Driver, by: number, ceiling: number): [number, number] | string {
-  if (d.arc + by <= ceiling) return [d.arc + by, d.arc];
+  if (d.arc + by <= roomFor(d, ceiling)) return [d.arc + by, d.arc];
   if (d.arc - by >= d.minArc) return [d.arc - by, d.arc];
   return `A${String(d.address)} has no room for a depth of ${String(by)} levels between its minimum and the ceiling.`;
 }
@@ -275,7 +280,7 @@ const twoTone: Build = (v, drivers, ceiling) => {
     const down = drivers[i + 1];
     if (up === undefined || down === undefined) break;
     const top = up.arc + by;
-    if (top > ceiling)
+    if (top > roomFor(up, ceiling))
       return bad(
         `A${String(up.address)} has no room to go up by ${String(by)} levels. Set it a little lower first.`,
       );
@@ -310,7 +315,7 @@ const swell: Build = (v, drivers, ceiling) => {
   const steps: TimedStep[] = [];
   for (const d of drivers) {
     const top = d.arc + get(v, 'overshoot');
-    if (top > ceiling)
+    if (top > roomFor(d, ceiling))
       return bad(
         `A${String(d.address)} is too near the ceiling to rise by ${String(get(v, 'overshoot'))} levels.`,
       );
@@ -330,7 +335,7 @@ const notification: Build = (v, drivers, ceiling) => {
   const steps: TimedStep[] = [];
   for (const d of drivers) {
     const top = d.arc + get(v, 'depth');
-    if (top > ceiling)
+    if (top > roomFor(d, ceiling))
       return bad(
         `A${String(d.address)} is too near the ceiling to pulse by ${String(get(v, 'depth'))} levels.`,
       );
@@ -377,25 +382,35 @@ const tcDrift: Build = (v, drivers) => {
   return { ok: true, value: { steps, periodMs: 4 * t } };
 };
 
-/** The first three channels with something added, kept in range. The rest are left alone. */
-function tinted(base: Channels, add: readonly [number, number, number]): Channels {
+/**
+ * The first three channels with something added, kept in range. The rest are left alone, except on
+ * tape B in 5C, where the whites are said as well: a tint beside them does not put them out.
+ */
+function tinted(d: Driver, add: readonly [number, number, number]): Channels {
+  const base = baseChannels(d);
   const ch = (i: 0 | 1 | 2) => clamp(Math.round((base[i] === 255 ? 0 : base[i]) + add[i]), 0, 254);
-  return [ch(0), ch(1), ch(2), 255, 255, 255];
+  const [warm, cool] = d.fitting === undefined ? [255, 255] : [base[3], base[4]];
+  return [ch(0), ch(1), ch(2), warm, cool, 255];
 }
 
 /**
  * A driver that takes channels beside its colour temperature lights its whites or its colours
  * (ADR 0025). On its whites it has no colour to tint: the tint alone would leave it nearly dark.
+ * Tape B in 5C lights both, so its whites take a tint.
  */
 const onWhites = (drivers: readonly Driver[]): string | undefined => {
-  const d = drivers.find((x) => x.drive === 'tc' && x.colour.kind !== 'rgbwaf');
+  const d = drivers.find(
+    (x) => x.drive === 'tc' && x.fitting === undefined && x.colour.kind !== 'rgbwaf',
+  );
   return d === undefined
     ? undefined
     : `A${String(d.address)} is lit by its whites. Set a colour on it first: this effect moves around the colour it shows.`;
 };
 
-const baseChannels = (d: Driver): Channels =>
-  d.colour.kind === 'rgbwaf' ? d.colour.channels : [0, 0, 0, 255, 255, 255];
+function baseChannels(d: Driver): Channels {
+  if (d.colour.kind === 'rgbwaf') return d.colour.channels;
+  return d.fitting === undefined ? [0, 0, 0, 255, 255, 255] : asChannels(d.colour);
+}
 
 const hueDrift: Build = (v, drivers) => {
   const wrong =
@@ -405,14 +420,13 @@ const hueDrift: Build = (v, drivers) => {
   const a = get(v, 'amount');
   const steps: TimedStep[] = [];
   for (const d of drivers) {
-    const base = baseChannels(d);
     // Towards green, towards blue, towards a pale yellow, and back. Red is never raised alone, so
-    // no step is a move to or from saturated red (SPEC S3.5).
+    // no step is a move to or from strong red (SPEC S3.4).
     const tints: Channels[] = [
-      tinted(base, [0, a, 0]),
-      tinted(base, [0, 0, a]),
-      tinted(base, [a / 2, a / 2, 0]),
-      tinted(base, [0, 0, 0]),
+      tinted(d, [0, a, 0]),
+      tinted(d, [0, 0, a]),
+      tinted(d, [a / 2, a / 2, 0]),
+      tinted(d, [0, 0, 0]),
     ];
     tints.forEach((channels, k) => {
       steps.push({
@@ -444,7 +458,7 @@ const accentTint: Build = (v, drivers) => {
     atMs: 0,
     address: d.address,
     arc: d.arc,
-    colour: { kind: 'rgbwaf', channels: tinted(baseChannels(d), add) },
+    colour: { kind: 'rgbwaf', channels: tinted(d, add) },
     durationMs: Math.round(get(v, 'time') * 1000),
     step: 0,
   }));
@@ -492,7 +506,7 @@ const presence: Build = (v, drivers, ceiling) => {
   const steps: TimedStep[] = [];
   for (const [i, d] of drivers.entries()) {
     const top = d.arc + get(v, 'boost');
-    if (top > ceiling)
+    if (top > roomFor(d, ceiling))
       return bad(
         `A${String(d.address)} is too near the ceiling to brighten by ${String(get(v, 'boost'))} levels.`,
       );
@@ -563,6 +577,7 @@ export function planEffect(
   def: EffectDef,
   drivers: readonly Driver[],
   ceiling: number,
+  options: PlanOptions = {},
 ): Edit<Plan> {
   const wrong = paramsProblem(def.type, def.params);
   if (wrong !== undefined) return bad(wrong);
@@ -575,12 +590,13 @@ export function planEffect(
   for (const n of def.targets) {
     const d = drivers.find((x) => x.address === n);
     if (d === undefined) notes.add(`No driver at A${String(n)}, so it is left out.`);
-    else aimed.push(d);
+    // A mix held at the ceiling is lower than it was asked for, and an effect moves from what shows.
+    else aimed.push({ ...d, arc: Math.min(d.arc, roomFor(d, ceiling)) });
   }
   if (aimed.length === 0) return bad('None of the drivers chosen is there.');
   const built = BUILD[def.type](def.params, aimed, ceiling);
   if (!built.ok) return built;
-  const plan = planTimed(built.value.steps, drivers, ceiling, notes);
+  const plan = planTimed(built.value.steps, drivers, ceiling, notes, options);
   if (!plan.ok) return plan;
   return {
     ok: true,

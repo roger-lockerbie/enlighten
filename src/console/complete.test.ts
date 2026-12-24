@@ -58,7 +58,8 @@ describe('complete', () => {
     expect(at('explain pa')).toBeUndefined();
     expect(at('explain expl')).toBeUndefined();
     expect(at('explain query-act')?.text).toBe('query-actual-level ');
-    expect(at('unlock r')?.items).toEqual(['rate', 'reset']);
+    expect(at('unlock ')?.items).toEqual(['expert', 'reset']);
+    expect(at('unlock r')?.text).toBe('reset ');
     expect(at('lock e')?.text).toBe('expert ');
     expect(at('target b')?.text).toBe('both ');
     expect(at('trace o')?.items).toEqual(['off', 'on']);
@@ -76,7 +77,7 @@ describe('complete', () => {
     expect(at('echo "lev')).toBeUndefined();
     expect(at('zzz')).toBeUndefined();
     expect(at('help keys ')).toBeUndefined();
-    expect(at('unlock rate ')).toBeUndefined();
+    expect(at('unlock reset ')).toBeUndefined();
     expect(at('target hw ')).toBeUndefined();
     expect(at('trace on ')).toBeUndefined();
     expect(at('scene 0 recall 3 ')).toBeUndefined();

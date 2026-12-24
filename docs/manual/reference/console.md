@@ -30,7 +30,7 @@ A command name, then arguments separated by spaces. Double quotes group a string
 
 `use <addr>` sets a default address, after which it may be left out. `use` alone clears it.
 
-A group is made in the console, as no page has a control for it: `group <addr> add <n>` for each member, then `scan`, since a change of groups makes the inventory stale. `target [sim | hw | both]` changes the output target, and `clear` empties the console's output.
+A group is made in the console, as no page has a control for it: `group <addr> add <n>` for each member. The group can be used at once. `target [sim | hw | both]` changes the output target, and `clear` empties the console's output.
 
 ## Two kinds of command
 
@@ -40,6 +40,37 @@ A group is made in the console, as no page has a control for it: `group <addr> a
 | DALI by name      | `dapc 0 128`, `recall-max-level 0`, `query-actual-level 0`                    | 137 commands of IEC 62386, named as python-dali names them, in lower case with hyphens |
 
 Device type commands get ENABLE DEVICE TYPE added. Commands the standard sends twice go twice. `dt6-` or `dt8-` before a name reaches a device type command that shares its name with another. `raw <hex> <hex> [x2]` sends one frame as given, judged like any other.
+
+## Tape B in 5C
+
+In 5C tape B's driver is five plain dimmers at addresses 1 to 5. [Tape B in C5 and 5C](../guide/15-tape-b.md) is about choosing it.
+
+| You type                                                                                                                     | It reaches                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `level`, `off`, `on`, `tc`, `rgb`, `fade`, `scene` or `group` with address 1, or with a group or `all` that has tape B in it | Tape B as one light. The app works out the five levels                                                                        |
+| The same with address 2, 3, 4 or 5                                                                                           | That output alone                                                                                                             |
+| A DALI command by name, such as `dapc 1 120`, or `raw`                                                                       | The address in it and nothing else. Address 1 is then the first output alone                                                  |
+| `query 1`, or `fade 1` with no time                                                                                          | Each of the five outputs in turn. `query 1 tc` says that they hold no colour temperature. `devices` lists tape B as one light |
+| `reset 1`                                                                                                                    | The first output alone                                                                                                        |
+
+`rgb` takes the two whites after the colour, as `w` for warm white and `a` for cool white. One you leave out is off:
+
+```console
+rgb 1 0 0 200 w 120
+rgb 1 200 0 60 a 80
+```
+
+In C5 the same line shows the nearest colour, and the console says so. `scene 1 store <n>` stores the light that is on in slot n of each output, `scene 1 list` lists the slots of each, and `scene 1 recall <n>` brings all five back.
+
+One output at a time shows which address lights what:
+
+```console
+off all
+dapc 3 120
+off all
+```
+
+The flash limit and the ceiling count the five as one light, however they are addressed.
 
 ## Finding out
 
@@ -58,16 +89,16 @@ Device type commands get ENABLE DEVICE TYPE added. Commands the standard sends t
 
 ## Replies
 
-| Line starts     | Means                                                                                            |
-| --------------- | ------------------------------------------------------------------------------------------------ |
-| `>`             | The line you typed                                                                               |
-| a decoded value | A reply, with its meaning and the raw byte: `actual level 170 (10.1%) [0xAA]`                    |
-| `no reply`      | Nothing answered                                                                                 |
-| `framing error` | More than one device answered                                                                    |
-| `refused:`      | The governor, or the console, turned it away, with the reason                                    |
-| `waiting`       | The rate guard is holding the line. It goes when allowed, up to 10 seconds. Ctrl-C ends the wait |
-| `fault:`        | The transport failed. Never shown as "no reply"                                                  |
-| `+`             | A script step                                                                                    |
+| Line starts     | Means                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| `>`             | The line you typed                                                                                              |
+| a decoded value | A reply, with its meaning and the raw byte: `actual level 170 (10.1%) [0xAA]`                                   |
+| `no reply`      | Nothing answered                                                                                                |
+| `framing error` | More than one device answered                                                                                   |
+| `refused:`      | The governor, or the console, turned it away, with the reason                                                   |
+| `waiting`       | The governor is holding the line, with the reason. It goes when allowed, up to 10 seconds. Ctrl-C ends the wait |
+| `fault:`        | The transport failed. Never shown as "no reply"                                                                 |
+| `+`             | A script step                                                                                                   |
 
 ## Editing and history
 

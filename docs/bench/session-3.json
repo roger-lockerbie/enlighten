@@ -1,0 +1,1045 @@
+{
+  "format": "enlighten-workspace",
+  "version": 6,
+  "looks": [
+    {
+      "name": "Pastel pink",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [200, 0, 60, 120, 0, 255]
+      }
+    },
+    {
+      "name": "Pastel peach",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [200, 60, 0, 140, 0, 255]
+      }
+    },
+    {
+      "name": "Pastel mint",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [0, 200, 60, 0, 120, 255]
+      }
+    },
+    {
+      "name": "Pastel blue",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [0, 40, 200, 0, 140, 255]
+      }
+    },
+    {
+      "name": "Pastel lavender",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [90, 0, 200, 60, 60, 255]
+      }
+    },
+    {
+      "name": "Plain red",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [254, 0, 0, 0, 0, 255]
+      }
+    },
+    {
+      "name": "Plain amber",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [254, 90, 0, 0, 0, 255]
+      }
+    },
+    {
+      "name": "Plain green",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [0, 254, 0, 0, 0, 255]
+      }
+    },
+    {
+      "name": "Plain cyan",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [0, 200, 200, 0, 0, 255]
+      }
+    },
+    {
+      "name": "Plain blue",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [0, 0, 254, 0, 0, 255]
+      }
+    },
+    {
+      "name": "Plain magenta",
+      "arc": 180,
+      "colour": {
+        "kind": "rgbwaf",
+        "channels": [200, 0, 160, 0, 0, 255]
+      }
+    },
+    {
+      "name": "Warm white",
+      "arc": 180,
+      "colour": {
+        "kind": "tc",
+        "mirek": 370
+      }
+    },
+    {
+      "name": "Cool white",
+      "arc": 180,
+      "colour": {
+        "kind": "tc",
+        "mirek": 167
+      }
+    }
+  ],
+  "sequences": [
+    {
+      "name": "Colour steps, one a second",
+      "steps": [
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 1000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 90, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 90, 0, 0, 0, 255]
+          },
+          "durationMs": 1000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 254, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 254, 0, 0, 0, 255]
+          },
+          "durationMs": 1000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 200, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 200, 0, 0, 255]
+          },
+          "durationMs": 1000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 0, 254, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 0, 254, 0, 0, 255]
+          },
+          "durationMs": 1000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 160, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 160, 0, 0, 255]
+          },
+          "durationMs": 1000
+        }
+      ]
+    },
+    {
+      "name": "Colour steps, two a second",
+      "steps": [
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 90, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 90, 0, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 254, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 254, 0, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 200, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 200, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 0, 254, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 0, 254, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 160, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 160, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 90, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 90, 0, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 254, 0, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 254, 0, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 200, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 200, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 0, 254, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 0, 254, 0, 0, 255]
+          },
+          "durationMs": 500
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 160, 0, 0, 255]
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 160, 0, 0, 255]
+          },
+          "durationMs": 500
+        }
+      ]
+    },
+    {
+      "name": "Colour wheel, 2 s fades",
+      "steps": [
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 2000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 90, 0, 0, 0, 255]
+          },
+          "durationMs": 2000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 254, 0, 0, 0, 255]
+          },
+          "durationMs": 2000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 200, 0, 0, 255]
+          },
+          "durationMs": 2000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 0, 254, 0, 0, 255]
+          },
+          "durationMs": 2000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 160, 0, 0, 255]
+          },
+          "durationMs": 2000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 2000
+        }
+      ]
+    },
+    {
+      "name": "Colour wheel, 8 s fades",
+      "steps": [
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 8000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 90, 0, 0, 0, 255]
+          },
+          "durationMs": 8000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 254, 0, 0, 0, 255]
+          },
+          "durationMs": 8000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 200, 0, 0, 255]
+          },
+          "durationMs": 8000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 0, 254, 0, 0, 255]
+          },
+          "durationMs": 8000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 160, 0, 0, 255]
+          },
+          "durationMs": 8000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [254, 0, 0, 0, 0, 255]
+          },
+          "durationMs": 8000
+        }
+      ]
+    },
+    {
+      "name": "Pastel tour",
+      "steps": [
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 60, 120, 0, 255]
+          },
+          "durationMs": 4000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 0, 60, 120, 0, 255]
+          },
+          "durationMs": 3000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 60, 0, 140, 0, 255]
+          },
+          "durationMs": 4000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [200, 60, 0, 140, 0, 255]
+          },
+          "durationMs": 3000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 60, 0, 120, 255]
+          },
+          "durationMs": 4000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 200, 60, 0, 120, 255]
+          },
+          "durationMs": 3000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 40, 200, 0, 140, 255]
+          },
+          "durationMs": 4000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [0, 40, 200, 0, 140, 255]
+          },
+          "durationMs": 3000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [90, 0, 200, 60, 60, 255]
+          },
+          "durationMs": 4000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "rgbwaf",
+            "channels": [90, 0, 200, 60, 60, 255]
+          },
+          "durationMs": 3000
+        }
+      ]
+    },
+    {
+      "name": "Hand over, tape A to tape B",
+      "steps": [
+        {
+          "target": {
+            "kind": "short",
+            "n": 0
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "tc",
+            "mirek": 333
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 110,
+          "colour": {
+            "kind": "tc",
+            "mirek": 333
+          },
+          "durationMs": 0
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 110,
+          "colour": {
+            "kind": "tc",
+            "mirek": 333
+          },
+          "durationMs": 2000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 0
+          },
+          "arc": 110,
+          "colour": {
+            "kind": "none"
+          },
+          "durationMs": 3000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "none"
+          },
+          "durationMs": 3000,
+          "together": true
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 0
+          },
+          "arc": 180,
+          "colour": {
+            "kind": "none"
+          },
+          "durationMs": 3000
+        },
+        {
+          "target": {
+            "kind": "short",
+            "n": 1
+          },
+          "arc": 110,
+          "colour": {
+            "kind": "none"
+          },
+          "durationMs": 3000,
+          "together": true
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "name": "1 Breathe",
+      "type": "breathe",
+      "params": {
+        "depth": 12,
+        "period": 8
+      },
+      "targets": [1]
+    },
+    {
+      "name": "2 Swell and settle",
+      "type": "swell",
+      "params": {
+        "overshoot": 10,
+        "rise": 1,
+        "settle": 3
+      },
+      "targets": [1]
+    },
+    {
+      "name": "3 Colour temperature drift",
+      "type": "tc-drift",
+      "params": {
+        "step": 30,
+        "interval": 20
+      },
+      "targets": [1]
+    },
+    {
+      "name": "4 Hue drift",
+      "type": "hue-drift",
+      "params": {
+        "amount": 40,
+        "interval": 20
+      },
+      "targets": [1]
+    },
+    {
+      "name": "5 Warm shift",
+      "type": "warm-shift",
+      "params": {
+        "level": 5,
+        "time": 8,
+        "warmest": 2700,
+        "curve": 1
+      },
+      "targets": [1]
+    },
+    {
+      "name": "6 Accent tint",
+      "type": "accent-tint",
+      "params": {
+        "strength": 7,
+        "hue": 200,
+        "time": 2
+      },
+      "targets": [1]
+    },
+    {
+      "name": "7 Two-tone",
+      "type": "two-tone",
+      "params": {
+        "depth": 12,
+        "period": 8
+      },
+      "targets": [0, 1]
+    },
+    {
+      "name": "8 Notification",
+      "type": "notification",
+      "params": {
+        "pulses": 2,
+        "depth": 15,
+        "rise": 0.7,
+        "fall": 1.5
+      },
+      "targets": [1]
+    },
+    {
+      "name": "9 Presence follow",
+      "type": "presence",
+      "params": {
+        "pace": 2,
+        "boost": 20,
+        "rise": 1,
+        "hold": 3
+      },
+      "targets": [0, 1]
+    },
+    {
+      "name": "10 Sunrise",
+      "type": "sunrise",
+      "params": {
+        "minutes": 20,
+        "level": 30,
+        "kelvin": 4000
+      },
+      "targets": [1]
+    }
+  ]
+}

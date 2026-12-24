@@ -37,6 +37,8 @@ export function driversFrom(devices: readonly DeviceView[], light: readonly Ligh
       address: d.address,
       drive: f.drive,
       ...(both ? { channels: true } : {}),
+      ...(f.colour === undefined ? {} : { channelCount: f.colour.channels }),
+      ...(d.fitting === undefined ? {} : { fitting: d.fitting }),
       groups: d.groups ?? f.groups ?? 0,
       minArc: f.minLevel ?? f.physicalMinimum ?? 1,
       auto: ((f.gearFeatures ?? 0) & 1) === 1,

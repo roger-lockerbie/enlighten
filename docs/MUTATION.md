@@ -2,9 +2,74 @@
 
 `pnpm mutate` runs Stryker with the Vitest runner on `src/safety` and on the codec in `src/dali` (TEST_PLAN M-safety). The target is a score of 85% or more, with every surviving mutant in `src/safety` listed here with the reason it survives.
 
-## Stage 8b: the rate guard
+**What still holds.** ADR 0028 (2026-12-24) replaced the rate guard with one flash limit. `src/safety/rate/guard.ts`, `legs.ts` and `trace.ts` are deleted, and the governor's rules for colour, waits and fades on hardware went with them. The two results below are history: every line about those three files, and every governor line about those rules, describes code that is gone, and the line numbers no longer match. The run for the code as it is now is the next section.
 
-Line numbers are those of the source the run used. `src/safety/rate` has not changed since the run, so its result and reasons stand. `governor.ts` has: ADR 0019 amendments 1 and 2 rewrote the colour rule and the events for unknown gear after it, so the governor lines and survivors listed below describe code that is partly gone. The rewritten code has unit tests, fixed cases on the bench and an aimed property, and no mutation run. A run on it is left for hardware day, when those rules are next changed.
+## Stage 12b: the flash limit
+
+`src/safety/rate/flash.ts` was run in full on 2026-12-25, as it was at commit `4a92c9e`. The governor and `src/safety/profile.ts` were run on the lines that Stage 12b wrote or changed. The unit and property tests ran for each mutant, the properties at 3 streams, so a mutant that only a long random run would catch counts as a survivor here. The rest of the governor was not run again.
+
+| File                                             | Score  | Killed | Timed out | Survived | No coverage |
+| ------------------------------------------------ | ------ | ------ | --------- | -------- | ----------- |
+| `src/safety/rate/flash.ts`, all of it            | 93.42% | 856    | 10        | 60       | 1           |
+| `src/safety/governor.ts`, the lines of Stage 12b | 87.34% | 807    | 0         | 116      | 1           |
+| `src/safety/profile.ts`, the same                | 80.68% | 158    | 9         | 37       | 3           |
+
+### What the survivors showed
+
+The first run, at `e7f9299`, scored 92.18% on the flash limit. Six survivors in the two files were gaps in the tests, not faults in the code: where a light's history starts again after a change that is not known, "On" at a level that is not known, and a recall of scene 0, which no test told apart from switching off. Switching off is never refused, so that one mattered. Each has a test, and each test was seen to fail with the mutant in place.
+
+The flash limit then grew to twice its size, to count the light on its way in 5C (S12b-1). The run after that scored 82.97%, under the target, with 150 survivors. They were sorted one by one. 78 were gaps, and each has a test that fails with the mutant in place. The rest are of the kinds in the list below. Sorting them showed eight faults in the code that no test and no review had found (S12b-S1 to S12b-S6 in `docs/SECURITY_FINDINGS.md`). They are fixed. The last run, after the reviews that followed, is the one in the table.
+
+The run on the governor and the profile showed seven more gaps, marked in the lists below. A level of 0 sent to several lights at once goes as OFF when it would take one of them up first, and no test had more than one light in it. Nor did any test hold that a waiting colour is not cleared while a fade runs. Each has a test since, seen to fail with the mutant in place, and the run was not made again. `src/safety/profile.ts` is under the target on its own. Most of its survivors are labels, checks for values that are always there, and the end of a list where only types 6 and 8 matter.
+
+### Survivors in `src/safety/rate/flash.ts`
+
+| Lines                                                                        | Why it survives                                                                                                                                                      |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 58, 68, 69                                                                   | The same result. Without red there is no strong red, and an unused output carries no drive                                                                           |
+| 99, 112                                                                      | The same date. The light looked for is 0 only when the reading before was dark, and a turn is found at the first reading that shows it                               |
+| 185, 188, 250, 252, 291, 597, 603                                            | More readings than are needed, or the same ones, where a light shows no strong red or a part is one step. In 2,500 random streams or more for each, no count changed |
+| 58 (`>`), 190, 274, 276, 437, 572 (`>=`), 718 (`>=`), 758 (`>=`), 790 (`>=`) | An exact boundary: a rounding margin, one more round of a search, a turn just 2 s old, or a fade that ends at just the time in question                              |
+| 272                                                                          | The search for the darkest moment starts sooner, takes longer and finds the same one                                                                                 |
+| 384, 400, 401, 402, 422, 473, 676, 692, 693, 695, 719, 736, 739, 741         | A check for a value that is always there when the line runs, or one that is left out. The type checker asks for it                                                   |
+| 572 (`every`)                                                                | The list has one unit by then                                                                                                                                        |
+| 572 (`true`)                                                                 | A light that has settled shows the same whenever it is read. Without the check, one verdict in 43,000 random changes was another, in 5C                              |
+| 573                                                                          | A light that the step itself moves goes the same way from its last command on. No verdict changed in 43,000 random changes                                           |
+| 575                                                                          | One light read the way the room is read. The count is the same                                                                                                       |
+| 645                                                                          | The list is only asked about units by name, and none has the name the mutant puts in                                                                                 |
+| 666                                                                          | On the simulator all gear is known, so the second sum of the room equals the first                                                                                   |
+| 718, 756, 758                                                                | When nothing fades past that time, reading the way gives nothing, or the light it already has                                                                        |
+| 790, 791                                                                     | How long a refusal says to wait. A change that is refused now would also have been refused sooner, and no wait known is the same as none                             |
+
+### Survivors in the governor's lines
+
+| Lines                                                                                                     | Why it survives                                                                                                                              |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 214, 255, 273, 398, 437, 450, 934, 1189, 1193, 1194, 1205, 1238, 1243, 1250, 1332, 1333, 1351, 1682, 1727 | A check or a default for a value that is always there when the line runs, or a label no code reads                                           |
+| 490, 1060, 1061, 1095, 1342, 1451, 1681, 1696                                                             | An exact boundary, or a rounding margin of one in a thousand million                                                                         |
+| 289, 292, 295, 302, 910, 923, 988, 1057, 1067, 1094                                                       | The ceiling: which scenes hold a colour, and how far a mix is lowered. Best effort, and not analysed one by one                              |
+| 418, 421, 424, 425, 445, 451, 477, 1186                                                                   | Tape B's five outputs, for gear the tests do not build: another driver in the group, or an output without its place. Not analysed one by one |
+| 247, 1283, 1301, 1308 (`level.end`), 1322, 1324, 1326, 1398                                               | The same verdict by another way, or which of two reasons the refusal names                                                                   |
+| 1244, 1253, 1258, 1263, 1273                                                                              | Gear that is not known is left out twice: by its unit and by its name. Either alone is enough                                                |
+| 1367, 1373                                                                                                | How long a refusal says to wait, as in the flash limit                                                                                       |
+| 1450                                                                                                      | How much sooner than its date a command may have gone out. The mutant makes that longer, which can only count more                           |
+| 1136, 1491, 1499, 1533, 1564, 1569, 1609, 1636                                                            | What is remembered of gear: a value that a scan writes again, or a stricter reading than the rule asks for. Not analysed one by one          |
+| 1289, 1296, 1305, 1306, 1308                                                                              | Gaps. Each has a test since                                                                                                                  |
+
+### Survivors in `src/safety/profile.ts`
+
+| Lines                             | Why it survives                                                                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 39, 42                            | What a runner is told when a held change is given up, on a path that the callers handle one way. Not analysed one by one              |
+| 143, 144, 149, 150, 152           | The list of device types. A type that is not there, or the 254 that ends the list, changes nothing: only types 6 and 8 are looked for |
+| 147, 299, 406, 412                | A label or a message that no test reads                                                                                               |
+| 296, 297, 298, 301, 302, 351, 361 | A check for a value that is always there when the line runs                                                                           |
+| 405, 408                          | Gaps. Each has a test since                                                                                                           |
+| 407                               | A question that was not answered. The next check stops it as well                                                                     |
+
+## Stage 8b: the rate guard (history)
+
+Line numbers are those of the source the run used. `src/safety/rate` did not change between the run and ADR 0028. `governor.ts` did: ADR 0019 amendments 1 and 2 rewrote the colour rule and the events for unknown gear after it, so the governor lines and survivors listed below describe code that is partly gone. The rewritten code has unit tests, fixed cases on the bench and an aimed property, and no mutation run. A run on it was left for hardware day, and ADR 0028 removed those rules first.
 
 Stage 8b rewrote `src/safety/rate` and changed 404 lines of `src/safety/governor.ts` (ADR 0019). Its runs cover the three rate files in full, the governor lines the stage changed, and the lines of the 57 mutants Stage 5 left unanalysed. They do not cover the rest of `src/safety` or the codec, which the stage did not touch. A full run was not repeated: the first of these took 168 minutes on its own.
 
@@ -160,7 +225,7 @@ These are in the code that counts a RESET's jump to full and the OFF after it as
 
 - `src/safety/governor.ts` 1564:18 EqualityOperator, 1564:26 ArithmeticOperator, 1564:37 EqualityOperator, 1581:11 ConditionalExpression (no coverage), 1581:11 ConditionalExpression (no coverage), 1581:11 EqualityOperator (no coverage), 1581:40 MethodExpression (no coverage), 1581:49 ArithmeticOperator (no coverage), 1581:63 ArithmeticOperator (no coverage), 1583:15 ConditionalExpression, 1583:15 LogicalOperator, 1583:15 ConditionalExpression, 1583:15 EqualityOperator, 1583:15 EqualityOperator, 1583:23 ArithmeticOperator, 1583:53 ConditionalExpression, 1583:53 EqualityOperator, 1584:15 ConditionalExpression, 1584:15 LogicalOperator, 1584:15 ConditionalExpression, 1584:15 EqualityOperator, 1584:15 EqualityOperator, 1584:24 ConditionalExpression (no coverage), 1584:24 EqualityOperator (no coverage), 1584:24 EqualityOperator (no coverage).
 
-## Stage 5 result
+## Stage 5 result (history)
 
 Stage 5: one fresh `pnpm mutate` run, without `--incremental`, on the source at commit `76138cb`. **93.92%** in all and **93.61%** on `src/safety`, against the 85% target. 3,112 mutants: 2,886 killed, 36 timed out, 173 survived, 16 with no coverage and 1 runtime error.
 

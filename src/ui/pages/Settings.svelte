@@ -120,6 +120,8 @@
         whiteBalanceKelvin: app.prefs.whiteBalanceKelvin,
         falseColour: app.prefs.falseColour,
       },
+      tapeB: app.prefs.tapeB,
+      ...(app.prefs.tapeBPwm === 'unknown' ? {} : { tapeBPwm: app.prefs.tapeBPwm }),
       devices: devices.sort((x, y) => x.address - y.address),
       ...(app.scripts.length === 0 ? {} : { scripts: app.scripts }),
       ...(setups ?? {}),
@@ -155,6 +157,7 @@
       ceilingArc: app.snap?.ceilingArc ?? app.prefs.ceilingArc,
       scripts: app.scripts.map((s) => s.name),
       extras: app.snap?.extras ?? app.prefs.extras,
+      tapeB: app.prefs.tapeB,
     });
     if (!r.ok) {
       importError = r.error;
@@ -255,14 +258,23 @@
         notes.push('The looks, sequences and effects were not imported: they could not be saved.');
       }
     }
-    if (p.extras !== undefined) {
+    const extras = async (): Promise<void> => {
+      if (p.extras === undefined) return;
       const r = await app.call({ op: 'extras', extras: [...p.extras] });
       if (r.ok) app.update({ extras: [...p.extras] });
       else
         notes.push(
           `The simulated drivers were not changed: ${'reason' in r ? r.reason : 'refused'}.`,
         );
-    }
+    };
+    const tapeB = async (): Promise<void> => {
+      const why = w.tapeB === undefined ? undefined : await app.setTapeB(w.tapeB);
+      if (why !== undefined) notes.push(`Tape B’s light type was not changed: ${why}`);
+    };
+    // Going to C5 frees addresses 2 to 5 for the file's drivers. Going to 5C needs them free first.
+    for (const step of w.tapeB?.lightType === 'C5' ? [tapeB, extras] : [extras, tapeB])
+      await step();
+    if (w.tapeBPwm !== undefined) app.update({ tapeBPwm: w.tapeBPwm });
     if (w.scripts !== undefined) {
       const next = [...app.scripts];
       for (const s of w.scripts) {
@@ -400,7 +412,8 @@
       sequence or an effect in it is only data: it runs when you run it, never on import. Importing
       one lists what will change first. A lower ceiling in the file is applied at once, which
       rewrites MAX LEVEL in every driver. A higher one is not applied. A simulated driver the file
-      leaves out is switched off and removed. Nothing else in the file reaches the lights.
+      leaves out is switched off and removed. A new light type for tape B switches it off, and it is
+      looked at again. Nothing else in the file reaches the lights.
     </p>
     <div class="row">
       <a class="button" href={exportHref} download="enlighten-workspace.json" data-testid="export">

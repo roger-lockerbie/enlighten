@@ -1,7 +1,7 @@
 <!--
   The bench preview (SPEC R13.6): each tape in 2D at its relative brightness and colour, from the
   simulator, or in Hardware and Both from the shadow simulator as a prediction. It changes only when
-  the light does, which the rate guard already limits, and has no animation of its own (SPEC S6).
+  the light does, which the flash limit already limits, and has no animation of its own (SPEC S6).
 -->
 <script lang="ts">
   import { mirekToKelvin } from '../../dali/sequences.ts';
@@ -18,10 +18,17 @@
   function describe(l: LightView): string {
     if (l.target <= 0 && l.level <= 0) return 'off';
     const level = `${percent(Math.round(l.level))}%`;
-    const tc = l.labels.some((t) => t === 'WW' || t === 'CW') && !l.labels.includes('R');
+    const tc =
+      l.colourType === undefined
+        ? l.labels.some((t) => t === 'WW' || t === 'CW') && !l.labels.includes('R')
+        : l.colourType === 'tc';
     const colour = tc
       ? `${String(Math.round(mirekToKelvin(l.mirek)))} K`
-      : `channels ${l.channels.slice(0, l.labels.filter((t) => t !== 'unused').length).join(' ')}`;
+      : `channels ${l.channels
+          .slice(0, l.labels.filter((t) => t !== 'unused').length)
+          // A channel the driver does not have.
+          .filter((v) => v !== 255)
+          .join(' ')}`;
     return `${level}  ${colour}${l.fading ? ', fading' : ''}`;
   }
 </script>

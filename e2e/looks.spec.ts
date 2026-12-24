@@ -68,7 +68,6 @@ test('a look is written to a slot, read back, recalled, and marked when it chang
   await page.getByTestId('slot-3-look').selectOption('Plain half');
   await page.getByTestId('slot-3-write').click();
   await expect(page.getByTestId('slot-3-state')).toContainText('Holds arc 140, read back.');
-  await page.waitForTimeout(2200);
   await page.getByTestId('many-slot').selectOption('3');
   await page.getByTestId('many-recall').click();
   await expect(page.getByTestId('looks-message')).toHaveText('Recalled slot 3 on every driver.');

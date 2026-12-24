@@ -154,7 +154,6 @@ export function makeBench(
       target,
       shadow,
       timing: opts.hasseb === undefined ? timing : { ...timing, ...HASSEB_PACE },
-      connectedAt: clock.now(),
       ...(opts.ceilingArc === undefined ? {} : { ceilingArc: opts.ceilingArc }),
     });
     router = new Router({
@@ -226,7 +225,9 @@ export function makeBench(
               clock.at(clock.now() + ms, r);
             });
           const s = patient(asSubmit, wait, () => clock.now());
-          const found = await scan(conn.governor, s, [0, 1, 2, 3]);
+          // The bench's own four addresses, and any above them that has gear, as tape B has in 5C.
+          const above = sim.all.flatMap((u) => u.gear.shortAddress ?? []).filter((n) => n > 3);
+          const found = await scan(conn.governor, s, [0, 1, 2, 3, ...above]);
           for (const n of found) await applySafetyProfile(n, conn.governor, s);
         })(),
       );

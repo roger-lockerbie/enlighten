@@ -107,10 +107,10 @@ describe('switch controller', () => {
   });
 
   it('reports a refusal', async () => {
-    const r = rig({ on: true, result: { ok: false, reason: 'Held by the rate guard.' } });
+    const r = rig({ on: true, result: { ok: false, reason: 'Held by the flash limit.' } });
     r.c.setPlates([r.plate('zencontrol', 1)]);
     await tap(r, 0);
-    expect(r.said.some((s) => s.includes('refused. Held by the rate guard.'))).toBe(true);
+    expect(r.said.some((s) => s.includes('refused. Held by the flash limit.'))).toBe(true);
   });
 
   it('reset stops a hold with nothing more sent', async () => {

@@ -12,7 +12,7 @@ Read `CLAUDE.md`, `docs/THREAT_MODEL.md` if it exists, and the diff or files you
 
 Check:
 
-1. Physical safety. Can any path drive a device above the ceiling, past the rate guard or around panic? Consider the playground, console, raw frames, scripts, sequences, effects, switches, imports, every transport, Both mode, reconnects, RESET and the DTR-based commands. Point out paths with no test.
+1. Physical safety. Can any path drive a device above the ceiling, past the flash limit (SPEC S3, ADR 0028) or around panic? Consider the playground, console, raw frames, scripts, sequences, effects, switches, imports, every transport, Both mode, reconnects, RESET and the DTR-based commands. Point out paths with no test.
 2. Web security. CSP and Trusted Types intact; no banned DOM sinks or eval-like calls; user strings rendered as text; imports size-limited and schema-validated; no network egress.
 3. WebHID. The device filter, permission handling, `forget()` on disconnect, the fixed origin, and the error paths.
 4. Supply chain. New or changed dependencies (needed, licence, maintenance, install scripts), lockfile integrity, CI pins and permissions, and secrets.

@@ -2,7 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { migrate } from './migrate.ts';
 import { preferencesTo4 } from './migrations/preferences-4.ts';
+import { preferencesTo5 } from './migrations/preferences-5.ts';
 import { workspaceTo4 } from './migrations/workspace-4.ts';
+import { workspaceTo6 } from './migrations/workspace-6.ts';
+import { DEFAULT_TAPE_B, type TapeBSetting } from '../sim/settings.ts';
 import { DEFAULT_PREFERENCES, type Preferences } from './schema.ts';
 import { exportWorkspace, MemoryBackend, readWorkspace, Store } from './store.ts';
 import {
@@ -153,7 +156,7 @@ describe('the store', () => {
       bench: { B: { presentation: 'tc', settings: { maxLowerPullsDown: false } } },
     };
     await store.savePreferences(p);
-    expect(b.map.get('preferences')).toEqual({ version: 4, data: p });
+    expect(b.map.get('preferences')).toEqual({ version: 5, data: p });
     expect(await store.loadPreferences()).toEqual({ value: p });
   });
 
@@ -220,7 +223,7 @@ describe('workspace files (SPEC section 8)', () => {
     const r = readWorkspace(text, { ceilingArc: 220 });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.value.workspace).toEqual({ format: 'enlighten-workspace', version: 5, ...content });
+    expect(r.value.workspace).toEqual({ format: 'enlighten-workspace', version: 6, ...content });
     expect(r.value.lowerCeiling).toBe(180);
     expect(r.value.changes).toEqual([
       'Ceiling: lowered from 39.5% (arc 220) to 13.3% (arc 180).',
@@ -250,7 +253,7 @@ describe('workspace files (SPEC section 8)', () => {
       ok: false,
       error: 'This is not an Enlighten workspace file.',
     });
-    expect(readWorkspace('{"format":"enlighten-workspace","version":6}', at).ok).toBe(false);
+    expect(readWorkspace('{"format":"enlighten-workspace","version":7}', at).ok).toBe(false);
     expect(readWorkspace('{"format":"enlighten-workspace","version":1,"bogus":[]}', at)).toEqual({
       ok: false,
       error: 'The file: unknown key "bogus".',
@@ -316,6 +319,7 @@ describe('Stage 6 records (ADR 0014)', () => {
     whiteBalanceKelvin: 4000,
     falseColour: 'off',
   };
+  const tapeBDefaults = { tapeB: DEFAULT_TAPE_B, tapeBPwm: 'unknown' };
 
   it('migrates version 1 preferences, with the history settings at their defaults', async () => {
     const b = new MemoryBackend();
@@ -329,6 +333,7 @@ describe('Stage 6 records (ADR 0014)', () => {
       verifyMode: true,
       ...visualiserDefaults,
       extras: [],
+      ...tapeBDefaults,
     });
   });
 
@@ -344,7 +349,12 @@ describe('Stage 6 records (ADR 0014)', () => {
     await b.put('preferences', { version: 2, data: v2Preferences });
     const r = await new Store(b, stamp).loadPreferences();
     expect(r.problem).toBeUndefined();
-    expect(r.value).toEqual({ ...v2Preferences, ...visualiserDefaults, extras: [] });
+    expect(r.value).toEqual({
+      ...v2Preferences,
+      ...visualiserDefaults,
+      extras: [],
+      ...tapeBDefaults,
+    });
     expect(migrate('text', 2, 3, [{ to: 3, run: (d) => d }])).toEqual({ ok: true, value: 'text' });
   });
 
@@ -361,8 +371,44 @@ describe('Stage 6 records (ADR 0014)', () => {
     await b.put('preferences', { version: 3, data: v3Preferences });
     const r = await new Store(b, stamp).loadPreferences();
     expect(r.problem).toBeUndefined();
-    expect(r.value).toEqual({ ...v3Preferences, extras: [] });
+    expect(r.value).toEqual({ ...v3Preferences, extras: [], ...tapeBDefaults });
     expect(preferencesTo4.run('text')).toBe('text');
+  });
+
+  it('migrates version 4 preferences, with tape B in C5 as it always was', async () => {
+    // The shape Stage 9 stored.
+    const v4Preferences = {
+      ...v1Preferences,
+      historyLength: 500,
+      historyIgnoreSpace: true,
+      verifyMode: false,
+      ...visualiserDefaults,
+      extras: [{ address: 3, lightType: 'C2' as const }],
+    };
+    const b = new MemoryBackend();
+    await b.put('preferences', { version: 4, data: v4Preferences });
+    const r = await new Store(b, stamp).loadPreferences();
+    expect(r.problem).toBeUndefined();
+    expect(r.value).toEqual({ ...v4Preferences, ...tapeBDefaults });
+    expect(preferencesTo5.run('text')).toBe('text');
+  });
+
+  it("keeps tape B's light type, output order and PWM note, and refuses any other", async () => {
+    const store = new Store(new MemoryBackend(), stamp);
+    const p: Preferences = {
+      ...DEFAULT_PREFERENCES,
+      tapeB: { lightType: '5C', order: ['G', 'R', 'B', 'WW', 'CW'] },
+      tapeBPwm: 'FA',
+    };
+    await store.savePreferences(p);
+    expect((await store.loadPreferences()).value).toEqual(p);
+    for (const bad of [
+      { tapeB: { lightType: 'C1', order: p.tapeB.order } },
+      { tapeB: { lightType: '5C', order: ['R', 'R', 'B', 'WW', 'CW'] } },
+      { tapeB: { lightType: '5C' } },
+      { tapeBPwm: 'F3' },
+    ])
+      await expect(store.savePreferences({ ...p, ...bad } as never)).rejects.toThrow();
   });
 
   it('refuses extra drivers that share an address or sit on the bench', async () => {
@@ -469,7 +515,7 @@ describe('Stage 6 records (ADR 0014)', () => {
       '{"format":"enlighten-workspace","version":1,"ceiling":100,"preferences":{"playgroundMode":"live"}}',
       { ceilingArc: 220 },
     );
-    expect(r.ok && r.value.workspace.version).toBe(5);
+    expect(r.ok && r.value.workspace.version).toBe(6);
   });
 
   it('carries scripts and the history settings, and an import cannot turn verify mode off', () => {
@@ -522,7 +568,7 @@ describe('Stage 8 records (ADR 0018)', () => {
     const r = readWorkspace('{"format":"enlighten-workspace","version":2,"scripts":[]}', {
       ceilingArc: 220,
     });
-    expect(r.ok && r.value.workspace.version).toBe(5);
+    expect(r.ok && r.value.workspace.version).toBe(6);
   });
 
   it('carries the view settings, and lists them', () => {
@@ -562,14 +608,14 @@ describe('Stage 8 records (ADR 0018)', () => {
 
 describe('Stage 9 records (ADR 0020)', () => {
   const at = { ceilingArc: 220 };
-  const file = (o: object) => JSON.stringify({ format: 'enlighten-workspace', version: 5, ...o });
+  const file = (o: object) => JSON.stringify({ format: 'enlighten-workspace', version: 6, ...o });
 
   it('reads a version 3 workspace file, which says nothing about simulated drivers', () => {
     const r = readWorkspace(
       '{"format":"enlighten-workspace","version":3,"devices":[{"address":0,"alias":"Left"}]}',
       { ...at, extras: [{ address: 5, lightType: 'C2' }] },
     );
-    expect(r.ok && r.value.workspace.version).toBe(5);
+    expect(r.ok && r.value.workspace.version).toBe(6);
     expect(r.ok && r.value.extras).toBeUndefined();
     expect(r.ok && r.value.changes).toEqual(['A0: name "Left".']);
     expect(workspaceTo4.run('text')).toBe('text');
@@ -656,5 +702,67 @@ describe('Stage 9 records (ADR 0020)', () => {
     const r = readWorkspace(text, at);
     expect(r.ok && r.value.extras).toEqual([{ address: 5, lightType: 'C2' }]);
     expect(r.ok && r.value.workspace.looks).toHaveLength(1);
+  });
+});
+
+describe("tape B's light type in a workspace file (ADR 0029)", () => {
+  const at = { ceilingArc: 220 };
+  const five: TapeBSetting = { lightType: '5C', order: DEFAULT_TAPE_B.order };
+  const file = (o: object) => JSON.stringify({ format: 'enlighten-workspace', version: 6, ...o });
+
+  it('says what will change, and nothing when nothing does', () => {
+    const r = readWorkspace(
+      exportWorkspace({
+        tapeB: { lightType: '5C', order: ['G', 'R', 'B', 'WW', 'CW'] },
+        tapeBPwm: 'F2',
+      }),
+      at,
+    );
+    expect(r.ok && r.value.changes).toEqual([
+      'Tape B: 5C, in place of C5. It is switched off first. The driver itself is changed at its buttons.',
+      'Tape B in 5C: addresses 1 to 5 light G, R, B, WW, CW.',
+      'Tape B’s PWM note: F2, 2 kHz.',
+    ]);
+    const same = readWorkspace(exportWorkspace({ tapeB: five }), { ...at, tapeB: five });
+    expect(same.ok && same.value.changes).toEqual([]);
+  });
+
+  it('reads a version 5 file, which says nothing about it', () => {
+    const r = readWorkspace('{"format":"enlighten-workspace","version":5,"ceiling":220}', {
+      ...at,
+      tapeB: five,
+    });
+    expect(r.ok && r.value.workspace).toEqual({
+      format: 'enlighten-workspace',
+      version: 6,
+      ceiling: 220,
+    });
+    expect(r.ok && r.value.changes).toEqual([]);
+    expect(workspaceTo6.run('text')).toBe('text');
+  });
+
+  it('refuses a simulated driver in the way of 5C, from the file or already there', () => {
+    const devices = [{ address: 3, simulated: 'C2' }];
+    const both = readWorkspace(file({ tapeB: five, devices }), at);
+    expect(both.ok ? '' : both.error).toMatch(/would be in 5C.*A3 is in the way/);
+    const now = readWorkspace(file({ devices }), { ...at, tapeB: five });
+    expect(now.ok ? '' : now.error).toMatch(/is in 5C.*A3 is in the way.*Set tape B to C5/);
+    // The file takes the driver out as it sets 5C, and the other way round: both fit.
+    const extras = [{ address: 3, lightType: 'C2' as const }];
+    expect(readWorkspace(file({ tapeB: five }), { ...at, extras }).ok).toBe(true);
+    expect(readWorkspace(file({ tapeB: DEFAULT_TAPE_B, devices }), { ...at, tapeB: five }).ok).toBe(
+      true,
+    );
+  });
+
+  it('refuses a light type, an order or a PWM code there is not', () => {
+    for (const bad of [
+      { tapeB: { lightType: 'C2', order: five.order } },
+      { tapeB: { lightType: '5C', order: ['R'] } },
+      { tapeB: { ...five, extra: 1 } },
+      { tapeBPwm: 'F9' },
+      { tapeBPwm: 'unknown' },
+    ])
+      expect(readWorkspace(file(bad), at).ok, JSON.stringify(bad)).toBe(false);
   });
 });

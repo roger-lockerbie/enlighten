@@ -109,7 +109,7 @@ test('Commit sends nothing until Apply, then sends colour and level together', a
   await noProblems(w);
 });
 
-test('a clamped value and a value the rate guard holds back are shown beside the control', async ({
+test('a clamped value and a value the flash limit holds back are shown beside the control', async ({
   page,
 }) => {
   const w = await openApp(page);
@@ -117,12 +117,34 @@ test('a clamped value and a value the rate guard holds back are shown beside the
   await expect(page.getByTestId('level-0-feedback')).toContainText('clamped');
   await expect(page.getByTestId('level-0-feedback')).toContainText('Sent level 220.');
   await expect(page.getByTestId('level-0-feedback')).toContainText('ceiling');
-  // Off, then straight back on: a second hard step inside 2 s waits for the rate guard (S3.3).
-  await page.waitForTimeout(2500);
+  // Off, then straight back on, is sent at once: one flash is under the limit (S3).
   await enter(page, 'level-0-right', '0');
   await expect(page.getByTestId('level-0-feedback')).toContainText('Sent level 0.');
   await enter(page, 'level-0-right', '220');
-  await expect(page.getByTestId('level-0-feedback')).toContainText('Waiting: Rate guard');
+  await expect(page.getByTestId('level-0-feedback')).toContainText('Sent level 220.', {
+    timeout: 1000,
+  });
+  // As fast as the page can go, on and off is more than three flashes a second, and some wait. The
+  // last value asked for is sent as soon as the limit allows.
+  await page.evaluate(() => {
+    const said = ((window as { said?: string[] }).said = [] as string[]);
+    const panel = document.querySelector('[data-testid="panel-0"]');
+    if (panel === null) throw new Error('no panel');
+    new MutationObserver(() => {
+      said.push(document.querySelector('[data-testid="level-0-feedback"]')?.textContent ?? '');
+    }).observe(panel, { subtree: true, childList: true, characterData: true });
+  });
+  const waited = () =>
+    page.evaluate(
+      () =>
+        (window as { said?: string[] }).said?.some((t) => t.includes('Waiting: Flash limit')) ??
+        false,
+    );
+  for (let i = 0; i < 200 && !(await waited()); i++) {
+    await enter(page, 'level-0-right', '0');
+    await enter(page, 'level-0-right', '220');
+  }
+  expect(await waited()).toBe(true);
   await expect(page.getByTestId('level-0-feedback')).toContainText('Sent level 220.', {
     timeout: 10_000,
   });

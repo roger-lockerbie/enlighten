@@ -1,9 +1,7 @@
 /**
  * S4-D6: lowering the ceiling brings lit gear under it before the slower profile writes (SPEC R6.2).
- * On hardware, while a DT8 driver's colour is unknown, the governor takes no level for it (ADR 0019,
- * S5-P1), so the pull-down is an OFF. Each OFF is a hard step, and the room takes one hard step a
- * second (S3.3), so the second driver goes off one second after the first. Before S4-D6 was fixed it
- * landed after the first driver's whole profile, 3 to 5 seconds later.
+ * Both drivers are held in one transaction, on either target. Before S4-D6 was fixed the second one
+ * came down after the first driver's whole profile, 3 to 5 seconds later.
  */
 import { describe, expect, it } from 'vitest';
 import { short } from '../dali/address.ts';
@@ -25,8 +23,7 @@ async function litBench(
     { id: 'A', profile: benchA({ maxLowerPullsDown: pulls }), opts: { shortAddress: 0 } },
     { id: 'B', profile: channelsB({ maxLowerPullsDown: pulls }), opts: { shortAddress: 1 } },
   ]);
-  // On hardware the governor lights no gear whose colour it does not know, so the gear is lit when
-  // the app connects.
+  // On hardware the gear is lit when the app connects, so its colour is not known.
   const rig = new Rig(sim, 0);
   if (target === 'hardware') for (const n of [0, 1]) rig.to('DAPC', n, 200);
   const b = makeBench({ target, sim, start: rig.t + 1000 });
@@ -93,21 +90,23 @@ async function lowerAndTime(b: Bench) {
 
 describe('lowering the ceiling turns lit gear down before the MAX LEVEL writes (S4-D6)', () => {
   for (const pulls of [true, false]) {
-    it(`on hardware with colour unknown, one driver off at once and the next a second later (pull-down ${String(pulls)})`, async () => {
-      const { under, labels } = await lowerAndTime(await litBench('hardware', pulls));
+    it(`on hardware with colour unknown, both drivers at once and neither turned off (pull-down ${String(pulls)})`, async () => {
+      const b = await litBench('hardware', pulls);
+      expect(b.governor.addressInfo(1)?.colourKnown).toBe(false);
+      const { under, labels } = await lowerAndTime(b);
       expect(under[0]).toBeLessThan(250);
-      expect(under[1]).toBeLessThan(1300);
-      // No level goes to gear whose colour is not known, so every hold is refused, at once.
-      const holds = labels.filter((l) => l.startsWith('hold under the new ceiling'));
-      expect(holds.length).toBeGreaterThan(0);
-      for (const l of holds) expect(l.endsWith('refused')).toBe(true);
-      // Both drivers are switched off before the first MAX LEVEL write.
-      const firstMax = labels.findIndex((l) => l.startsWith('lower MAX LEVEL'));
-      const offs = labels
-        .map((l, i) => [l, i] as const)
-        .filter(([l]) => l.startsWith('off: still above the new ceiling') && l.endsWith('done'));
-      expect(offs).toHaveLength(2);
-      for (const [, i] of offs) expect(i).toBeLessThan(firstMax);
+      expect(under[1]).toBeLessThan(250);
+      expect(labels[0]).toBe(
+        'hold under the new ceiling: DTR0,SET_MAX_LEVEL,DAPC,DTR0,SET_MAX_LEVEL,DAPC: done',
+      );
+      expect(labels.some((l) => l.startsWith('off:'))).toBe(false);
+      for (const id of ['A', 'B']) expect(b.sim.unit(id)?.gear.levelAt(b.clock.now())).toBe(150);
+      // Level 150 is under the ceiling for B's five channels because the hold brings in the warm
+      // white that the profile left loaded, so only one of them is lit.
+      expect(b.governor.addressInfo(1)?.colourKnown).toBe(true);
+      const now = b.clock.now();
+      const ch = b.sim.unit('B')?.gear.colourAt(now).ch.slice(0, 5);
+      expect(ch).toEqual([0, 0, 0, 254, 0]);
     });
   }
 

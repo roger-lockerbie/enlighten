@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { simEngine } from '../../tests/harness/engine.ts';
 import { broadcast, group, short } from '../dali/address.ts';
+import { rgbwafCommands } from '../dali/sequences.ts';
 import type { Look } from '../design/look.ts';
 
 const warm: Look = { name: 'Warm low', arc: 120, colour: { kind: 'tc', mirek: 370 } };
@@ -18,8 +19,6 @@ const plain: Look = { name: 'Plain', arc: 90, colour: { kind: 'none' } };
 async function ready() {
   const b = simEngine();
   await b.settle();
-  // Past the hold that follows the scan's profile writes.
-  await b.clock.advance(3000);
   return b;
 }
 
@@ -64,6 +63,90 @@ describe('scene slots', () => {
     await b.clock.advance(5000);
     expect(side()).toBe('rgbwaf');
     expect(b.sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(150);
+  });
+
+  it('a scene of a colour recalled over the whites keeps its colour at the next level', async () => {
+    const b = await ready();
+    const side = () => b.sim.unit('B')?.gear.colourAt(b.clock.now()).active;
+    const level = (arc: number) =>
+      b.drive(b.engine.request({ kind: 'level', address: 1, arc }, 'ui'));
+    const recall = async (slot: number) => {
+      expect(await b.drive(b.engine.sceneRecall(short(1), slot, undefined, 'ui'))).toEqual({
+        ok: true,
+      });
+      await b.clock.advance(3000);
+    };
+    const white = b.engine.request({ kind: 'apply', address: 1, arc: 150, mirek: 300 }, 'ui');
+    await b.drive(white);
+    // Written while the whites are lit, which left a "no change" of the whites behind.
+    await b.drive(b.engine.sceneWrite(1, 4, rose, 'ui'));
+    await recall(4);
+    expect(side()).toBe('rgbwaf');
+    await level(120);
+    await b.clock.advance(3000);
+    expect(side()).toBe('rgbwaf');
+    // The safety profile written on the whites leaves nothing waiting either.
+    await b.drive(b.engine.request({ kind: 'apply', address: 1, arc: 150, mirek: 300 }, 'ui'));
+    await b.drive(b.engine.reapplyProfile('ui'));
+    await b.clock.advance(3000);
+    await recall(4);
+    await level(120);
+    await b.clock.advance(3000);
+    expect(side()).toBe('rgbwaf');
+    // And the other way: a white scene recalled over the colours.
+    await b.drive(b.engine.sceneWrite(1, 5, warm, 'ui'));
+    await recall(5);
+    await level(110);
+    await b.clock.advance(3000);
+    expect(side()).toBe('tc');
+  });
+
+  it('refuses to write a look while the driver is fading, and the fade runs to its end', async () => {
+    const b = await ready();
+    const gear = b.sim.unit('A')?.gear;
+    const go = (mirek: number, fadeTime: number) =>
+      b.drive(
+        b.engine.request(
+          {
+            kind: 'apply',
+            address: 0,
+            arc: 150,
+            mirek,
+            fade: { kind: 'standard', value: fadeTime },
+          },
+          'ui',
+        ),
+      );
+    expect(await go(200, 0)).toMatchObject({ ok: true });
+    expect(await go(400, 8)).toMatchObject({ ok: true });
+    expect(await b.drive(b.engine.sceneWrite(0, 3, warm, 'ui'))).toEqual({
+      ok: false,
+      reason: 'A0 is fading. Write the look once it has finished.',
+    });
+    // The safety profile goes in, and leaves the fade alone as well.
+    expect(await b.drive(b.engine.reapplyProfile('ui'))).toEqual({ ok: true });
+    await b.clock.advance(20_000);
+    expect(gear?.colourAt(b.clock.now()).tc).toBe(400);
+    expect(await b.drive(b.engine.sceneWrite(0, 3, warm, 'ui'))).toEqual({ ok: true });
+  });
+
+  it('refuses to write a look to tape B while a colour waits there', async () => {
+    const b = await ready();
+    const load = {
+      kind: 'commands',
+      commands: rgbwafCommands(short(1), [254, 0, 0, 255, 255, 255], false),
+    } as const;
+    expect(await b.drive(b.engine.request(load, 'console'))).toMatchObject({ ok: true });
+    expect(await b.drive(b.engine.sceneWrite(1, 3, rose, 'ui'))).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('may have a colour waiting') as string,
+    });
+    const show = {
+      kind: 'commands',
+      commands: [{ id: 'DT8_ACTIVATE', address: short(1) }],
+    } as const;
+    await b.drive(b.engine.request(show, 'console'));
+    expect(await b.drive(b.engine.sceneWrite(1, 3, rose, 'ui'))).toEqual({ ok: true });
   });
 
   it('recalls a slot by address, and the stored colour comes with the level', async () => {

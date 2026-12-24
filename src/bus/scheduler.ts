@@ -68,6 +68,7 @@ export const PANIC_FRAMES: readonly TxFrame[] = framesForAll([
 interface Queued {
   readonly tx: Transaction;
   readonly resolve: (r: TxResult) => void;
+  readonly over: (() => string | undefined) | undefined;
 }
 
 /** A record of what went on the bus, for the bus monitor and the tests. */
@@ -79,6 +80,8 @@ export interface BusRecord {
   readonly end: number;
   readonly settle: number;
   readonly result: SendResult;
+  /** The number of the transaction the frame belongs to. Panic's frames have none. */
+  readonly txId?: number;
 }
 
 export interface SchedulerOptions {
@@ -120,6 +123,7 @@ export class Scheduler {
   private readonly interactive: Queued[] = [];
   private readonly background: Queued[] = [];
   private busy = false;
+  private onWay: Transaction | undefined;
   private freeAt = -Infinity;
   private wake: Cancel | undefined;
   private current: { abort: () => void } | undefined;
@@ -149,13 +153,26 @@ export class Scheduler {
     return this.interactive.length + this.background.length;
   }
 
-  /** Queue a transaction. It is judged when it reaches the head of the queue. */
-  submit(tx: Transaction, priority: Priority = 'interactive'): Promise<TxResult> {
+  /** The transaction on its way, if any. It is not in the queue then. */
+  get sending(): Transaction | undefined {
+    return this.onWay;
+  }
+
+  /**
+   * Queue a transaction. It is judged when it reaches the head of the queue. `over` is asked then too: it
+   * says why the transaction is no longer wanted, so that what is behind it does not wait for it.
+   */
+  submit(
+    tx: Transaction,
+    priority: Priority = 'interactive',
+    over?: () => string | undefined,
+  ): Promise<TxResult> {
     if (this.closed)
       return Promise.resolve({ kind: 'dropped', reason: CLOSED_REASON, results: [] });
     return new Promise((resolve) => {
-      if (priority === 'urgent') this.interactive.unshift({ tx, resolve });
-      else (priority === 'interactive' ? this.interactive : this.background).push({ tx, resolve });
+      const q = { tx, resolve, over };
+      if (priority === 'urgent') this.interactive.unshift(q);
+      else (priority === 'interactive' ? this.interactive : this.background).push(q);
       this.pump();
     });
   }
@@ -180,8 +197,10 @@ export class Scheduler {
     const next = this.interactive.shift() ?? this.background.shift();
     if (next === undefined) return;
     this.busy = true;
+    this.onWay = next.tx;
     void this.run(next).finally(() => {
       this.busy = false;
+      this.onWay = undefined;
       this.pump();
     });
   }
@@ -206,9 +225,27 @@ export class Scheduler {
     });
   }
 
+  /**
+   * Judge a transaction, and its other order when it is refused. With both refused, the sooner one
+   * counts. One that no wait would help can still go in its other order, so that is tried as well.
+   */
+  private judge({ orElse, ...tx }: Transaction, start: number): Verdict {
+    const first = this.gate.judge(tx, start);
+    if (orElse === undefined || first.kind !== 'refuse') return first;
+    const other = this.gate.judge({ ...tx, frames: orElse }, start);
+    const when = (v: Verdict): number =>
+      v.kind === 'refuse' ? (v.retryAt ?? Infinity) : -Infinity;
+    return when(other) < when(first) ? other : first;
+  }
+
   private async run(q: Queued): Promise<void> {
+    const over = q.over?.();
+    if (over !== undefined) {
+      q.resolve({ kind: 'dropped', reason: over, results: [] });
+      return;
+    }
     const start = Math.max(this.clock.now(), this.freeAt);
-    const verdict = this.gate.judge(q.tx, start);
+    const verdict = this.judge(q.tx, start);
     if (verdict.kind === 'refuse') {
       q.resolve({
         kind: 'refused',
@@ -257,7 +294,16 @@ export class Scheduler {
         { frame: f, at: deliverAt, ...this.earliest(wireStart), source: tx.source, tx: txId },
         result,
       );
-      this.onFrame?.({ frame: f, source: tx.source, wireStart, deliverAt, end, settle, result });
+      this.onFrame?.({
+        frame: f,
+        source: tx.source,
+        wireStart,
+        deliverAt,
+        end,
+        settle,
+        result,
+        txId,
+      });
       results.push(result);
       if (result.kind === 'fault' || result.kind === 'refused') {
         q.resolve({ kind: 'fault', reason: result.reason, results });
@@ -294,10 +340,9 @@ export class Scheduler {
 
   /**
    * Panic: latch the governor, drop the queue, let the frame on the wire finish, then send TERMINATE
-   * and broadcast OFF. The rate guard is not asked (SPEC S4.3, S3.8).
+   * and broadcast OFF. The flash limit is not asked (SPEC S4.3, S3.8).
    */
   panic(): Promise<void> {
-    if (this.panicking !== undefined) return this.panicking;
     this.panics++;
     this.gate.latch();
     this.wake?.();
@@ -305,6 +350,8 @@ export class Scheduler {
     for (const q of [...this.interactive.splice(0), ...this.background.splice(0)]) {
       q.resolve({ kind: 'dropped', reason: 'Panic dropped this transaction.', results: [] });
     }
+    // A second panic while the first is being sent drops what was queued since, and OFF is on its way.
+    if (this.panicking !== undefined) return this.panicking;
     this.panicking = this.sendPanic().finally(() => {
       this.panicking = undefined;
       this.pump();

@@ -24,3 +24,5 @@ test-results-manual/
 # Output of tools/read_as_shipped.py --json, which can hold a unit's serial number.
 as-shipped*.json
 fade-bench*.json
+pace-bench*.json
+bench-5c*.json

@@ -2,18 +2,17 @@
 
 Enlighten is a browser app for designing and testing DALI lighting on a two-tape test bench. It has a simulator of the bench's driver (a Skydance DA5-L), a rendered hallway that estimates how the light might look, and a path to the real tapes through a hasseb USB DALI Master. It can drive the simulator, the hardware, or both at once.
 
-Every command to a simulated or real driver goes through one safety governor. It limits how fast and how far the light can swing, because flashing light can trigger seizures, it holds a brightness ceiling, and it backs a Panic button that turns everything off.
+Every command to a simulated or real driver goes through one safety governor. It keeps any light, and the room, from flashing more than three times in a second, because flashing light can trigger seizures. One case is still open: a colour change on tape B in its 5C light type can flash once on its way, and that is not counted ([S12b-1](docs/SECURITY_FINDINGS.md)). It holds a brightness ceiling, and it backs a Panic button that turns everything off.
 
 ## What works and what has not been tried
 
 This is version 0.3.0. The simulator, the playground, the console and scripts, looks, sequences, effects, switch plates and the visualiser all run with no hardware.
 
-**The hardware path has never driven a real driver.** It is built and tested against a fake hasseb, and no hasseb has been on the bench yet. Until it has, the governor trusts nothing about real gear: on the Hardware and Both targets it refuses colour fades, level fades on colour gear, and any change to a group or to all but OFF, and it allows about one change every 2 seconds to an address (ADR 0019 and ADR 0022 in `docs/adr/`). `docs/TEST_PLAN.md` section 10 is the plan for the first day with hardware.
+The hardware path has driven the real bench on two days, 2026-12-22 and 2026-12-23: both tapes, their colours, Panic and the hardware check. The drivers' fades were measured there with a bench script. The Hardware and Both targets take the same commands as the simulator, by the same rules (ADR 0028 in `docs/adr/`). Not tried yet: the ten effects on the real tapes, and both tapes changing at once. `docs/manual/hardware-ledger.md` lists what still rests on untried hardware, and `docs/TEST_PLAN.md` section 10 is the plan for it.
 
 Other known gaps:
 
 - The visualiser is an estimate. Its tape and cover data are placeholders where none is published, and it says so on the page.
-- S9-P1: the rate guard and its independent checker disagree on one contrived set of commands on the simulator, with the light near 3%. It is logged in `docs/SECURITY_FINDINGS.md` with a saved test.
 - S9-T1: a long sequence depends on the browser keeping the page awake. A hidden or frozen tab can stall it, and on hardware the server would then turn the lights off.
 - Tested in Chromium only. Use Chrome or Brave.
 

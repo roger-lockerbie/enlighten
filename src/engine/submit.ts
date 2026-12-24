@@ -6,13 +6,15 @@
 import type { TxResult } from '../bus/scheduler.ts';
 import type { Command } from '../dali/codec.ts';
 import { framesForAll } from '../dali/sequences.ts';
+import { fallsFirst } from '../design/fitting.ts';
 import type { Submit, Submitted } from '../safety/profile.ts';
 import type { SendResult, Source, Transaction } from '../safety/types.ts';
 
 export class StepError extends Error {}
 
 export function toSubmitted(r: TxResult): Submitted {
-  if (r.kind === 'done') return { kind: 'done', results: r.results };
+  if (r.kind === 'done')
+    return { kind: 'done', results: r.results, ...(r.note === undefined ? {} : { note: r.note }) };
   if (r.kind === 'refused')
     return {
       kind: 'refused',
@@ -24,6 +26,18 @@ export function toSubmitted(r: TxResult): Submitted {
 
 export function txOf(cmds: readonly Command[], source: Source, label: string): Transaction {
   return { frames: framesForAll(cmds), source, label };
+}
+
+/**
+ * A change to tape B's five outputs, in the order that passes. The outputs that rise go first, which
+ * makes the tape brighter for a moment, and the flash limit counts that. When it would hold the change,
+ * the outputs that fall go first: the light then goes on down as the change before it ended, which makes
+ * fewer turns.
+ */
+export function eitherWay(cmds: readonly Command[], source: Source, label: string): Transaction {
+  const tx = txOf(cmds, source, label);
+  if (cmds.filter((c) => c.id === 'DAPC').length < 2) return tx;
+  return { ...tx, orElse: framesForAll(fallsFirst(cmds)) };
 }
 
 /** Send, and return every frame's result. Throws unless the whole transaction went out. */

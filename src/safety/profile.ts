@@ -10,7 +10,12 @@ import type { SendResult, Source, Transaction } from './types.ts';
 
 /** The scheduler's answer to a transaction, as much of it as these runners need. */
 export type Submitted =
-  | { readonly kind: 'done'; readonly results: readonly SendResult[] }
+  | {
+      readonly kind: 'done';
+      readonly results: readonly SendResult[];
+      /** What the governor changed in it, in words. */
+      readonly note?: string;
+    }
   | { readonly kind: 'refused'; readonly reason: string; readonly retryAt?: number }
   | { readonly kind: 'dropped' | 'fault'; readonly reason: string };
 
@@ -20,22 +25,34 @@ export type SubmitPriority = 'urgent' | 'interactive' | 'background';
 export type Submit = (tx: Transaction, priority?: SubmitPriority) => Promise<Submitted>;
 
 /**
- * Wrap a `Submit` so a transaction the rate guard refused is sent again at the time it gives, a few
- * times. Used by the internal runners (the profile, the ceiling), which must not give up at the first
- * refusal: after a hardware connect, for example, light-changing writes wait 2 s.
+ * Do something again at the time the governor gives, a few times, while the governor holds it. After
+ * each wait, `over` says whether something else has made it pointless, and why.
+ */
+export async function whileHeld(
+  go: () => Promise<Submitted>,
+  wait: (ms: number) => Promise<void>,
+  now: () => number,
+  over: () => string | undefined = () => undefined,
+): Promise<Submitted> {
+  for (let i = 0; ; i++) {
+    const r = await go();
+    if (r.kind !== 'refused' || i >= 5 || r.retryAt === undefined) return r;
+    await wait(Math.max(1, r.retryAt - now()));
+    const reason = over();
+    if (reason !== undefined) return { kind: 'dropped', reason };
+  }
+}
+
+/**
+ * Wrap a `Submit` so a transaction the governor held is sent again at the time it gives, a few times.
+ * Used by the internal runners (the profile, the ceiling), which must not give up at the first refusal.
  */
 export function patient(
   submit: Submit,
   wait: (ms: number) => Promise<void>,
   now: () => number,
 ): Submit {
-  return async (tx, priority) => {
-    for (let i = 0; ; i++) {
-      const r = await submit(tx, priority);
-      if (r.kind !== 'refused' || i >= 5 || r.retryAt === undefined) return r;
-      await wait(Math.max(1, r.retryAt - now()));
-    }
-  };
+  return (tx, priority) => whileHeld(() => submit(tx, priority), wait, now);
 }
 
 function tx(cmds: readonly Command[], source: Source, label: string): Transaction {
@@ -54,6 +71,23 @@ async function ask(
   // A fault ends the transaction as 'fault', not 'done', so the last result here is a real answer.
   const last = r.results[r.results.length - 1];
   return last?.kind === 'reply' ? last.byte : undefined;
+}
+
+/**
+ * As `ask`, of gear that is there and has to answer: a reply that is lost is asked for again. One lost
+ * reply would leave a driver not verified, and tape B held.
+ */
+async function askAgain(
+  submit: Submit,
+  cmds: readonly Command[],
+  source: Source,
+  label: string,
+): Promise<number | undefined> {
+  for (let i = 1; i < ANSWER_TRIES; i++) {
+    const v = await ask(submit, cmds, source, label);
+    if (v !== undefined) return v;
+  }
+  return ask(submit, cmds, source, label);
 }
 
 async function send(
@@ -85,6 +119,41 @@ const q = (id: string, a: Address): Command => ({ id, address: a });
 
 /** How often a scan asks an address whether gear is there before calling it empty. */
 export const PRESENT_TRIES = 3;
+/** How often the safety profile asks for a value before taking it as not answered. */
+export const ANSWER_TRIES = 3;
+/** Why a profile was not written: a value it needs was not answered. */
+export const NO_ANSWER = 'The gear did not answer.';
+
+/**
+ * What asks for the list of device types. Gear with more than one answers QUERY DEVICE TYPE with 255,
+ * and then gives its list one by one until 254. Any other frame ends the list, so it goes in one
+ * transaction: first as long as a driver with two types needs, and then once more, longer, for when the
+ * first reply or the end was not heard.
+ */
+export function typeLists(a: Address): readonly (readonly Command[])[] {
+  return [3, 8].map((more) => [
+    q('QUERY_DEVICE_TYPE', a),
+    ...Array<Command>(more).fill(q('QUERY_NEXT_DEVICE_TYPE', a)),
+  ]);
+}
+
+/** The device types of one address, as far as they were heard. */
+async function readTypes(submit: Submit, a: Address, source: Source): Promise<number[]> {
+  const one = await askAgain(submit, [q('QUERY_DEVICE_TYPE', a)], source, 'device type');
+  if (one !== 255) return one === undefined || one === 254 ? [] : [one];
+  let types: number[] = [];
+  for (const list of typeLists(a)) {
+    const r = await submit(tx(list, source, 'device types'));
+    if (r.kind !== 'done') throw new ProfileError(`device types: ${r.reason}`);
+    // With the first reply lost, the governor does not take the list as read.
+    if (r.results[0]?.kind !== 'reply') continue;
+    const bytes = r.results.slice(1).map((x) => (x.kind === 'reply' ? x.byte : undefined));
+    const end = bytes.findIndex((b) => b === undefined || b === 254);
+    types = bytes.slice(0, end < 0 ? bytes.length : end).filter((b) => b !== undefined);
+    if (bytes[end] === 254) break;
+  }
+  return types;
+}
 
 /** Read what the governor needs about one address. Returns false when nothing answers. */
 export async function scanAddress(
@@ -109,15 +178,7 @@ export async function scanAddress(
     governor.markEmpty(n);
     return false;
   }
-  let dt = await ask(submit, [q('QUERY_DEVICE_TYPE', a)], source, 'device type');
-  const types: number[] = [];
-  if (dt === 255) {
-    for (let i = 0; i < 8; i++) {
-      dt = await ask(submit, [q('QUERY_NEXT_DEVICE_TYPE', a)], source, 'next device type');
-      if (dt === undefined || dt === 254) break;
-      types.push(dt);
-    }
-  } else if (dt !== undefined && dt !== 254) types.push(dt);
+  const types = await readTypes(submit, a, source);
   const reads = [
     'QUERY_PHYSICAL_MINIMUM',
     'QUERY_MIN_LEVEL',
@@ -209,11 +270,14 @@ export async function applySafetyProfile(
     unconfirmed,
   });
   try {
-    const physMin = await ask(submit, [q('QUERY_PHYSICAL_MINIMUM', a)], src, 'physical minimum');
-    const min = await ask(submit, [q('QUERY_MIN_LEVEL', a)], src, 'min level');
-    if (physMin === undefined || min === undefined) return fail('The gear did not answer.');
-    const info = governor.addressInfo(n);
-    const types = info?.deviceTypes ?? [];
+    const physMin = await askAgain(
+      submit,
+      [q('QUERY_PHYSICAL_MINIMUM', a)],
+      src,
+      'physical minimum',
+    );
+    const min = await askAgain(submit, [q('QUERY_MIN_LEVEL', a)], src, 'min level');
+    if (physMin === undefined || min === undefined) return fail(NO_ANSWER);
     const ceiling = governor.ceilingArc;
     if (ceiling < physMin)
       return fail(
@@ -227,7 +291,17 @@ export async function applySafetyProfile(
         'lower MIN LEVEL',
       );
     await send(submit, [{ id: 'DTR0', value: ceiling }, q('SET_MAX_LEVEL', a)], src, 'MAX LEVEL');
-    const colour = info?.colour;
+    // A scan that was stopped part way leaves these unread. Taken as gear with no colour, a driver
+    // would lose its stored colours and still read as verified.
+    if (governor.addressInfo(n)?.typesRead !== true) await readTypes(submit, a, src);
+    const isColour = governor.addressInfo(n)?.deviceTypes?.includes(8) === true;
+    if (isColour && governor.addressInfo(n)?.colour === undefined)
+      await askAgain(submit, [q('DT8_QUERY_COLOUR_TYPE_FEATURES', a)], src, 'colour type features');
+    const info = governor.addressInfo(n);
+    const types = info?.deviceTypes ?? [];
+    if (info?.typesRead !== true || (types.includes(8) && info.colour === undefined))
+      return fail('What kind of driver it is was not read.');
+    const colour = info.colour;
     // Gear with whites and colours (the DA5-L in C5) is asked which side is lit before any colour is
     // loaded: once one is, the status names the loaded side (da5-l.md, second bench session).
     const both = types.includes(8) && colour?.tc === true && colour.channels > 0;
@@ -247,7 +321,12 @@ export async function applySafetyProfile(
           number,
           number,
         ];
-        await send(submit, rgbwafCommands(a, mix, false), src, 'warm power-on colour');
+        await send(
+          submit,
+          rgbwafCommands(a, mix, false, colour.channels),
+          src,
+          'warm power-on colour',
+        );
       }
     }
     await send(
@@ -266,35 +345,36 @@ export async function applySafetyProfile(
     // stored as its failure colour too. Whether a store clears the temporary colour is not known.
     const noChange =
       types.includes(8) && colour?.tc === true ? tcCommands(a, NO_CHANGE_MIREK, false) : [];
+    // If that store leaves the "no change" of the whites loaded, the next level command would take
+    // lit colours to the whites. A "no change" of the colours is left in its place (Stage 12 DALI
+    // review). Where the side could not be read, nothing more is sent.
+    const lit = side === undefined ? 0 : side & 0xa0;
     await send(
       submit,
       [...noChange, { id: 'DTR0', value: 255 }, q('SET_SYSTEM_FAILURE_LEVEL', a)],
       src,
       'SYSTEM FAILURE LEVEL',
     );
-    // If that store leaves the "no change" of the whites loaded, the next level command would take
-    // lit colours to the whites. A "no change" of the colours is left in its place (Stage 12 DALI
-    // review). Where the side could not be read, nothing more is sent.
-    if (side !== undefined && (side & 0x80) !== 0 && (side & 0x20) === 0)
+    if (lit === 0x80)
       await send(
         submit,
-        rgbwafCommands(a, [255, 255, 255, 255, 255, 255], false),
+        rgbwafCommands(a, [255, 255, 255, 255, 255, 255], false, colour?.channels),
         src,
         'leave the colours as they are',
       );
 
     const rb = {
-      min: await ask(submit, [q('QUERY_MIN_LEVEL', a)], src, 'read back MIN'),
-      max: await ask(submit, [q('QUERY_MAX_LEVEL', a)], src, 'read back MAX'),
-      powerOn: await ask(submit, [q('QUERY_POWER_ON_LEVEL', a)], src, 'read back POWER ON'),
-      systemFailure: await ask(
+      min: await askAgain(submit, [q('QUERY_MIN_LEVEL', a)], src, 'read back MIN'),
+      max: await askAgain(submit, [q('QUERY_MAX_LEVEL', a)], src, 'read back MAX'),
+      powerOn: await askAgain(submit, [q('QUERY_POWER_ON_LEVEL', a)], src, 'read back POWER ON'),
+      systemFailure: await askAgain(
         submit,
         [q('QUERY_SYSTEM_FAILURE_LEVEL', a)],
         src,
         'read back SYSTEM FAILURE',
       ),
       curve: types.includes(6)
-        ? await ask(submit, [q('DT6_QUERY_DIMMING_CURVE', a)], src, 'read back curve')
+        ? await askAgain(submit, [q('DT6_QUERY_DIMMING_CURVE', a)], src, 'read back curve')
         : 0,
     };
     const expectedMin = min > ceiling ? physMin : min;
@@ -318,6 +398,20 @@ export async function applySafetyProfile(
     });
     if (!marked.ok)
       return { address: n, verified: false, reason: marked.reason, mismatches, unconfirmed };
+    // The "no change" left waiting is of the side that is lit, or of the only side there is, so
+    // activating it changes no light and clears it. Left waiting, it would take the gear back to that
+    // side at the first level after a scene of the other was recalled. An ACTIVATE stops a colour fade,
+    // so it is left out while one runs. The profile stands whether or not it goes.
+    if (lit === 0x20 || lit === 0x80 || (noChange.length > 0 && !both)) {
+      const r = await submit(tx([q('QUERY_STATUS', a)], src, 'is a fade running'));
+      const said = r.kind === 'done' ? r.results.at(-1) : undefined;
+      if (said?.kind === 'reply' && (said.byte & 0x10) === 0)
+        await submit({
+          frames: framesForAll([q('DT8_ACTIVATE', a)]),
+          source: src,
+          label: 'clear the waiting colour',
+        });
+    }
     return { address: n, verified: true, mismatches, unconfirmed };
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));

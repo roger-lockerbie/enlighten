@@ -76,6 +76,39 @@ describe('the run loop', () => {
     ]);
   });
 
+  it('gives what the governor changed, when it came first and how often, pass after pass', async () => {
+    const send = (r: PlanRow): Submitted => (r.arc === 1 ? DONE : { ...DONE, note: 'Lowered.' });
+    const once = await runPlan(env({ send }).e, plan([row(0, 1), row(1000, 2)], 2000), 0);
+    expect(once.notes).toEqual(new Map([['Lowered.', { atMs: 1000, address: 0, times: 1 }]]));
+    const again = plan([row(0, 2), row(500, 1)], 1000, 1000);
+    const four = await runPlan(env({ send }).e, again, 200, 3700);
+    expect(four.notes).toEqual(new Map([['Lowered.', { atMs: 0, address: 0, times: 4 }]]));
+    // The time is from the start of the run, not of the pass.
+    let n = 0;
+    const later = (): Submitted => ((n += 1) < 6 ? DONE : { ...DONE, note: 'Lowered.' });
+    const third = await runPlan(env({ send: later }).e, again, 200, 3700);
+    expect(third.notes).toEqual(new Map([['Lowered.', { atMs: 2500, address: 0, times: 2 }]]));
+  });
+
+  it('gives what the governor changed before a stop or a refusal too', async () => {
+    const send = (r: PlanRow): Submitted =>
+      r.arc === 2 ? { kind: 'refused', reason: 'No.' } : { ...DONE, note: 'Lowered.' };
+    const notes = new Map([['Lowered.', { atMs: 0, address: 0, times: 1 }]]);
+    const two = plan([row(0, 1), row(1000, 2)], 2000);
+    expect(await runPlan(env({ send }).e, two, 0)).toEqual({
+      kind: 'refused',
+      row: 1,
+      cycle: 0,
+      reason: 'No.',
+      notes,
+    });
+    expect(await runPlan(env({ send, stopAt: 500 }).e, two, 0)).toEqual({
+      kind: 'stopped',
+      lateMs: 0,
+      notes,
+    });
+  });
+
   it('sends a late row as soon as it wakes, and keeps later rows at their own times', async () => {
     // The wake-up for the row at 1000 comes 700 ms late, as in a hidden tab.
     const t = env({ late: (time) => (time === 1000 ? 700 : 0) });
@@ -98,7 +131,7 @@ describe('the run loop', () => {
       send: (_r, now) => {
         if (!first) return DONE;
         first = false;
-        return { kind: 'refused', reason: 'Rate guard: wait.', retryAt: now + ROW_PATIENCE_MS };
+        return { kind: 'refused', reason: 'Flash limit: wait.', retryAt: now + ROW_PATIENCE_MS };
       },
     });
     expect((await runPlan(short.e, plan([row(0)], 0), 0)).kind).toBe('done');
@@ -107,7 +140,7 @@ describe('the run loop', () => {
     const long = env({
       send: (_r, now) => ({
         kind: 'refused',
-        reason: 'Rate guard: too soon.',
+        reason: 'Flash limit: too soon.',
         retryAt: now + ROW_PATIENCE_MS + 1,
       }),
     });
@@ -115,7 +148,7 @@ describe('the run loop', () => {
       kind: 'refused',
       row: 0,
       cycle: 0,
-      reason: 'Rate guard: too soon.',
+      reason: 'Flash limit: too soon.',
     });
     expect(long.sent).toEqual([]);
 

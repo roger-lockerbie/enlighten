@@ -31,7 +31,7 @@ const statement = fc.constantFrom(
   '# comment',
   '',
   'frob',
-  'unlock rate',
+  'unlock expert',
   'level 0',
   'echo "open',
   'end',

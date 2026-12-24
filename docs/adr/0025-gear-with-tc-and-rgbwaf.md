@@ -1,6 +1,6 @@
 # ADR 0025: gear that reports colour temperature and RGBWAF channels both
 
-Status: accepted
+Status: accepted. The rate guard's parts are superseded by ADR 0028.
 
 Date: 2026-12-22
 
@@ -72,11 +72,11 @@ The owner confirmed the drivers stay as they are: A in C2 and B in C5. The first
 - **A change of side with a fade set is a step, by default.** The simulator had faded from the channel values the new side last held, which were never lit, and showed a flash that the rate guard then refused. What the driver does is not known: the bench saw the whites go out at the ACTIVATE with no fade set. It is a profile setting (`colourTypeChange`), with a bench check listed. The rate guard counts a change of side at a steady level as a hard step either way.
 - **`first-light`** lights tape B's whites by colour temperature. The white and amber channels it used do nothing on the measured driver.
 
-The 5C light type (five addresses, one for each output) is not built. It waits on a bench trial of whether the units have it.
+The 5C light type (five addresses, one for each output) was not built here. The units have it (second bench session), and ADR 0029 builds it.
 
 ## Left for later
 
 - Done in amendment 1: the simulated bench still presents tape B with five RGBWAF channels, and the simulator's Tc limits are still the placeholder 154 to 370 mirek (the drivers report 160 to 400). Changing the defaults moves the Playground, the design pages, about 30 tests and the manual's pictures.
 - Done in amendment 1: the Playground and the design pages take one control for each address. Offering both on tape B is UI work.
-- White and colour lit together on tape B needs the DA5-L's 5C light type, which gives each of the five outputs its own address. It is not built (amendment 1).
+- White and colour lit together on tape B needs the DA5-L's 5C light type, which gives each of the five outputs its own address. Done in ADR 0029.
 - Untried: a lost bus while RGB is active on driver B, and whether a store clears the temporary colour.

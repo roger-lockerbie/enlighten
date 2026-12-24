@@ -1,6 +1,6 @@
 /**
  * The check when a plan is made (ADR 0005, ADR 0020): the plan is run on a copy of the simulated
- * bench, with a governor of its own at the live ceiling and swing limit, on a virtual clock. It
+ * bench, with a governor of its own at the live ceiling, on a virtual clock. It
  * uses the same governor code and the same run loop as the real run, so a plan it accepts should not
  * be refused part way, and a plan it refuses comes back with the governor's own reason.
  *
@@ -12,13 +12,20 @@ import { Scheduler } from '../bus/scheduler.ts';
 import type { BusTiming } from '../bus/timing.ts';
 import { rowCommands, type Plan } from '../design/plan.ts';
 import { Governor } from '../safety/governor.ts';
-import { applySafetyProfile, patient, scan, type Submit } from '../safety/profile.ts';
-import { HARD_WINDOW_MS } from '../safety/rate/guard.ts';
+import {
+  applySafetyProfile,
+  patient,
+  scan,
+  type Submit,
+  type Submitted,
+} from '../safety/profile.ts';
 import type { Source } from '../safety/types.ts';
 import type { Simulator } from '../sim/simulator.ts';
+import { nowOf, rowFive, type Asked5C } from './five.ts';
 import { Router } from './router.ts';
 import { runPlan, type RunResult } from './runner.ts';
-import { toSubmitted, txOf } from './submit.ts';
+import type { OutputOrder } from '../sim/profile.ts';
+import { eitherWay, toSubmitted, txOf } from './submit.ts';
 import type { Transport } from './transport.ts';
 
 export interface DryRunOptions {
@@ -28,11 +35,17 @@ export interface DryRunOptions {
   readonly transport: (sim: Simulator, clock: Clock) => Transport;
   readonly timing: BusTiming;
   readonly ceilingArc: number;
-  readonly swingLimit: number;
   readonly now: number;
   readonly source: Source;
   /** Whether each address brings a loaded colour in with a level. */
   readonly auto: (address: number) => boolean;
+  /** Tape B's five addresses and what each lights, when it is in 5C (ADR 0029). */
+  readonly five?: {
+    readonly addresses: readonly number[];
+    readonly order: OutputOrder;
+    /** The light it was last asked for, when the plan starts. */
+    readonly asked?: Asked5C['asked'];
+  };
   /** For a repeating plan: how long to run it. */
   readonly forMs?: number;
   /**
@@ -53,12 +66,8 @@ export async function dryRun(o: DryRunOptions, plan: Plan): Promise<DryRunResult
     shadow: sim,
     timing: o.timing,
     ceilingArc: o.ceilingArc,
-    connectedAt: clock.now(),
   });
-  if (o.swingLimit > 1) {
-    governor.unlock('rate', 'ui', true);
-    governor.setSwingLimit(o.swingLimit, 'ui');
-  }
+  if (o.five !== undefined) governor.setFive(o.five.addresses, o.five.order);
   const router = new Router({
     transport: o.transport(sim, clock),
     clock,
@@ -85,16 +94,28 @@ export async function dryRun(o: DryRunOptions, plan: Plan): Promise<DryRunResult
       .filter((n): n is number => n !== null);
     const found = await scan(governor, calm, addresses);
     for (const n of found) await applySafetyProfile(n, governor, calm);
-    // Past the hold that follows a connect, as the real bench is by the time anyone runs a plan.
-    await until(clock.now() + HARD_WINDOW_MS + 100);
     const start = clock.now();
+    let asked = o.five?.asked;
     return runPlan(
       {
         now: () => clock.now(),
         until,
         stopped: () => gaveUp,
         patienceMs: 0,
-        submitRow: (row) => raw(txOf(rowCommands(row, o.auto(row.address)), o.source, 'dry run')),
+        submitRow: async (row) => {
+          if (row.five === undefined)
+            return raw(txOf(rowCommands(row, o.auto(row.address)), o.source, 'dry run'));
+          // From what the five are at by then, as the run does. Steps that go on at once would differ.
+          const f = row.five.fitting;
+          const now = nowOf(f, (n) => governor.heading(n), { asked }, o.ceilingArc);
+          const b = rowFive(f, now, row, o.ceilingArc);
+          const r: Submitted =
+            b.commands.length === 0
+              ? { kind: 'done', results: [] }
+              : await raw(eitherWay(b.commands, o.source, 'dry run'));
+          if (r.kind === 'done') asked = { light: b.light, levels: b.levels };
+          return r;
+        },
       },
       plan,
       start,

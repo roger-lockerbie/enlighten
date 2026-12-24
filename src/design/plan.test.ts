@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { withFloors } from '../bus/timing.ts';
+import { HASSEB_MEAN, withFloors } from '../bus/timing.ts';
 import { broadcast, group, short } from '../dali/address.ts';
 import {
   fadePieces,
@@ -419,7 +419,18 @@ describe('a plan in words and frames', () => {
     expect(cost.busShare).toBeGreaterThan(0.01);
     expect(cost.busShare).toBeLessThan(0.05);
     expect(planCost({ ...p, periodMs: 1000 }, () => true, timing).perAddress.get(0)).toBeCloseTo(5);
-    expect(planCost({ ...p, periodMs: 1 }, () => true, timing).busShare).toBe(1);
+    // More than the bus carries is said as it is, so a page can warn of it.
+    expect(planCost({ ...p, periodMs: 1 }, () => true, timing).busShare).toBeGreaterThan(1);
+  });
+
+  it('says how long a change waits for the ones before it, at the pace it is given', () => {
+    const p = plan(seq(step({ target: broadcast, durationMs: 10_000 })));
+    const bus = planCost(p, () => true, withFloors({}));
+    const hasseb = planCost(p, () => true, withFloors(HASSEB_MEAN));
+    // Both drivers change at once, so the second waits for the first one's frames.
+    expect(bus.lagMs).toBeGreaterThan(50);
+    expect(hasseb.lagMs / bus.lagMs).toBeGreaterThan(3);
+    expect(planCost(plan(seq(step({}))), () => true, withFloors({})).lagMs).toBe(0);
   });
 
   it('compares colours', () => {

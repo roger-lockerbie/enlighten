@@ -11,7 +11,7 @@ import type { Source } from './types.ts';
 export type CeilingChange = Outcome & { readonly profiles?: readonly ProfileResult[] };
 
 /**
- * How long the steps that hold lit gear under a lowered ceiling wait for the rate guard, together,
+ * How long the steps that hold lit gear under a lowered ceiling wait for the flash limit, together,
  * before the OFF that is the last resort. It is a time, not a count of attempts, because the hold while
  * the simulated bench is rebuilt asks again every quarter second until it ends (DALI re-review S5-D19).
  */
@@ -21,9 +21,9 @@ export const MAX_TRIES = 40;
 
 /**
  * Send what `build` says, as one transaction, until it is done or needs nothing more. The commands are
- * worked out again before each attempt, so a wait for the rate guard never sends a stale command:
+ * worked out again before each attempt, so a wait for the flash limit never sends a stale command:
  * gear a person has turned off meanwhile is left alone (security review S5-L4). It gives up when the
- * rate guard's next retry time is after `deadline`, but always makes the first attempt.
+ * flash limit's next retry time is after `deadline`, but always makes the first attempt.
  */
 export async function sendFresh(
   submit: Submit,
@@ -53,9 +53,11 @@ export async function sendFresh(
  * Lit gear goes first, before the slower profile work (S4-D6). For each address above the new
  * ceiling the MAX LEVEL write and the hold go together: gear that pulls its output down to a lower
  * MAX LEVEL lands there at once, and the DAPC holds gear that does not. All addresses are tried as one
- * transaction, which the rate guard counts once for the room. If the governor will not take that,
- * each address is tried alone, and if it will not take the MAX LEVEL write either (on hardware with a
- * colour unknown it counts as two hard steps), the hold goes alone.
+ * transaction, which the flash limit counts once for the room. If the governor will not take that,
+ * each address is tried alone, and if it will not take the MAX LEVEL write either, the hold goes alone.
+ *
+ * `under` gives what an address should come down to when it is one of several outputs of one light, so
+ * that they come down together and the colour stays.
  */
 export async function lowerCeiling(
   governor: Governor,
@@ -64,11 +66,12 @@ export async function lowerCeiling(
   source: Source,
   now: () => number,
   wait: (ms: number) => Promise<void>,
+  under: (n: number) => number | undefined = () => undefined,
 ): Promise<CeilingChange> {
   if (arc > governor.ceilingArc)
     return { ok: false, reason: 'That is not lower than the ceiling.' };
   const raw = submit;
-  // The rate guard can hold a write back for a moment. The writes wait for it rather than fail.
+  // The flash limit can hold a write back for a moment. The writes wait for it rather than fail.
   submit = patient(submit, wait, now);
   const set = governor.setCeiling(arc, source);
   if (!set.ok) return set;
@@ -80,6 +83,11 @@ export async function lowerCeiling(
     if (unit === undefined) return undefined;
     const at = now();
     const final = unit.gear.finalLevel();
+    const share = under(n);
+    if (share !== undefined && final >= 1 && share < Math.round(final))
+      return share < 1
+        ? { id: 'OFF', address: short(n) }
+        : { id: 'DAPC', address: short(n), value: share };
     if (!governor.overCeiling(n, at) && final <= arc && unit.gear.levelAt(at) <= arc)
       return undefined;
     // Fading to off already: OFF ends the fade now. Otherwise the level it is heading for, at most
@@ -117,7 +125,7 @@ export async function lowerCeiling(
   for (const n of addresses) {
     const off = (): Command[] =>
       governor.overCeiling(n, now()) ? [{ id: 'OFF', address: short(n) }] : [];
-    // The last resort waits for the rate guard however long it asks, up to `MAX_TRIES` attempts.
+    // The last resort waits for the flash limit however long it asks, up to `MAX_TRIES` attempts.
     await sendFresh(raw, off, 'off: still above the new ceiling', now, wait, Infinity);
   }
   const profiles: ProfileResult[] = [];

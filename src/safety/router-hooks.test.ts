@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { short } from '../dali/address.ts';
+import { decode } from '../dali/codec.ts';
 import { framesFor, framesForAll } from '../dali/sequences.ts';
 import { Da5l } from '../sim/gear.ts';
 import { benchA } from '../sim/profile.ts';
@@ -30,7 +31,7 @@ describe('observe', () => {
     const shadow = new Simulator([
       { id: 'hw0', gear: new Da5l(benchA(), { shortAddress: 0, at: 0 }) },
     ]);
-    const g = new Governor({ target: 'hardware', shadow, connectedAt: 0 });
+    const g = new Governor({ target: 'hardware', shadow });
     const q0 = query[0];
     if (q0 === undefined) throw new Error('one frame');
     const expected = shadow.fork().send(q0, 100);
@@ -50,7 +51,7 @@ describe('observe', () => {
     expect(
       g.observe({ frame: f, at: 100, source: 'ui' }, { kind: 'reply', byte: 1 }),
     ).toBeUndefined();
-    const h = new Governor({ target: 'hardware', shadow: new Simulator([]), connectedAt: 0 });
+    const h = new Governor({ target: 'hardware', shadow: new Simulator([]) });
     expect(
       h.observe({ frame: f, at: 100, source: 'ui' }, { kind: 'refused', reason: 'x' }),
     ).toBeUndefined();
@@ -60,11 +61,12 @@ describe('observe', () => {
   });
 
   it('returns the shadow answer for a frame that does not decode', () => {
-    const h = new Governor({ target: 'hardware', shadow: new Simulator([]), connectedAt: 0 });
-    // 0xFF 0x10 is a reserved command number: no gear answers and nothing decodes.
+    const h = new Governor({ target: 'hardware', shadow: new Simulator([]) });
+    // Command 13 is reserved: no gear answers and nothing decodes.
+    expect(decode({ a: 0xff, b: 0x0d })).toBeUndefined();
     const r = h.observe(
       {
-        frame: { frame: { a: 0xff, b: 0x10 }, sendTwice: false, expectReply: false },
+        frame: { frame: { a: 0xff, b: 0x0d }, sendTwice: false, expectReply: false },
         at: 100,
         source: 'ui',
       },

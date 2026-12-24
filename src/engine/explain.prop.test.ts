@@ -120,7 +120,7 @@ describe('P-explain', () => {
       }
       expect(engine.snapshot().devices.length).toBe(2);
       // Unlock everything a person can, so no line is stopped by a lock before it could send.
-      for (const u of ['rate', 'reset', 'expert'] as const) engine.unlock(u, 'console', true);
+      for (const u of ['reset', 'expert'] as const) engine.unlock(u, 'console', true);
       /** Everything the engine reports but the console's own lines, and the DTRs under it. */
       const state = () => {
         const rest = { ...engine.snapshot(), console: [] };

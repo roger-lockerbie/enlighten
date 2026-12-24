@@ -41,6 +41,8 @@
   const both = $derived(facts !== undefined && drive === 'tc' && takes(facts, 'rgbwaf'));
   let side = $state<'tc' | 'rgbwaf' | undefined>(undefined);
   let sideOf: 'tc' | 'rgbwaf' | undefined;
+  /** Tape B in 5C: five outputs at five addresses, driven as one light (ADR 0029). */
+  const five = $derived(device.fitting !== undefined);
   const control = $derived(both ? (side ?? light?.colourType ?? 'tc') : drive);
 
   // What the controls show. In Live mode they follow the gear between edits. In Commit mode they hold
@@ -53,6 +55,7 @@
   let message = $state<{ state: ChipKind; text: string } | undefined>(undefined);
   let editedAt = -Infinity;
   let synced = false;
+  let colourSynced = false;
 
   $effect(() => {
     const l = light;
@@ -65,9 +68,14 @@
     const quiet = performance.now() - editedAt > 1500;
     if (!synced || (live && quiet)) {
       arc = Math.round(l.target);
+      synced = true;
+    }
+    // Which channels the driver has is known once it has been read. Before that, those it does not
+    // have look full, and Commit would send them back as white.
+    if (facts !== undefined && (!colourSynced || (live && quiet))) {
       mirek = l.mirek > 0 ? l.mirek : Math.round((coolest + warmest) / 2);
       channels = [...l.channels];
-      synced = true;
+      colourSynced = true;
     }
   });
 
@@ -135,7 +143,7 @@
 
   function command(id: string): Promise<boolean> {
     touch();
-    return request({ kind: 'commands', commands: [{ id, address: short(n) }] });
+    return request({ kind: 'commands', commands: [{ id, address: short(n) }], light: true });
   }
 
   // Hold to dim: UP or DOWN now and every 200 ms while held (SPEC section 4.1).
@@ -188,13 +196,15 @@
     ).join(', '),
   );
   const presents = $derived(
-    both
-      ? `Presents as colour temperature (Tc) and as RGBWAF, ${String(count)} channels: ${channelList}. It lights its whites or its colours, not both.`
-      : drive === 'tc'
-        ? 'Presents as colour temperature (Tc).'
-        : drive === 'rgbwaf'
-          ? `Presents as RGBWAF, ${String(count)} channels: ${channelList}.`
-          : 'Level only.',
+    five
+      ? `In 5C: five plain dimmers at A${String(n)} to A${String(device.fitting?.outputs.at(-1))}, driven as one light. Its whites and its colours light together.`
+      : both
+        ? `Presents as colour temperature (Tc) and as RGBWAF, ${String(count)} channels: ${channelList}. It lights its whites or its colours, not both.`
+        : drive === 'tc'
+          ? 'Presents as colour temperature (Tc).'
+          : drive === 'rgbwaf'
+            ? `Presents as RGBWAF, ${String(count)} channels: ${channelList}.`
+            : 'Level only.',
   );
 
   const fadeTime = $derived(
@@ -304,7 +314,7 @@
       label="Light by"
       options={[
         { value: 'tc', label: 'Whites' },
-        { value: 'rgbwaf', label: 'Colours' },
+        { value: 'rgbwaf', label: five ? 'Colour and white' : 'Colours' },
       ]}
       value={control === 'rgbwaf' ? 'rgbwaf' : 'tc'}
       onchange={(v: 'tc' | 'rgbwaf') => {
@@ -343,6 +353,7 @@
       {channels}
       {count}
       assigned={facts?.assigned}
+      whites={five}
       mode={colourMode}
       onmode={(m: 'colour' | 'raw') => {
         colourMode = m;

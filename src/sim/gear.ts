@@ -3,7 +3,7 @@
  *
  * The model is driven by frames with timestamps and has no clock of its own. Its output is a list of
  * plans: each plan describes the level and colour from a time onward, so `outputAt(t)` is a pure
- * function and the rate guard can read the recent past as well as the predicted future.
+ * function and the flash limit can read the recent past as well as the predicted future.
  */
 import type { Address } from '../dali/address.ts';
 import { decode, enabledDeviceType, frameEquals, type Command, type Frame } from '../dali/codec.ts';
@@ -22,6 +22,7 @@ import { encodeColourTypeFeatures, encodeStatus } from '../dali/reply.ts';
 import {
   colourModel,
   deviceTypes as profileDeviceTypes,
+  whiteShares,
   type ColourModel,
   type Da5lProfile,
   type Terminal,
@@ -40,7 +41,7 @@ export const BUS_FAILURE_MS = 500;
 /** INITIALISE opens a 15 minute addressing window (dali.md section 13). */
 export const INITIALISE_MS = 15 * 60_000;
 export const IDENTIFY_MS = 10_000;
-/** How much output history each gear keeps for the rate guard. */
+/** How much output history each gear keeps for the flash limit. */
 export const HISTORY_MS = 20_000;
 
 /** Each terminal's drive, 0 to 1, with what it carries. */
@@ -71,20 +72,22 @@ export interface StoredColour {
   readonly ch: readonly number[];
 }
 
-interface LevelPlan {
-  readonly from: number;
-  readonly to: number;
+/** When a fade starts and ends. */
+export interface Span {
   readonly start: number;
   readonly end: number;
+}
+
+interface LevelPlan extends Span {
+  readonly from: number;
+  readonly to: number;
   /** DAPC 0 with a fade: switch off when the fade to MIN ends. */
   readonly offAtEnd: boolean;
 }
 
-interface ColourPlan {
+interface ColourPlan extends Span {
   readonly from: Colour;
   readonly to: Colour;
-  readonly start: number;
-  readonly end: number;
 }
 
 export interface OutputPlan {
@@ -162,13 +165,30 @@ export interface Da5lOptions {
   readonly seed?: number;
   /** Time the gear's state starts at. */
   readonly at?: number;
+  /**
+   * Start as the driver comes out of a change of light type, not dark: lit at level 254, with MAX,
+   * POWER ON and SYSTEM FAILURE at 254 whatever the factory settings say, and in C5 lit on its
+   * colours, each channel at 254 (da5-l.md, second bench session). The change also takes the short
+   * address, so give one here only for a driver that has had its address set again at the buttons.
+   */
+  readonly fresh?: boolean;
 }
 
-/** Memory bank 0 (read only). Location 0x16 is the part 102 version, 8 for 2.0. Placeholder contents otherwise. */
-const BANK0: readonly number[] = [
-  0x1a, 0x00, 0x00, 0x06, 0x97, 0x56, 0x17, 0x41, 0x13, 0x24, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00,
-  0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x08, 0x08, 0x01, 0x00, 0x00,
+/**
+ * Memory bank 0 (read only), as both bench drivers read in C2, C5 and 5C. Location 0x01 does not
+ * answer. 0x03 to 0x08 are the GTIN, 0x09 and 0x0A firmware 2.1, 0x13 and 0x14 hardware 1.0, and
+ * 0x15 and 0x16 the part 101 and 102 versions, 8 for 2.0. The identification number at 0x0B to 0x12
+ * is made up, and the same in every simulated gear.
+ */
+const BANK0: readonly (number | undefined)[] = [
+  ...[26, undefined, 1],
+  ...[6, 88, 35, 50, 168, 252],
+  ...[2, 1],
+  ...[0, 0, 0, 0, 0, 0, 0, 1],
+  ...[1, 0, 8, 8, 255, 0, 1],
 ];
+/** The last location: which output of the driver this gear is. 0 but for 5C, where it is 0 to 4. */
+const BANK0_INDEX = 0x1a;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
@@ -222,12 +242,16 @@ export class Da5l {
     const set = this.profile.settings;
     const at = opts.at ?? 0;
     const lim = set.tcLimits;
-    const ch = set.factoryChannelLevel;
+    const fresh = opts.fresh === true;
+    const ch = fresh ? 254 : set.factoryChannelLevel;
+    const type: ColourType = this.model.tc && !(fresh && this.model.channels > 0) ? 'tc' : 'rgbwaf';
     const colour: Colour = {
       tc: set.factoryTc === 'warmest' ? lim.physicalWarmest : lim.physicalCoolest,
       ch: [ch, ch, ch, ch, ch, ch],
-      active: this.model.tc ? 'tc' : 'rgbwaf',
+      active: type,
     };
+    const maxLevel = fresh ? 254 : set.factoryMaxLevel;
+    const level = fresh ? 254 : 0;
     let groups = 0;
     for (const g of opts.groups ?? []) groups |= 1 << g;
     return {
@@ -235,9 +259,9 @@ export class Da5l {
       groups,
       dtr: [0, 0, 0],
       minLevel: set.physicalMinimum,
-      maxLevel: set.factoryMaxLevel,
-      powerOnLevel: set.factoryPowerOnLevel,
-      systemFailureLevel: set.factorySystemFailureLevel,
+      maxLevel,
+      powerOnLevel: fresh ? 254 : set.factoryPowerOnLevel,
+      systemFailureLevel: fresh ? 254 : set.factorySystemFailureLevel,
       fadeTime: 0,
       fadeRate: 7,
       extendedFade: 0,
@@ -246,13 +270,13 @@ export class Da5l {
       sceneColours: Array<StoredColour | null>(16).fill(null),
       powerOnColour: null,
       systemFailureColour: null,
-      lastActiveLevel: set.factoryMaxLevel,
+      lastActiveLevel: maxLevel,
       linearCurve: false,
       limitError: false,
       powerFailure: false,
       operatingMode: 0,
       temp: { type: 'none', tc: MASK16, ch: [MASK, MASK, MASK, MASK, MASK, MASK], control: MASK },
-      activeType: this.model.tc ? 'tc' : 'rgbwaf',
+      activeType: type,
       tcOutOfRange: false,
       tcLimits: { ...lim },
       autoActivation: set.autoActivation,
@@ -279,7 +303,7 @@ export class Da5l {
       plans: [
         {
           since: at,
-          level: { from: 0, to: 0, start: at, end: at, offAtEnd: false },
+          level: { from: level, to: level, start: at, end: at, offAtEnd: false },
           colour: { from: colour, to: colour, start: at, end: at },
           linear: false,
           identifyUntil: -Infinity,
@@ -352,6 +376,12 @@ export class Da5l {
     return colourAt(this.planAt(t).colour, t);
   }
 
+  /** When the fades of the level and of the colour that are in force at a time start and end. */
+  fadesAt(t: number): { readonly level: Span; readonly colour: Span } {
+    const { level, colour } = this.planAt(t);
+    return { level, colour };
+  }
+
   /** The arc level's share of full output at a time, on the curve in use. */
   arcFractionAt(t: number): number {
     const level = this.levelAt(t);
@@ -365,8 +395,8 @@ export class Da5l {
   }
 
   /**
-   * The drive the plan in force at `t` settles to, as if every fade ended at once. The rate guard uses
-   * this on hardware, where fades count as instant steps until confirmed (SPEC S3.7).
+   * The drive the plan in force at `t` settles to, as if every fade ended at once. The flash limit
+   * takes it as where a change is heading (ADR 0028).
    */
   settledOutputAt(t: number): ChannelDrive {
     const p = this.planAt(t);
@@ -374,25 +404,10 @@ export class Da5l {
     return this.driveFor(p.linear, level, p.colour.to);
   }
 
-  /**
-   * The output plans kept, oldest first, as a copy. The rate guard and the trace checker read them to
-   * tell how long each fade ran (ADR 0016).
-   */
-  plans(): readonly OutputPlan[] {
-    return [...this.s.plans];
-  }
-
-  /** Times in a range at which a new plan starts. */
-  planStarts(from: number, to: number): number[] {
-    return this.s.plans.map((p) => p.since).filter((t) => t >= from && t <= to);
-  }
-
   private driveFor(linear: boolean, level: number, c: Colour): ChannelDrive {
     const arc = linear ? clamp(level, 0, 254) / 254 : arcToFraction(level);
     const set = this.profile.settings;
-    const lim = this.s.tcLimits;
-    const span = lim.physicalWarmest - lim.physicalCoolest;
-    const warm = span > 0 ? clamp((c.tc - lim.physicalCoolest) / span, 0, 1) : 0.5;
+    const whites = whiteShares(c.tc, this.s.tcLimits, set.tcMix);
     const steps = set.pwmSteps;
     // Gear with Tc and RGBWAF channels both lights one side at a time.
     const both = this.model.tc && this.model.channels > 0;
@@ -401,10 +416,8 @@ export class Da5l {
       let w: number;
       if (src === null) w = 0;
       else if (src === 'arc') w = 1;
-      else if (src === 'warm' || src === 'cool') {
-        const f = src === 'warm' ? warm : 1 - warm;
-        w = both && colours ? 0 : set.tcMix === 'constant-total' ? f : Math.min(1, 2 * f);
-      } else if (both && !colours) w = 0;
+      else if (src === 'warm' || src === 'cool') w = both && colours ? 0 : whites[src];
+      else if (both && !colours) w = 0;
       else {
         const ch = clamp(c.ch[src] ?? 0, 0, 254);
         w = set.channelLaw === 'linear' ? ch / 254 : arcToFraction(ch);
@@ -420,17 +433,7 @@ export class Da5l {
    * and identify toggles. Between two of these, the level and the colour each move one way.
    */
   breakpoints(from: number, to: number): number[] {
-    return [...new Set<number>([from, to, ...this.planBreakpoints(from, to)])].sort(
-      (a, b) => a - b,
-    );
-  }
-
-  /**
-   * `breakpoints` without the two ends of the range: only the times the plans themselves give. The
-   * rate rule's grid is made of these (ADR 0019).
-   */
-  planBreakpoints(from: number, to: number): number[] {
-    const out = new Set<number>();
+    const out = new Set<number>([from, to]);
     const plans = this.s.plans;
     for (let i = 0; i < plans.length; i++) {
       const p = plans[i];
@@ -1060,7 +1063,11 @@ export class Da5l {
             } else this.setNow(0, at);
           } else this.goTo(this.clampLevel(level), ms, at);
         }
-        if (colour !== null) this.applyStoredColour(colour, at, ms);
+        const waits =
+          set.waitingColourAtRecall === 'waiting-wins' &&
+          s.autoActivation &&
+          s.temp.type !== 'none';
+        if (colour !== null && !waits) this.applyStoredColour(colour, at, ms);
         else this.autoActivate(at, ms);
         return undefined;
       }
@@ -1168,7 +1175,7 @@ export class Da5l {
       case 'QUERY_MISSING_SHORT_ADDRESS':
         return s.shortAddress === null ? yes : undefined;
       case 'QUERY_VERSION_NUMBER':
-        return BANK0[0x16];
+        return this.bank0(0x16);
       case 'QUERY_CONTENT_DTR0':
         return s.dtr[0];
       case 'QUERY_CONTENT_DTR1':
@@ -1226,7 +1233,7 @@ export class Da5l {
         if (s.dtr[1] !== 0) return undefined;
         const loc = s.dtr[0];
         s.dtr[0] = Math.min(255, loc + 1);
-        return BANK0[loc];
+        return this.bank0(loc);
       }
 
       // Special commands
@@ -1290,7 +1297,7 @@ export class Da5l {
         return undefined;
       case 'WRITE_MEMORY_LOCATION':
       case 'WRITE_MEMORY_LOCATION_NO_REPLY':
-        // Bank 0 is read only and no other bank exists, so nothing is written.
+        // Bank 0 is read only. It names a bank 1, which is not modelled, so nothing is written.
         return undefined;
 
       default:
@@ -1298,6 +1305,11 @@ export class Da5l {
         if (sp.kind === 'dt8') return this.executeDt8(sp, at);
         return undefined;
     }
+  }
+
+  /** One location of memory bank 0, or undefined where nothing answers. */
+  private bank0(location: number): number | undefined {
+    return location === BANK0_INDEX ? (this.profile.output ?? 0) : BANK0[location];
   }
 
   /** After MIN or MAX changes: hold the running level and any fade target inside the limits. */

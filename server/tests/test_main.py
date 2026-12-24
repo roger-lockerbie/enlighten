@@ -28,11 +28,11 @@ def port_free() -> bool:
     return True
 
 
-def start(dist: Path) -> tuple[subprocess.Popen[str], str]:
+def start(dist: Path, *args: str) -> tuple[subprocess.Popen[str], str]:
     if not port_free():
         pytest.skip(f"port {PORT} is in use")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "server", "--demo", "--dist", str(dist)],
+        [sys.executable, "-m", "server", "--demo", "--dist", str(dist), *args],
         cwd=REPO,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -50,13 +50,17 @@ def start(dist: Path) -> tuple[subprocess.Popen[str], str]:
 
 def next_url(proc: subprocess.Popen[str]) -> str | None:
     """The next URL the server prints, skipping status lines, which can come at any time."""
+    return next_line(proc, URL)
+
+
+def next_line(proc: subprocess.Popen[str], start: str) -> str | None:
     assert proc.stdout is not None
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         line = proc.stdout.readline()
         if line == "":
             return None
-        if line.startswith(URL):
+        if line.startswith(start):
             return line.strip()
     return None
 
@@ -84,6 +88,32 @@ def test_enter_prints_a_fresh_url(dist: Path) -> None:
     assert url != first
     proc.send_signal(signal.SIGTERM)
     proc.communicate(timeout=10)
+
+
+def test_the_drivers_buttons_are_typed_in_the_demo_terminal(dist: Path) -> None:
+    proc, _ = start(dist, "--demo-light-type", "5C")
+    assert proc.stdin is not None
+    said = []
+    for line in ("address 3", "light-type c5", "address 1"):
+        proc.stdin.write(f"{line}\n")
+        proc.stdin.flush()
+        said.append(next_line(proc, "enlighten: tape B"))
+    proc.send_signal(signal.SIGTERM)
+    proc.communicate(timeout=10)
+    assert said == [
+        "enlighten: tape B's driver is at address 3, 4, 5, 6, 7",
+        "enlighten: tape B's driver is in C5, reset: no address, lit at 254. Set its address with address N",
+        "enlighten: tape B's driver is at address 1",
+    ]
+
+
+def test_the_light_type_option_takes_c5_or_5c() -> None:
+    from server.__main__ import parse_args
+
+    assert parse_args(["--demo"]).demo_light_type == "C5"
+    assert parse_args(["--demo", "--demo-light-type", "5C"]).demo_light_type == "5C"
+    with pytest.raises(SystemExit):
+        parse_args(["--demo", "--demo-light-type", "C2"])
 
 
 def test_refuses_to_start_without_a_built_app(tmp_path: Path) -> None:

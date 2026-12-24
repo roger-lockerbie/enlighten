@@ -31,7 +31,7 @@ The Linear Lux PDF is Skydance's own Ver 1.0.2 manual with no rebranding, and th
 ### Electrical (M102, same in M100 unless noted)
 
 - Input 12 to 48 V DC. Five constant-voltage outputs, 4 A each at 12 or 24 V and 3 A each at 36 or 48 V. 480 W at 24 V.
-- PWM frequency "1000/2000/4000/8000/16000Hz selectable", shown as F1, F2, F4, F8 and FA. The bench uses FA.
+- PWM frequency "1000/2000/4000/8000/16000Hz selectable", shown in that order as F1, F2, F4, F8 and FA. The bench uses FA.
 - Dimming range: "1 -100%". The technical table says 1%, not 0.1%. The push-dim text repeats "dimming range 1%-100%".
 - Dimming curve: "Logarithmic", and "standard DALI logarithmic dimming curve".
 - Inputs: DALI and Push Dim. The DALI terminals are not polarised.
@@ -39,7 +39,7 @@ The Linear Lux PDF is Skydance's own Ver 1.0.2 manual with no rebranding, and th
 
 ### Light types
 
-Set from the two buttons (hold both for 2 s). On the bench units (owner, 2026-12-23): holding both buttons for about two seconds shows the light type, and up or down changes it. Pressing both again shows the PWM frequency, and up or down changes it. A single button press at rest enters the address setting. A change is stored by leaving the buttons alone until the display returns to the address. Changing the PWM frequency kept the stored DALI settings (MAX LEVEL read the same before and after). Nothing in either manual suggests the light type or the PWM frequency can be changed over DALI.
+Set from the two buttons (hold both for 2 s). On the bench units (owner, 2026-12-23): holding both buttons for about two seconds shows the light type, and up or down changes it. Pressing both again shows the PWM frequency, and up or down changes it. A single button press at rest enters the address setting. A change is stored by leaving the buttons alone until the display returns to the address. Changing the PWM frequency kept the stored DALI settings (MAX LEVEL read the same before and after). Nothing in either manual suggests the light type or the PWM frequency can be changed over DALI. A second search is under the second bench session.
 
 | Code | Manual name            | Manual's DALI term | Addresses                                |
 | ---- | ---------------------- | ------------------ | ---------------------------------------- |
@@ -208,9 +208,36 @@ The walk-through was `docs/BENCH_SESSION_2.md`. Driver A is C2 at address 0, dri
 | Panic and Escape twice                   | Each put the tape out at once                                                                                                                                                                                                                                                                                                                                 |
 | 5C                                       | Offered by these units. Driver B answered at five addresses in a row from the one set on the buttons (1 to 5), each as device type 6 only, with no colour features                                                                                                                                                                                            |
 | QUERY COLOUR STATUS with a colour loaded | With red loaded as the temporary colour and tape B still lit white, the status already read 128 (RGBWAF active), and the channel values still read the old colour. The other way round it read 32 with red still lit. So the status names the side of a loaded temporary colour before ACTIVATE. Seen in the two changes of side in `tools/fade_bench.py`     |
-| Changing the light type                  | Resets the driver each way: no short address (the display shows FF), level 254, MAX LEVEL 254, POWER ON LEVEL and SYSTEM FAILURE LEVEL 254. Back in C5 with address 01 set, it reported device types 6 and 8 again                                                                                                                                            |
+| Changing the light type                  | Resets the driver each way: no short address (the display shows FF), level 254, MAX LEVEL 254, POWER ON LEVEL and SYSTEM FAILURE LEVEL 254. Back in C5 with address 01 set, it reported device types 6 and 8 again, and was lit on its colours at level 254                                                                                                   |
 
 Not tried: scenes and stored limits on tape B, mixing a colour in 5C, and the rest of test plan part 8.
+
+### Memory bank 0
+
+Read by `tools/read_as_shipped.py` in C2, C5 and 5C. Every address gave the values below, which differ only at 0x1A. Locations 0x0B to 0x12 hold the identification number of the unit, which is not recorded here.
+
+| Location     | Read              | Meaning                                                                                          |
+| ------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
+| 0x01         | No answer         | Not used                                                                                         |
+| 0x02         | 1                 | The last memory bank there is. Bank 1 has not been read                                          |
+| 0x03 to 0x08 | 06 58 23 32 A8 FC | The GTIN, 6975617411324, as in the DALI Alliance listing                                         |
+| 0x09, 0x0A   | 2, 1              | Firmware 2.1. The listing has 2.0                                                                |
+| 0x15, 0x16   | 8, 8              | The parts 101 and 102 it follows, both 2.0                                                       |
+| 0x17         | 255               | No part 103: it is not a control device                                                          |
+| 0x18, 0x19   | 0, 1              | No control devices, and one control gear in the unit. It says one in 5C too, where five answer   |
+| 0x1A         | 0 to 4            | The place of this gear in its unit. 0 in C2 and C5. In 5C the five addresses give 0 to 4 in turn |
+
+The place at 0x1A is how the app tells five outputs of one driver from five drivers (ADR 0029). It gives the order of the outputs, not their colours.
+
+### Whether DALI can set or read the light type or the PWM frequency
+
+Looked for again on 2026-12-24, for Stage 12b. No way was found to set either one, or to read the frequency.
+
+- Neither manual (M102, M100) gives a DALI command for them. Both give the buttons only.
+- No published memory bank has a place for either, and nothing in bank 0 changes with the light type but the place at 0x1A.
+- The operating mode reads 0, the standard mode, in C2, C5 and 5C, so the driver does not show its light type there.
+
+The light type can be told from the replies: device types 6 and 8 at one address in C5, and device type 6 alone at five addresses in 5C, with places 0 to 4. The app keeps the frequency as a note set by hand.
 
 ## Simulator profile defaults until hardware day
 
@@ -221,6 +248,7 @@ Each is a setting on the profile, not a constant in the code.
 | Physical minimum                                | 1 (measured)                                                                                                     | Both drivers report 1, and level 43 is visibly dimmer than level 85 (second bench session). The manual's "1 -100%" is not a hard floor.                                                                                                                             |
 | Dimming curve                                   | Logarithmic                                                                                                      | Both manuals.                                                                                                                                                                                                                                                       |
 | C2 presentation                                 | Tc, with an RGBWAF (two linked channels) alternative                                                             | The manual's "DT8-TC" against the DiiA listing.                                                                                                                                                                                                                     |
+| Outputs in 5C                                   | Red, green, blue, warm white, cool white, from the first address up                                              | The terminal order on the label. The DA4-L manual gives its channels consecutive addresses. Not checked on the DA5-L.                                                                                                                                               |
 | C5 presentation                                 | Tc beside three RGBWAF channels, one side lit at a time (measured). Five RGBWAF channels stays as an alternative | Hardware day: COLOUR TYPE FEATURES 98, and what the tape did.                                                                                                                                                                                                       |
 | Tc limits                                       | 2500 to 6250 K (400 to 160 mirek) (measured)                                                                     | Hardware day: both drivers report these limits.                                                                                                                                                                                                                     |
 | Tc mixing                                       | Linear cross-fade at constant total duty, flagged as a placeholder                                               | No source. It is the simplest law, and the alternative is a profile option.                                                                                                                                                                                         |

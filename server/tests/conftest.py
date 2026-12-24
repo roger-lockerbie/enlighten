@@ -79,9 +79,11 @@ class Running:
 
 
 @asynccontextmanager
-async def server(dist: Path, quirk: str | None = None, unaddressed: bool = False) -> AsyncIterator[Running]:
+async def server(
+    dist: Path, quirk: str | None = None, unaddressed: bool = False, light_type: str = "C5"
+) -> AsyncIterator[Running]:
     site = Site(dist, 0)
-    bus = fake.FakeBus(fake.bench(quirk, unaddressed))
+    bus = fake.FakeBus(fake.bench(quirk, unaddressed, light_type))
     device = fake.FakeHasseb(bus, quirk)
     logs: list[str] = []
     hub = Hub(Link(lambda: device if device.plugged else None), log=logs.append)

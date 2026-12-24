@@ -17,12 +17,14 @@
     type Library,
     type Look,
     type LookColour,
+    type SlotEntry,
     type SlotState,
   } from '../../design/look.ts';
+  import { levelsFor, onOneSide } from '../../design/fitting.ts';
   import { MAX_NAME } from '../../design/schema.ts';
   import { lookText } from '../../design/text.ts';
   import type { Channels, FadeSetting } from '../../engine/engine.ts';
-  import { takes } from '../../engine/inventory.ts';
+  import { oneSided, takes } from '../../engine/inventory.ts';
   import FadePicker from '../components/FadePicker.svelte';
   import StatusChip from '../components/StatusChip.svelte';
   import Toggle from '../components/Toggle.svelte';
@@ -38,7 +40,6 @@
   const snap = $derived(app.snap);
   const devices = $derived(snap?.devices ?? []);
   const ceiling = $derived(snap?.ceilingArc ?? 220);
-  const onHardware = $derived(snap !== undefined && snap.target !== 'simulator');
 
   let message = $state('');
 
@@ -80,8 +81,10 @@
         : byChannels
           ? {
               kind: 'rgbwaf',
+              // Whites the driver does not have are off, not "leave as it is": in 5C the look would
+              // otherwise keep whatever white was lit before it.
               channels: l.channels.map((v, i) =>
-                i < count ? Math.round(v) : 255,
+                i < count ? Math.round(v) : i === 5 ? 255 : 0,
               ) as unknown as Channels,
             }
           : { kind: 'none' };
@@ -133,11 +136,60 @@
     mismatch: 'mismatch',
   } as const satisfies Record<SlotState, string | undefined>;
 
+  /** The levels a slot should hold on tape B's five outputs in 5C, when its colour was written. */
+  function fiveLevels(entry: SlotEntry): readonly number[] | undefined {
+    const f = device?.fitting;
+    const c = entry.colour ?? { kind: 'none' };
+    if (f === undefined || c.kind === 'none') return undefined;
+    return levelsFor(f.order, { arc: entry.arc, colour: c }).levels;
+  }
+
   function row(slot: number) {
     const entry = lib.slots.find((s) => s.address === address && s.slot === slot);
     const look = lib.looks.find((l) => l.name === entry?.look);
-    const read = device?.scenes?.[slot];
-    return { entry, look, read, state: slotState(entry, look, read) };
+    const levels = entry === undefined ? undefined : fiveLevels(entry);
+    // In 5C a slot is five levels. When they are the ones this look makes, its colour is known too.
+    const same = levels?.every((v, i) => device?.outputs?.[i]?.scenes?.[slot] === v) ?? false;
+    const holds = same ? entry?.arc : device?.scenes?.[slot];
+    // A driver in C5 was given the nearest colour to a mix, at a level that keeps it as bright.
+    const near =
+      entry !== undefined && !same && oneSided(device?.facts)
+        ? onOneSide({ arc: entry.arc, colour: entry.colour ?? { kind: 'none' } })
+        : undefined;
+    // A look with no colour is stored in 5C with the colour that was lit, which can read back as a lower
+    // level of the same light. What that colour was is not kept, so any level up to the look's will do.
+    const anyColour =
+      device?.fitting !== undefined &&
+      entry !== undefined &&
+      (entry.colour ?? { kind: 'none' }).kind === 'none' &&
+      holds !== undefined &&
+      holds > 0 &&
+      holds !== entry.arc &&
+      // Whole levels add up to a little more or less than was asked for.
+      holds <= entry.arc + 3;
+    // All five were read, and they are not what this look makes: the level may be the same, and the
+    // colour is another. A channel left as it was says nothing about the colour.
+    const stored = device?.outputs?.map((o) => o.scenes?.[slot]);
+    const c = entry?.colour;
+    const whole =
+      c?.kind === 'tc' || (c?.kind === 'rgbwaf' && !c.channels.slice(0, 5).includes(255));
+    const otherColour =
+      levels !== undefined &&
+      whole &&
+      !same &&
+      holds === entry?.arc &&
+      stored?.every((v) => v !== undefined) === true;
+    const read = anyColour || (near !== undefined && holds === near.arc) ? entry?.arc : holds;
+    return {
+      entry,
+      look,
+      holds,
+      near: near?.near === true,
+      anyColour,
+      colourRead: same,
+      otherColour,
+      state: otherColour ? ('mismatch' as const) : slotState(entry, look, read),
+    };
   }
 
   function stateText(r: ReturnType<typeof row>): string {
@@ -147,13 +199,15 @@
       case 'empty':
         return 'Empty.';
       case 'unlisted':
-        return `The driver holds arc ${String(r.read)}, which no look here wrote.`;
+        return `The driver holds arc ${String(r.holds)}, which no look here wrote.`;
       case 'verified':
-        return `Holds arc ${String(r.read)}, read back.`;
+        return `Holds arc ${String(r.holds)}, read back.${r.near ? ' It is the nearest colour this driver can show.' : ''}${r.anyColour ? ' The look sets no colour, so this is with the colour that was lit.' : ''}`;
       case 'mismatch':
-        return r.read === 255
+        return r.holds === 255
           ? 'The driver holds nothing here now.'
-          : `The driver holds arc ${String(r.read)}. The look was written at arc ${String(r.entry?.arc)}${r.look !== undefined && r.look.arc !== r.entry?.arc ? ` and is now arc ${String(r.look.arc)}` : ''}.`;
+          : r.otherColour
+            ? `The driver holds arc ${String(r.holds)} in another colour than this look's.`
+            : `The driver holds arc ${String(r.holds)}. The look was written at arc ${String(r.entry?.arc)}${r.look !== undefined && r.look.arc !== r.entry?.arc ? ` and is now arc ${String(r.look.arc)}` : ''}.`;
     }
   }
 
@@ -309,6 +363,7 @@
             {arc}
             {colour}
             {ceiling}
+            oneSide={app.prefs.tapeB.lightType === 'C5'}
             onchange={(a: number, c: LookColour) => {
               arc = a;
               colour = c;
@@ -369,11 +424,8 @@
       <h2 id="slots-h">Slots</h2>
       <p class="muted">
         Each driver holds 16 scene slots. Writing stores the look's level and colour in the driver
-        and reads the level back. A stored colour cannot be read back, so it is marked assumed.
-        {#if onHardware}
-          On hardware a recall goes to one driver at a time and only with no fade, until the
-          driver's behaviour is confirmed.
-        {/if}
+        and reads the level back. A stored colour cannot be read back, so it is marked assumed. In
+        5C, tape B keeps a look as five levels, which are read back, so its colour is known.
       </p>
       {#if devices.length === 0}
         <p class="muted">No driver answered the scan. See Devices.</p>
@@ -429,7 +481,7 @@
                     <span class="row" data-testid={`slot-${String(slot)}-state`}>
                       {#if chip !== undefined}<StatusChip kind={chip} />{/if}
                       {stateText(r)}
-                      {#if r.state === 'verified' && r.look !== undefined && r.look.colour.kind !== 'none'}
+                      {#if r.state === 'verified' && r.look !== undefined && r.look.colour.kind !== 'none' && !r.colourRead}
                         <StatusChip kind="assumed" /> colour
                       {/if}
                     </span>
@@ -471,7 +523,7 @@
                         type="button"
                         aria-label={`Recall slot ${String(slot)}`}
                         data-testid={`slot-${String(slot)}-recall`}
-                        disabled={r.read === undefined || r.read === 255}
+                        disabled={r.holds === undefined || r.holds === 255}
                         onclick={() => {
                           recallOne(slot);
                         }}
@@ -482,7 +534,7 @@
                         type="button"
                         aria-label={`Empty slot ${String(slot)}`}
                         data-testid={`slot-${String(slot)}-remove`}
-                        disabled={r.read === 255 && r.entry === undefined}
+                        disabled={r.holds === 255 && r.entry === undefined}
                         onclick={() => void removeSlot(slot)}
                       >
                         Empty
@@ -516,7 +568,8 @@
           On
           <select bind:value={manyTarget} data-testid="many-target">
             <option value="all">every driver</option>
-            {#each Array.from({ length: 16 }, (_, i) => i) as g (g)}
+            <!-- In 5C the app keeps the last group for tape B's five outputs. -->
+            {#each Array.from({ length: app.prefs.tapeB.lightType === '5C' ? 15 : 16 }, (_, i) => i) as g (g)}
               <option value={String(g)}>group {g}</option>
             {/each}
           </select>

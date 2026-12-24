@@ -1,6 +1,6 @@
 /**
  * U-safety: the governor's less travelled paths. What it learns from replies, deafness after RESET,
- * phantom gear, the mix rule's edges and the safety profile on other light types.
+ * gear not found by a scan, the mix rule's edges and the safety profile on other light types.
  */
 import { describe, expect, it } from 'vitest';
 import { broadcast, group, short, unaddressed, type Address } from '../dali/address.ts';
@@ -41,7 +41,7 @@ const reason = (v: { kind: string; reason?: string }) =>
   v.kind === 'refuse' ? (v.reason ?? '') : '';
 
 function bare(target: 'simulator' | 'hardware' = 'simulator') {
-  return new Governor({ target, shadow: Simulator.benchWithChannels(), connectedAt: -10_000 });
+  return new Governor({ target, shadow: Simulator.benchWithChannels() });
 }
 
 function tell(g: Governor, cmd: Command, result: SendResult, at = 100) {
@@ -79,13 +79,16 @@ describe('what the governor learns from replies', () => {
     expect(g.addressInfo(0)?.groups).toBe(0x0305);
     tell(g, c('QUERY_GROUPS_0_7', A), { kind: 'no-reply' });
     tell(g, c('QUERY_FADE_TIME_FADE_RATE', A), { kind: 'no-reply' });
-    expect(g.addressInfo(0)?.fadeReadBack).toBe(false);
+    expect([g.addressInfo(0)?.fadeTime, g.addressInfo(0)?.fadeRate]).toEqual([
+      undefined,
+      undefined,
+    ]);
     tell(g, c('QUERY_CONTROL_GEAR_PRESENT', B), { kind: 'no-reply' });
     expect(g.knownAddresses()).toEqual([0]);
     tell(g, c('QUERY_MISSING_SHORT_ADDRESS', unaddressed), { kind: 'reply', byte: 255 });
   });
   it('on hardware the shadow models an address only once every value it needs is read back', () => {
-    const g = new Governor({ target: 'hardware', shadow: new Simulator([]), connectedAt: -10_000 });
+    const g = new Governor({ target: 'hardware', shadow: new Simulator([]) });
     expect(g.modelAddress(0).ok).toBe(false);
     tell(g, c('QUERY_CONTROL_GEAR_PRESENT', A), { kind: 'reply', byte: 255 });
     tell(g, c('QUERY_DEVICE_TYPE', A), { kind: 'reply', byte: 6 });
@@ -147,7 +150,7 @@ describe('what the governor learns from replies', () => {
       [0x80, 'C4'],
       [0xa0, 'C5'],
     ] as const) {
-      const h = new Governor({ target: 'hardware', shadow: new Simulator([]), connectedAt: 0 });
+      const h = new Governor({ target: 'hardware', shadow: new Simulator([]) });
       tell(h, c('QUERY_CONTROL_GEAR_PRESENT', B), { kind: 'reply', byte: 255 });
       tell(h, c('QUERY_DEVICE_TYPE', B), { kind: 'reply', byte: 8 });
       for (const [id, v] of [
@@ -193,15 +196,14 @@ describe('what the governor learns from replies', () => {
 });
 
 describe('unlocks and settings', () => {
-  it('locking one unlock keeps the swing limit while rate stays unlocked', () => {
+  it('locking one unlock keeps the other, and locking with no name ends both', () => {
     const g = bare();
-    g.unlock('rate', 'ui', true);
+    g.unlock('reset', 'ui', true);
     g.unlock('expert', 'ui', true);
-    g.setSwingLimit(2, 'ui');
     g.lock('expert');
-    expect(g.swingLimit).toBe(2);
-    g.setOperatorCanSee(true, 'ui');
-    expect(g.isUnlocked('rate')).toBe(true);
+    expect([g.isUnlocked('reset'), g.isUnlocked('expert')]).toEqual([true, false]);
+    g.lock();
+    expect(g.isUnlocked('reset')).toBe(false);
   });
 });
 
@@ -238,7 +240,6 @@ describe('rules on the edges', () => {
     await b.run(tx([c('RESET', A)], 'console'));
     const v = b.governor.judge(tx([c('DTR0', undefined, 4), c('SET_FADE_TIME', B)]), b.clock.now());
     expect(reason(v)).toMatch(/unknown/);
-    expect(b.governor.fingerprint()).toMatch(/resetOff/);
   });
   it('a DAPC is lowered as far as it goes when the light is already over, and 0 and 255 are left alone', async () => {
     const b = makeBench({
@@ -256,27 +257,6 @@ describe('rules on the edges', () => {
     if (v.kind === 'clamp') expect(v.note).toMatch(/as far as it goes/);
     expect(b.governor.judge(tx([c('DAPC', B, 255)]), b.clock.now()).kind).toBe('allow');
     expect(b.governor.judge(tx([c('DAPC', B, 0)]), b.clock.now() + 3000).kind).not.toBe('refuse');
-  });
-  it('on hardware, frames to groups and unaddressed gear count a phantom driver', () => {
-    const g = bare('hardware');
-    g.observe({ frame: one(c('OFF', unaddressed)), at: 100, source: 'ui' }, { kind: 'sent' });
-    expect(reason(g.judge(tx([c('OFF', group(1))]), 400))).toMatch(/hard step/);
-    // No level goes to gear the inventory has not found: it may be colour gear (ADR 0019).
-    expect(reason(g.judge(tx([c('DAPC', unaddressed, 100)]), 400))).toMatch(
-      /Gear the inventory has not found may be colour gear/,
-    );
-  });
-  it('light changes wait 2 s after a hardware connect', () => {
-    const g = new Governor({
-      target: 'hardware',
-      shadow: Simulator.benchWithChannels(),
-      connectedAt: 1000,
-    });
-    expect(g.judge(tx([c('OFF', A)]), 1500).kind).not.toBe('refuse');
-    const v = g.judge(tx([c('DAPC', A, 100)]), 1500);
-    expect(reason(v)).toMatch(/just after connecting/);
-    // The gear has not been scanned, so the level would not go after the hold either (ADR 0019).
-    expect(v).not.toHaveProperty('retryAt');
   });
 });
 
@@ -355,7 +335,7 @@ describe('the safety profile on other light types', () => {
 });
 
 describe('lowering the ceiling under a colour mix', () => {
-  it('switches off a mix that cannot fit, waiting for the rate guard', async () => {
+  it('switches off a mix that cannot fit', async () => {
     const sim = Simulator.bench({
       a: da5l('C2', 'rgbwaf', FLOOR_85),
       b: da5l('C5', 'tc', FLOOR_85),
@@ -431,16 +411,20 @@ describe('facts that arrive in odd orders', () => {
       /does not report RGBWAF/,
     );
   });
-  it('gear without a short address has its own scope and the worst colour facts', async () => {
+  it('gear without a short address is counted under its own name, and has the worst colour facts', async () => {
     const sim = Simulator.of([
       { id: 'A', profile: da5l('C2'), opts: { shortAddress: 0 } },
       { id: 'X', profile: da5l('C5', 'rgbwaf') },
     ]);
     const b = makeBench({ sim });
     await b.ready();
+    // X's colour features were never read, so it counts as whites and six channels lit together.
     const v = b.governor.judge(tx([c('DAPC', broadcast, 200)]), b.clock.now() + 3000);
-    expect(v.kind).not.toBe('allow');
-    const { predictEvents } = await import('./rate/trace.ts');
-    expect([...predictEvents(sim, 0, 10, false).keys()]).toContain('unit:X');
+    expect(v.kind === 'clamp' ? v.tx.frames[0]?.frame.b : v.kind).toBe(maxArcForMix(220, 7));
+    const levels = [100, 0, 100, 0, 100, 0, 100].map((x) => c('DAPC', unaddressed, x));
+    const fresh = new Governor({ target: 'simulator', shadow: sim });
+    expect(reason(fresh.judge(tx(levels), b.clock.now()))).toBe(
+      'Flash limit: more than three flashes a second (unit X).',
+    );
   });
 });

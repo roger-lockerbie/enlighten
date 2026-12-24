@@ -6,7 +6,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { checkPreferences, checkWorkspace } from './schema.ts';
 import { exportWorkspace, readWorkspace } from './store.ts';
-import { SETTING_EDIT } from '../sim/settings.ts';
+import { DEFAULT_TAPE_B, SETTING_EDIT, type TapeBSetting } from '../sim/settings.ts';
 
 const runs = Number(process.env['PROP_RUNS'] ?? 200);
 const FORBIDDEN = ['__proto__', 'constructor', 'prototype'];
@@ -48,6 +48,14 @@ const nearWorkspace = fc.record(
       ),
       fc.jsonValue(),
     ),
+    tapeB: fc.oneof(
+      fc.record(
+        { lightType: fc.constantFrom('C5', '5C', 'C2'), order: fc.jsonValue() },
+        { requiredKeys: [] },
+      ),
+      fc.jsonValue(),
+    ),
+    tapeBPwm: fc.oneof(fc.constantFrom('F1', 'FA'), fc.jsonValue()),
     __proto__: fc.jsonValue(),
     looks: fc.jsonValue(),
   },
@@ -82,6 +90,13 @@ const settingsArb = fc
 const validContent = fc.record(
   {
     ceiling: fc.integer({ min: 1, max: 254 }),
+    tapeB: fc.record({
+      lightType: fc.constantFrom('C5' as const, '5C' as const),
+      order: fc
+        .shuffledSubarray([...DEFAULT_TAPE_B.order], { minLength: 5 })
+        .map((o) => o as unknown as TapeBSetting['order']),
+    }),
+    tapeBPwm: fc.constantFrom('F1' as const, 'F2' as const, 'FA' as const),
     preferences: fc.record(
       {
         playgroundMode: fc.constantFrom('live' as const, 'commit' as const),

@@ -245,7 +245,7 @@ describe('lowering the ceiling', () => {
     expect(levelCommands(log, 0)).toEqual([]);
   });
   it('skips the level step for an address the shadow has no gear for', async () => {
-    const g = new Governor({ target: 'simulator', shadow: new Simulator([]), connectedAt: 0 });
+    const g = new Governor({ target: 'simulator', shadow: new Simulator([]) });
     g.observe(
       {
         frame: { frame: { a: 0x0b, b: 0x91 }, sendTwice: false, expectReply: true },

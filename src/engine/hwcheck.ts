@@ -10,7 +10,7 @@ import { short } from '../dali/address.ts';
 import { framesForAll, rgbwafCommands, tcCommands, type TxFrame } from '../dali/sequences.ts';
 import type { Command } from '../dali/codec.ts';
 import type { Governor } from '../safety/governor.ts';
-import { WARM_MIREK, type ProfileResult, type Submit } from '../safety/profile.ts';
+import { typeLists, WARM_MIREK, type ProfileResult, type Submit } from '../safety/profile.ts';
 import type { Source } from '../safety/types.ts';
 import { colourValue } from './inventory.ts';
 import { answers, ask, send } from './submit.ts';
@@ -59,7 +59,7 @@ const q = (id: string, n: number, value?: number): Command =>
 
 const v = (x: number | undefined): Value => x ?? null;
 
-/** The read-back that follows a fade write: the guard rests on fade settings only as read (ADR 0019). */
+/** Read the fade settings back after a write, so a check sees what the driver took. */
 const readFades = (n: number): Command[] => [
   q('QUERY_FADE_TIME_FADE_RATE', n),
   q('QUERY_EXTENDED_FADE_TIME', n),
@@ -82,9 +82,7 @@ const withDtr0 = (ctx: CheckContext, id: string, n: number, dtr: number) =>
   ask(ctx.submit, [{ id: 'DTR0', value: dtr }, q(id, n)], ctx.source, id);
 
 /**
- * Send a light change, asking again while the rate guard holds it for a time. On hardware a colour
- * driver's colour is never known, so each change to it waits out the one before (ADR 0019
- * amendment 1).
+ * Send a light change, asking again while the flash limit holds it for a time.
  */
 async function sendWhenAllowed(
   ctx: CheckContext,
@@ -119,7 +117,7 @@ async function activateColour(ctx: CheckContext, n: number): Promise<void> {
       number,
       number,
     ];
-    await sendWhenAllowed(ctx, rgbwafCommands(a, mix, true), 'warm colour');
+    await sendWhenAllowed(ctx, rgbwafCommands(a, mix, true, facts.channels), 'warm colour');
   }
 }
 
@@ -129,11 +127,15 @@ const RUNS: Readonly<Record<string, NonNullable<CheckStep['run']>>> = {
       const first = await one(ctx, 'QUERY_DEVICE_TYPE', n);
       const all: Value[] = [v(first)];
       if (first === 255) {
-        for (let i = 0; i < 8; i++) {
-          const t = await one(ctx, 'QUERY_NEXT_DEVICE_TYPE', n);
-          all.push(v(t));
-          if (t === undefined || t === 254) break;
+        let list: (number | undefined)[] = [];
+        for (const cmds of typeLists(short(n))) {
+          const heard = await answers(ctx.submit, cmds, ctx.source, 'QUERY_NEXT_DEVICE_TYPE');
+          list = heard.slice(1).map((x) => (typeof x === 'number' ? x : undefined));
+          const end = list.findIndex((x) => x === undefined || x === 254);
+          if (end >= 0) list = list.slice(0, end + 1);
+          if (list.at(-1) === 254) break;
         }
+        all.push(...list.map(v));
       }
       return all;
     }),
@@ -370,8 +372,7 @@ const RUNS: Readonly<Record<string, NonNullable<CheckStep['run']>>> = {
     if (n === undefined) return { skipped: 'No driver was found.' };
     const target = Math.min(200, ctx.governor.ceilingArc);
     const lowered = Math.min(150, target - 1);
-    // A colour driver takes a level only after an ACTIVATE, and the level then waits out the
-    // colour's window (ADR 0019 amendment 1).
+    // With its colour known, a colour driver may go to the ceiling itself, not to a part of it.
     await activateColour(ctx, n);
     await sendWhenAllowed(ctx, [{ id: 'DAPC', address: short(n), value: target }], 'DAPC');
     await ctx.wait(2000);
@@ -438,7 +439,7 @@ const RUNS: Readonly<Record<string, NonNullable<CheckStep['run']>>> = {
       ...(whole
         ? {}
         : {
-            restore: `Clear panic, then send \`fade ${String(n)}\` in the console. Panic dropped the read-back of the fade settings, and a colour change waits for it.`,
+            restore: `Clear panic, then send \`fade ${String(n)}\` in the console. Panic dropped the read-back of the fade settings, so it is not known whether the driver took them.`,
           }),
     };
   },

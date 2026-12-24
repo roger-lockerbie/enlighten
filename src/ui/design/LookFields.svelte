@@ -7,6 +7,7 @@
   import { kelvinToMirek, mirekToKelvin } from '../../dali/sequences.ts';
   import type { LookColour } from '../../design/look.ts';
   import type { Channels } from '../../engine/engine.ts';
+  import { NEAR_NOTE, onOneSide } from '../../design/fitting.ts';
   import ColourPicker from '../components/ColourPicker.svelte';
   import PairedSlider from '../components/PairedSlider.svelte';
   import Segmented from '../components/Segmented.svelte';
@@ -16,12 +17,15 @@
     arc,
     colour,
     ceiling,
+    oneSide = false,
     onchange,
     testid,
   }: {
     arc: number;
     colour: LookColour;
     ceiling: number;
+    /** Tape B is in C5, which lights its whites or its colours and never both. */
+    oneSide?: boolean;
     onchange: (arc: number, colour: LookColour) => void;
     testid: string;
   } = $props();
@@ -73,7 +77,7 @@
     options={[
       { value: 'none', label: 'Unchanged' },
       { value: 'tc', label: 'Colour temperature' },
-      { value: 'rgbwaf', label: 'RGBWAF' },
+      { value: 'rgbwaf', label: 'Colour and white' },
     ]}
     value={colour.kind}
     onchange={kind}
@@ -107,6 +111,7 @@
       channels={colour.channels}
       count={5}
       assigned={undefined}
+      whites
       mode={colourMode}
       onmode={(m: 'colour' | 'raw') => {
         colourMode = m;
@@ -116,5 +121,10 @@
       }}
       testid={`${testid}-colour`}
     />
+    {#if oneSide && onOneSide({ arc, colour }).near}
+      <p class="muted small" role="status" data-testid={`${testid}-near`}>
+        This {NEAR_NOTE} In 5C it shows both.
+      </p>
+    {/if}
   {/if}
 </div>

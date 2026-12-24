@@ -373,6 +373,56 @@ describe('planning an effect', () => {
   });
 });
 
+describe('effects on tape B in 5C', () => {
+  const five: Driver = {
+    ...A,
+    address: 1,
+    minArc: 1,
+    arc: 200,
+    channels: true,
+    channelCount: 5,
+    // Blue and warm white together: over the ceiling at this level, so it shows lower than asked.
+    colour: { kind: 'rgbwaf', channels: [20, 24, 254, 222, 32, 0] },
+    fitting: { address: 1, outputs: [1, 2, 3, 4, 5], order: ['R', 'G', 'B', 'WW', 'CW'] },
+  };
+
+  it('moves a mix held at the ceiling from the level it shows, so the light does move', () => {
+    const p = plan(def('breathe', [1], { depth: 8 }), [five]);
+    expect(p.rows).toHaveLength(2);
+    const [down, up] = p.rows;
+    expect(down?.arc).toBe((up?.arc ?? 0) - 8);
+    expect(up?.arc).toBeLessThan(200);
+    // The levels sent differ too, on both ways.
+    expect(down?.five?.to).not.toEqual(up?.five?.to);
+    // One that has to go up says why it cannot.
+    expect(why(def('notification', [1]), [five])).toMatch(/A1 is too near the ceiling to pulse/);
+    expect(why(def('swell', [1]), [five])).toMatch(/too near the ceiling to rise/);
+    expect(why(def('presence', [1]), [five])).toMatch(/too near the ceiling to brighten/);
+  });
+
+  it('tints the whites when it is lit by them, and keeps them lit', () => {
+    const white: Driver = { ...five, arc: 150, colour: { kind: 'tc', mirek: 280 } };
+    const accent = plan(def('accent-tint', [1], { strength: 5, hue: 0 }), [white]);
+    expect(accent.rows[0]?.colour).toEqual({
+      kind: 'rgbwaf',
+      channels: [30, 0, 0, 127, 127, expect.any(Number) as number],
+    });
+    // Red comes up from dark, and the two whites stay where they are.
+    const { from, to } = accent.rows[0]?.five ?? { from: undefined, to: [] };
+    expect(to[0]).toBeGreaterThan(0);
+    expect(to.slice(3)).toEqual(from?.slice(3));
+    const drift = plan(def('hue-drift', [1]), [white]);
+    // Four steps, each with a point half way because the fades are long.
+    expect(drift.rows).toHaveLength(8);
+    for (const r of drift.rows) expect(r.five?.to.slice(3)).toEqual(from?.slice(3));
+  });
+
+  it('plays all of them on the same mix a little lower', () => {
+    for (const id of ['breathe', 'swell', 'notification', 'presence'] as const)
+      expect(plan(def(id, [1]), [{ ...five, arc: 150 }]).rows.length, id).toBeGreaterThan(1);
+  });
+});
+
 describe('a saved effect from outside', () => {
   const good = { name: 'Slow', type: 'breathe', params: { depth: 8, period: 12 }, targets: [0, 1] };
   it('is accepted when its settings are in range', () => {

@@ -184,7 +184,10 @@ export class ConsoleState {
       history: this.historyLines,
       complete: (b, c) =>
         complete(b, c, {
-          addresses: (this.app.snap?.devices ?? []).map((d) => d.address),
+          // Tape B's outputs in 5C still answer to their own addresses here.
+          addresses: (this.app.snap?.devices ?? []).flatMap((d) =>
+            (d.outputs ?? [d]).map((o) => o.address),
+          ),
           aliases: this.aliases().map(([n]) => n),
           scripts: this.scriptNames(),
         }),
@@ -515,8 +518,7 @@ export class ConsoleState {
   }
 }
 
-const UNLOCK_TEXT: Readonly<Record<'rate' | 'reset' | 'expert', string>> = {
-  rate: 'The swing limit can then be set to 2 or 3 a second. Nothing allows more than 3.',
+const UNLOCK_TEXT: Readonly<Record<'reset' | 'expert', string>> = {
   reset:
     'RESET, addressing and the search commands are then allowed from a typed line. RESET sends a driver to full output for 300 ms.',
   expert:

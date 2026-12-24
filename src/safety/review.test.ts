@@ -23,22 +23,27 @@ const tx = (cmds: readonly Command[]): Transaction => ({
   source: 'script',
 });
 
-/** Alternate two transactions every `ms` for a few seconds and count how many went out. */
-async function strobe(
-  b: Bench,
-  a: Transaction,
-  z: Transaction,
-  ms: number,
-  count = 30,
-): Promise<number> {
-  let done = 0;
+/**
+ * Alternate two transactions every `ms`, and read the real gear's light after each. Returns the most
+ * times the light changed between on and off in any one second, and how many tries were refused.
+ */
+async function strobe(b: Bench, a: Transaction, z: Transaction, ms: number, count = 40) {
+  const lit = () => b.sim.all.some((u) => u.gear.levelAt(b.clock.now()) > 0);
+  const turns: number[] = [];
+  let was = lit();
+  let refused = 0;
   for (let i = 0; i < count; i++) {
     await b.clock.advance(ms);
     const r = await b.run(i % 2 === 0 ? a : z);
-    if (r.kind === 'done') done++;
+    if (r.kind === 'refused') refused++;
+    if (lit() !== was) turns.push(b.clock.now());
+    was = lit();
   }
-  return done;
+  const most = Math.max(...turns.map((t) => turns.filter((x) => x > t - 1000 && x <= t).length));
+  return { most, refused, turns: turns.length };
 }
+/** Six turns are three flashes: the published limit, which the strobe reaches and does not pass. */
+const LIMIT = 6;
 
 describe('C1: a hardware shadow that does not match the gear', () => {
   it('gear at addresses the default bench lacks cannot be strobed', async () => {
@@ -49,9 +54,9 @@ describe('C1: a hardware shadow that does not match the gear', () => {
     const b = makeBench({ sim: real, target: 'hardware' });
     await b.ready();
     await b.clock.advance(3000);
-    const sent = await strobe(b, tx([c('DAPC', short(2), 220)]), tx([c('DAPC', short(2), 0)]), 71);
-    // 30 tries over about 2 s: at most one hard step per 2 s gets through.
-    expect(sent).toBeLessThanOrEqual(2);
+    const r = await strobe(b, tx([c('DAPC', short(2), 220)]), tx([c('DAPC', short(2), 0)]), 71);
+    expect(r.most).toBe(LIMIT);
+    expect(r.refused).toBeGreaterThan(0);
   });
   it('gear in a group the default bench does not know cannot be strobed', async () => {
     const real = Simulator.bench();
@@ -59,8 +64,9 @@ describe('C1: a hardware shadow that does not match the gear', () => {
     const b = makeBench({ sim: real, target: 'hardware' });
     await b.ready();
     await b.clock.advance(3000);
-    const sent = await strobe(b, tx([c('DAPC', group(3), 220)]), tx([c('DAPC', group(3), 0)]), 91);
-    expect(sent).toBeLessThanOrEqual(2);
+    const r = await strobe(b, tx([c('DAPC', group(3), 220)]), tx([c('DAPC', group(3), 0)]), 91);
+    expect(r.most).toBe(LIMIT);
+    expect(r.refused).toBeGreaterThan(0);
   });
   it('stored scenes cannot be used to strobe', async () => {
     const real = Simulator.bench();
@@ -69,45 +75,25 @@ describe('C1: a hardware shadow that does not match the gear', () => {
     const b = makeBench({ sim: real, target: 'hardware' });
     await b.ready();
     await b.clock.advance(3000);
-    const sent = await strobe(b, tx([c('GO_TO_SCENE', short(0), 3)]), tx([c('OFF', short(0))]), 91);
-    expect(sent).toBeLessThanOrEqual(3);
+    const s = await strobe(b, tx([c('GO_TO_SCENE', short(0), 3)]), tx([c('OFF', short(0))]), 91);
+    expect(s.most).toBe(LIMIT);
+    expect(s.refused).toBeGreaterThan(0);
   });
 });
 
-describe('H1: unknown colour is remembered, not only judged', () => {
-  it('a second command 300 ms later is refused while the colour is unknown', async () => {
+describe('H1: a colour is not known on hardware until this session sets it', () => {
+  it('a colour and its level go as one transaction, and the colour is known from then on', async () => {
     const b = makeBench({ target: 'hardware' });
     await b.ready();
-    await b.clock.advance(3000);
-    // A level is refused while the colour is unknown (ADR 0019), so the changes here are OFFs.
-    expect((await b.run(tx([c('OFF', short(1))]))).kind).toBe('done');
-    await b.clock.advance(300);
-    expect((await b.run(tx([c('OFF', short(1))]))).kind).toBe('refused');
-  });
-  it('a colour that has been set is still not known, so each change waits out the window', async () => {
-    const b = makeBench({ target: 'hardware' });
-    await b.ready();
-    // The profile's writes at the connect were light changes too, so the first change waits them out.
-    await b.clock.advance(3500);
-    // A colour and a level in one transaction would fade together from a colour not known.
-    const both = await b.run(tx([...tcCommands(short(0), 300), c('DAPC', short(0), 150)]));
-    expect(both.kind === 'refused' ? both.reason : both.kind).toMatch(/may still be fading/);
-    expect((await b.run(tx(tcCommands(short(0), 300)))).kind).toBe('done');
-    // Each change may move the gear for 300 ms, and the next waits 2 s after that.
-    await b.clock.advance(2400);
-    expect((await b.run(tx([c('DAPC', short(0), 150)]))).kind).toBe('done');
-    await b.clock.advance(2400);
-    expect((await b.run(tx(rgbwafCommands(short(1), [0, 0, 0, 254, 0, 0])))).kind).toBe('done');
-    // A colour the session set is still not known on hardware (ADR 0019 amendment 1).
-    expect(b.governor.addressInfo(0)?.colourKnown).toBe(false);
     expect(b.governor.addressInfo(1)?.colourKnown).toBe(false);
-    await b.clock.advance(2400);
-    const r1 = await b.run(tx([c('DAPC', short(0), 160)]));
-    expect(r1.kind === 'refused' ? r1.reason : r1.kind).toBe('done');
-    await b.clock.advance(300);
-    // A second change 300 ms later is a second hard step for gear in an unknown state.
-    const r2 = await b.run(tx([c('DAPC', short(0), 150)]));
-    expect(r2.kind === 'refused' ? r2.reason : r2.kind).toMatch(/more than one hard step in 2 s/);
+    const both = [...tcCommands(short(1), 300), c('DAPC', short(1), 220)];
+    expect((await b.run(tx(both))).kind).toBe('done');
+    expect(b.governor.addressInfo(1)?.colourKnown).toBe(true);
+    expect(b.sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(220);
+    // A second change follows straight away: only flashing is held back (ADR 0028).
+    const red = rgbwafCommands(short(1), [254, 0, 0, 0, 0, 0]);
+    expect((await b.run(tx(red))).kind).toBe('done');
+    expect((await b.run(tx([c('DAPC', short(1), 150)]))).kind).toBe('done');
   });
 });
 
@@ -187,7 +173,7 @@ describe('M2: the OFF after an unlocked RESET', () => {
   });
 });
 
-describe('L2 and L3', () => {
+describe('L2', () => {
   it('a confirmed command travels on its own', async () => {
     const b = makeBench();
     await b.ready();
@@ -214,12 +200,6 @@ describe('L2 and L3', () => {
       );
     }
   });
-  it('a hardware governor needs the time of the connect', async () => {
-    const { Governor } = await import('./governor.ts');
-    expect(() => new Governor({ target: 'hardware', shadow: new Simulator([]) })).toThrow(
-      /connect/,
-    );
-  });
 });
 
 describe('N1 (re-review): writes during a rescan', () => {
@@ -238,8 +218,9 @@ describe('N1 (re-review): writes during a rescan', () => {
     await b.drive(Promise.all([scan(b.governor, asSubmit(b), [0]), write]));
     expect(b.governor.addressInfo(0)?.modelled).toBe(false);
     await b.clock.advance(3000);
-    const sent = await strobe(b, tx([c('GO_TO_SCENE', short(0), 3)]), tx([c('OFF', short(0))]), 91);
-    expect(sent).toBeLessThanOrEqual(3);
+    const s = await strobe(b, tx([c('GO_TO_SCENE', short(0), 3)]), tx([c('OFF', short(0))]), 91);
+    expect(s.most).toBeLessThanOrEqual(LIMIT);
+    expect(s.refused).toBeGreaterThan(0);
   });
   it('a scan of gear that is fading does not model it', async () => {
     const real = Simulator.of([{ id: 'X', profile: da5l('C1'), opts: { shortAddress: 0 } }]);

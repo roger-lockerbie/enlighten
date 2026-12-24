@@ -9,7 +9,7 @@ Run:            py dali_first_light.py                     (macOS: python3 dali_
 Each step prints what you should see, then waits for Enter.
 
 WARNING: this script talks to the hasseb directly. It goes round the app, so nothing here has the
-safety governor, the rate guard, the brightness ceiling or Panic. It sends both tapes to full output
+safety governor, the flash limit, the brightness ceiling or Panic. It sends both tapes to full output
 and switches them on and off. Its only limit is the 2 second pause between steps below, so that
 holding Enter cannot flash the tapes. Don't run it near anyone who is sensitive to flashing light.
 The app's built-in `first-light` script does the same steps through the governor and under the

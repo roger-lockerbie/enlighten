@@ -81,18 +81,18 @@ describe('help for DALI commands', () => {
       expect(g.includes('reset unlock'), s.id).toBe(rule === 'reset' || rule === 'commissioning');
       expect(g.includes('expert unlock'), s.id).toBe(rule === 'expert' || rule === 'expert-curve');
     }
-    // A command that changes the light says that the rate guard and the holding rules apply.
+    // A command that changes the light says that the flash limit counts it.
     for (const s of COMMANDS) {
       const rule = ruleFor(s.id, s.reply !== 'none');
-      expect(governorText(s).includes('help hardware'), s.id).toBe(
+      expect(governorText(s).includes('the flash limit counts it'), s.id).toBe(
         LIGHT_CHANGING.has(s.id) && rule !== 'refuse',
       );
     }
-    expect(governorText(spec('OFF'))).toContain('the rate guard can hold or refuse it');
+    expect(governorText(spec('OFF'))).toContain('three flashes a second at most');
     expect(governorText(spec('DAPC'))).toContain('clamped');
     expect(governorText(spec('DAPC'))).toContain('Unverified gear takes it too.');
     expect(governorText(spec('UP'))).toContain('Needs gear whose safety profile is verified.');
-    expect(governorText(spec('CONTINUOUS_UP'))).toContain('help hardware');
+    expect(governorText(spec('CONTINUOUS_UP'))).toContain('three flashes a second at most');
     expect(governorText(spec('SET_FADE_TIME'))).toBe(
       'Needs gear whose safety profile is verified.',
     );
@@ -105,12 +105,8 @@ describe('help for DALI commands', () => {
     // command behind one is judged by its own rule, as help says.
     for (const s of COMMANDS) {
       if (s.kind === 'special') continue;
-      const g = new Governor({
-        target: 'simulator',
-        shadow: Simulator.bench(),
-        connectedAt: -10_000,
-      });
-      for (const u of ['rate', 'reset', 'expert'] as const) g.unlock(u, 'console', true);
+      const g = new Governor({ target: 'simulator', shadow: Simulator.bench() });
+      for (const u of ['reset', 'expert'] as const) g.unlock(u, 'console', true);
       const cmd: Command = {
         id: s.id,
         address: short(0),
@@ -199,7 +195,7 @@ describe('help topics', () => {
 
   it('has explain and hardware, and names both in the first screen', () => {
     expect(help('explain', 'other')[0]).toBe('explain <line>');
-    expect(help('hardware', 'other').join(' ')).toContain('ADR 0022');
+    expect(help('hardware', 'other').join(' ')).toContain('ADR 0028');
     const top = help(undefined, 'other').join('\n');
     expect(top).toContain('explain');
     expect(top).toContain('help -k <word>');

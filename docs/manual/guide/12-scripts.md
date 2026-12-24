@@ -9,7 +9,7 @@ A script is a list of console lines in a file, with a few words of its own for w
 
 ## Run the built-in one
 
-`first-light` is the check for a newly wired bench, and today it runs on the simulator only: is each tape on the address it should be, are warm and cool the right way round, is each colour channel where it should be.
+`first-light` is the check for a newly wired bench. It runs on the simulator and on hardware, line for line the same: is each tape on the address it should be, are warm and cool the right way round, is each colour channel where it should be.
 
 ```console
 run first-light
@@ -17,7 +17,7 @@ run first-light
 
 It turns something on, tells you what you should see, and waits. Press Enter to go on, or Ctrl-C to stop. Every level in it is held to the ceiling.
 
-On hardware its first step, a level to both tapes at once, is refused by the holding rules. [The last chapter](14-hardware.md#a-first-few-lines) has the same checks by hand.
+Its first step lights both tapes at once, with one command to all. [Chapter 14](14-hardware.md#a-first-few-lines) says what to expect of it on the real bench.
 
 ## Write one
 
@@ -56,9 +56,9 @@ If any line does not parse, nothing runs. If a step is refused while it runs, th
 
 It cannot unlock anything, raise the ceiling, change the target or run another script. These are held back so that a script someone sends you can do no more than you could by typing its lines with nothing unlocked. Importing a script never runs it.
 
-## Scripts and the rate guard
+## Scripts and the flash limit
 
-A script that changes the same tape quickly will be held, as you would be. The step waits for the guard, up to 10 seconds, and says so. Put a `wait` between large changes, or a fade on them, and the script runs at the pace you wrote.
+A script runs at the speed of the bus, and nothing in it is held unless it would flash a light more than three times in a second. A step that would waits its turn, for up to 10 seconds, and the console says so. A `wait` is there for the eye: put one where you want time to see a change.
 
 ```script
 repeat 3

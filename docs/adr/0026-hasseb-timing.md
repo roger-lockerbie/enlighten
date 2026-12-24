@@ -1,6 +1,6 @@
 # ADR 0026: the hasseb's timing, as measured
 
-Status: accepted
+Status: accepted. The one-second window is superseded by ADR 0028.
 
 Date: 2026-12-22
 

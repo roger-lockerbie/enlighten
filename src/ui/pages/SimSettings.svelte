@@ -17,6 +17,7 @@
 
   let unit = $state<BenchUnit>('A');
   let message = $state('');
+  const five = $derived(unit === 'B' && app.prefs.tapeB.lightType === '5C');
   const setup = $derived(
     app.snap?.bench.find((b) => b.unit === unit)?.setup ?? DEFAULT_SETUP[unit],
   );
@@ -73,14 +74,15 @@
       <span class="muted">Unit</span>
       <select bind:value={unit} data-testid="sim-unit">
         <option value="A">A: DA5-L in C2 (tape A)</option>
-        <option value="B">B: DA5-L in C5 (tape B)</option>
+        <option value="B">B: DA5-L in {app.prefs.tapeB.lightType} (tape B)</option>
       </select>
     </label>
     <label class="row">
       <span class="muted">Presents colour as</span>
       <select
-        value={setup.presentation}
+        value={five ? 'tc' : setup.presentation}
         data-testid="sim-presentation"
+        disabled={five}
         onchange={(e) =>
           void apply({
             presentation: e.currentTarget.value === 'tc' ? 'tc' : 'rgbwaf',
@@ -88,7 +90,11 @@
           })}
       >
         <option value="tc">
-          {unit === 'B' ? 'Tc beside three RGB channels (as measured)' : 'Tc (colour temperature)'}
+          {five
+            ? 'five plain dimmers, in 5C'
+            : unit === 'B'
+              ? 'Tc beside three RGB channels (as measured)'
+              : 'Tc (colour temperature)'}
         </option>
         <option value="rgbwaf">RGBWAF channels only</option>
       </select>

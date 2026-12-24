@@ -121,6 +121,40 @@ test('the bench and simulated drivers', async ({ page }) => {
   await expect(page.getByTestId('verified')).toHaveText('2/2 verified', { timeout: 60_000 });
 });
 
+test('tape B in 5C, and white beside a colour', async ({ page }) => {
+  await goTo(page, 'Devices');
+  await page.getByTestId('tape-b-type').getByRole('button', { name: '5C', exact: true }).click();
+  await expect(page.getByTestId('device-1')).toContainText('A1 to A5', { timeout: 60_000 });
+  await expect(page.getByTestId('verified')).toHaveText('2/2 verified', { timeout: 60_000 });
+  await shot(page, 'tape-b-light-type', {
+    of: page.getByTestId('tape-b'),
+    callouts: [
+      { at: page.getByTestId('tape-b-type'), corner: 'top-right' },
+      { at: page.getByTestId('tape-b-output-1'), corner: 'top-right' },
+      { at: page.getByTestId('tape-b-pwm'), corner: 'top-right' },
+    ],
+  });
+
+  await goTo(page, 'Playground');
+  await enter(page, 'level-1-left', '10');
+  await page.getByTestId('side-1').getByRole('button', { name: 'Colour and white' }).click();
+  const colour = page.getByTestId('colour-1');
+  await colour.getByRole('slider', { name: /Hue/ }).fill('230');
+  await colour.getByRole('slider', { name: /Saturation/ }).fill('90');
+  await colour.getByRole('slider', { name: /Warm white/ }).fill('120');
+  await expect(page.getByTestId('colour-1-feedback')).toContainText('Sent channels', {
+    timeout: 20_000,
+  });
+  await shot(page, 'playground-colour-and-white', {
+    of: page.getByTestId('panel-1'),
+    callouts: [
+      { at: page.getByTestId('side-1'), corner: 'top-right' },
+      { at: colour.getByRole('slider', { name: /Warm white/ }), corner: 'top-right' },
+      { at: colour.getByRole('slider', { name: /Cool white/ }), corner: 'top-right' },
+    ],
+  });
+});
+
 test('levels, colour and fades in the playground', async ({ page }) => {
   await goTo(page, 'Playground');
   await enter(page, 'level-0-left', '10');
@@ -139,11 +173,9 @@ test('levels, colour and fades in the playground', async ({ page }) => {
     ],
   });
   // Colour on the RGB driver.
-  await page.waitForTimeout(2200);
   await enter(page, 'level-1-left', '10');
   await page.getByTestId('side-1').getByRole('button', { name: 'Colours' }).click();
   const colour = page.getByTestId('colour-1');
-  await page.waitForTimeout(2200);
   await colour.getByRole('slider', { name: /Hue/ }).fill('200');
   await colour.getByRole('slider', { name: /Saturation/ }).fill('70');
   await expect(page.getByTestId('colour-1-feedback')).toContainText('Sent channels', {
@@ -165,7 +197,6 @@ test('levels, colour and fades in the playground', async ({ page }) => {
   const fade = page.getByTestId('fade-0');
   await fade.getByRole('combobox').selectOption({ label: '8 s (standard fade time 8)' });
   await expect(page.getByTestId('fade-0-why')).toContainText('A level change takes 8 s.');
-  await page.waitForTimeout(2200);
   await enter(page, 'level-0-left', '35');
   await expect(page.getByTestId('tape-0').getByTestId('tape-text')).toContainText('fading');
   await shot(page, 'playground-fade', {
@@ -235,7 +266,6 @@ test('a sequence, planned before it runs', async ({ page }) => {
 
 test('an effect, with its cost', async ({ page }) => {
   await enter(page, 'level-0-right', '150');
-  await page.waitForTimeout(2200);
   await enter(page, 'level-1-right', '150');
   await goTo(page, 'Effects');
   await page.getByTestId('effect-breathe').click();
@@ -278,7 +308,6 @@ test('a switch plate', async ({ page }) => {
 
 test('the visualiser', async ({ page }) => {
   await enter(page, 'level-0-left', '30');
-  await page.waitForTimeout(2200);
   await enter(page, 'level-1-left', '20');
   await goTo(page, 'Visualiser');
   await expect(page.getByTestId('solve-status')).toContainText('Bounced light ready', {

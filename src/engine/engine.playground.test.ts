@@ -4,8 +4,10 @@
  * the bus monitor's fields, the stored ceiling, and setting up the simulated bench (SPEC R1.6, R13).
  */
 import { describe, expect, it } from 'vitest';
+import { simEngine } from '../../tests/harness/engine.ts';
 import { flushMicrotasks, VirtualClock } from '../bus/clock.ts';
 import { withFloors } from '../bus/timing.ts';
+import { short } from '../dali/address.ts';
 import { decode, type Frame } from '../dali/codec.ts';
 import { unitProfile } from '../sim/settings.ts';
 import { Simulator } from '../sim/simulator.ts';
@@ -62,7 +64,7 @@ function setup(o: { ceilingArc?: number; autoActivation?: boolean } = {}) {
     }
     await clock.advance(10);
   };
-  /** Let the coalescer and the bus finish, and the rate guard's windows pass. */
+  /** Let the coalescer and the bus finish, and the flash limit's second pass. */
   const idle = async (ms = 3000) => {
     await clock.advance(ms);
     await flushMicrotasks();
@@ -168,15 +170,15 @@ describe('colour intents', () => {
     await idle();
     const now = sim.unit('A')?.gear.colourAt(1e12);
     expect(now?.tc).toBe(300);
-    // B has three channels. A WAF load reaches no channel of it (da5-l.md).
-    expect(sim.unit('B')?.gear.colourAt(1e12).ch.slice(0, 3)).toEqual([200, 100, 0]);
+    // B has three channels and no white beside them: it shows the nearest colour (ADR 0029).
+    expect(sim.unit('B')?.gear.colourAt(1e12).ch.slice(0, 3)).toEqual([250, 150, 50]);
     const s = engine.snapshot();
     expect(s.feedback.find((f) => f.key === 'tc:0')).toMatchObject({
       state: 'sent',
       text: 'Sent 300 mirek.',
     });
     expect(s.feedback.find((f) => f.key === 'rgbwaf:1')?.text).toBe(
-      'Sent channels 200 100 0 50 0 255.',
+      'Sent channels 200 100 0 50 0 255. This has white and colour together, which C5 cannot light at once: it shows the nearest colour. This is approximate.',
     );
     engine.dispose();
   });
@@ -193,9 +195,7 @@ describe('the DAPC sequence for a moving control (SPEC R13.3)', () => {
     await drive(engine.request({ kind: 'level', address: 0, arc: 152, live: true }, 'ui'));
     await clock.advance(100);
     expect(heard(from)).toEqual(['ENABLE_DAPC_SEQUENCE', 'DAPC', 'DAPC']);
-    // Long enough for the rate guard as well: with the measured floor of arc 1 the first move, up
-    // from off, is a larger swing than it was from arc 85, and the next one waits out its second.
-    await idle(3000);
+    await idle(1000);
     const again = simTransport.log.length;
     await drive(engine.request({ kind: 'level', address: 0, arc: 160, live: true }, 'ui'));
     await clock.advance(100);
@@ -212,24 +212,30 @@ describe('the DAPC sequence for a moving control (SPEC R13.3)', () => {
     engine.dispose();
   });
 
-  it('shows a clamp, and a value the rate guard holds back', async () => {
+  it('shows a clamp, and a value the flash limit holds back', async () => {
     const { engine, settle, drive, idle, clock } = setup();
     await settle();
     await idle();
+    const feedback = () => engine.snapshot().feedback.find((f) => f.key === 'level:0');
     await drive(engine.request({ kind: 'level', address: 0, arc: 254 }, 'ui'));
     await clock.advance(200);
-    const clamp = engine.snapshot().feedback.find((f) => f.key === 'level:0');
-    expect(clamp?.state).toBe('clamped');
-    expect(clamp?.text).toMatch(/^Sent level 220\. .*ceiling/);
-    // Off, on, off: the second change back is a swing within the second, held by the rate guard.
+    expect(feedback()?.state).toBe('clamped');
+    expect(feedback()?.text).toMatch(/^Sent level 220\. .*ceiling/);
+    // Three flashes go out as asked. The change that would start a fourth waits.
     await idle();
-    for (const arc of [0, 220, 0]) {
+    for (const arc of [0, 200, 0, 200, 0, 200]) {
       await drive(engine.request({ kind: 'level', address: 0, arc }, 'ui'));
       await clock.advance(80);
+      expect(feedback()).toMatchObject({ state: 'sent', text: `Sent level ${String(arc)}.` });
     }
-    expect(engine.snapshot().feedback.find((f) => f.key === 'level:0')?.state).toBe('waiting');
-    await idle(5000);
-    expect(engine.snapshot().feedback.find((f) => f.key === 'level:0')?.state).toBe('sent');
+    await drive(engine.request({ kind: 'level', address: 0, arc: 100 }, 'ui'));
+    await clock.advance(80);
+    expect(feedback()).toMatchObject({
+      state: 'waiting',
+      text: 'Waiting: Flash limit: more than three flashes a second (A0).',
+    });
+    await idle(1000);
+    expect(feedback()).toMatchObject({ state: 'sent', text: 'Sent level 100.' });
     engine.dispose();
   });
 });
@@ -444,93 +450,103 @@ describe('start and set-up', () => {
     engine.dispose();
   });
 
-  it('cannot be used to flash the bench: each lit unit is turned off through the governor first, and the bench waits 2 s after a rebuild', async () => {
+  it('cannot be used to flash the bench: the flash limit counts across rebuilds (SPEC S3)', async () => {
     const { engine, settle, drive, idle, sim, clock } = setup();
     await settle();
     await idle();
-    const t0 = clock.now();
-    const changes: number[] = [];
+    // When unit A comes on, whichever gear is standing in for it.
+    const ons: number[] = [];
     let last = 0;
+    let watching = true;
     const watch = () => {
       const l = sim.unit('A')?.gear.levelAt(clock.now()) ?? 0;
-      if (l > 0 !== last > 0) changes.push(Math.round(clock.now() - t0));
+      if (l > 0 && last === 0) ons.push(clock.now());
       last = l;
-      if (clock.now() - t0 < 8000) clock.at(clock.now() + 5, watch);
+      if (watching) clock.at(clock.now() + 1, watch);
     };
     watch();
-    // As the DALI review did: on, then a settings change 150 ms later, four times over.
-    for (let k = 0; k < 4; k++) {
-      await drive(engine.request({ kind: 'apply', address: 0, arc: 220 }, 'ui'));
-      await clock.advance(150);
-      await drive(
+    // On, then a settings change that turns it off, over and over as fast as the app allows.
+    const held: string[] = [];
+    for (let k = 0; k < 20; k++) {
+      const on = await drive(engine.request({ kind: 'apply', address: 0, arc: 220 }, 'ui'));
+      if (!on.ok) {
+        held.push(on.reason);
+        await clock.advanceTo(on.retryAt ?? NaN);
+        continue;
+      }
+      const r = await drive(
         engine.setBench(
-          { A: { presentation: 'tc', settings: { minRaiseLifts: k % 2 === 0 ? false : true } } },
+          { A: { presentation: 'tc', settings: { minRaiseLifts: k % 2 === 0 } } },
           'ui',
         ),
       );
-      await clock.advance(100);
+      expect(r).toEqual({ ok: true });
+      // The gear that left was turned off first, and the new gear starts off.
+      expect(sim.unit('A')?.gear.levelAt(clock.now())).toBe(0);
     }
-    await clock.advance(8000);
-    // Every change of the light, on or off, is at least the hard step window apart (SPEC S3.3).
-    expect(changes.length).toBeGreaterThan(1);
-    for (let i = 1; i < changes.length; i++)
-      expect((changes[i] ?? 0) - (changes[i - 1] ?? 0)).toBeGreaterThanOrEqual(1990);
+    watching = false;
+    expect(ons.length).toBeGreaterThan(9);
+    expect(new Set(held)).toEqual(new Set(['Flash limit: more than three flashes a second (A0).']));
+    // However it is done, a fourth flash never starts within a second of the first.
+    for (let i = 3; i < ons.length; i++)
+      expect((ons[i] ?? 0) - (ons[i - 3] ?? 0)).toBeGreaterThanOrEqual(999);
     engine.dispose();
   });
 
-  it('refuses commands and Apply with a retry time while the rebuilt bench waits', async () => {
-    const { engine, settle, drive, idle } = setup();
+  it('holds only the driver being rebuilt, lets OFF through, and lets go when the rebuild ends', async () => {
+    const { engine, settle, drive, idle, sim, clock, simTransport, heard } = setup();
     await settle();
+    for (const address of [0, 1])
+      expect((await drive(engine.request({ kind: 'apply', address, arc: 200 }, 'ui'))).ok).toBe(
+        true,
+      );
     await idle();
-    expect(
-      (await drive(engine.setBench({ A: { presentation: 'rgbwaf', settings: {} } }, 'ui'))).ok,
-    ).toBe(true);
-    const r = await drive(engine.request({ kind: 'apply', address: 1, arc: 100 }, 'ui'));
-    expect(r.ok ? '' : r.reason).toContain('just rebuilt');
-    expect(r.ok ? 0 : (r.retryAt ?? 0)).toBeGreaterThan(0);
-    // A query still goes out.
-    const q = await drive(
+    const send = (id: string, address: number, value?: number) =>
       engine.request(
         {
           kind: 'commands',
-          commands: [{ id: 'QUERY_ACTUAL_LEVEL', address: { kind: 'short', n: 1 } }],
+          commands: [{ id, address: short(address), ...(value === undefined ? {} : { value }) }],
         },
         'ui',
-      ),
-    );
-    expect(q.ok).toBe(true);
-    engine.dispose();
-  });
-
-  it('holds jobs as well as requests after a rebuild, and lets nothing but OFF through during it', async () => {
-    const { engine, settle, drive, idle, sim, clock } = setup();
-    await settle();
-    await idle();
-    await drive(engine.request({ kind: 'apply', address: 0, arc: 200 }, 'ui'));
-    await clock.advance(100);
-    const changes: number[] = [];
-    let last = sim.unit('A')?.gear.levelAt(clock.now()) ?? 0;
-    const t0 = clock.now();
-    const watch = () => {
-      const l = sim.unit('A')?.gear.levelAt(clock.now()) ?? 0;
-      if (l > 0 !== last > 0) changes.push(Math.round(clock.now() - t0));
-      last = l;
-      if (clock.now() - t0 < 10_000) clock.at(clock.now() + 5, watch);
+      );
+    const from = simTransport.log.length;
+    const start = clock.now();
+    // Work of every kind is queued already when the rebuild of A starts.
+    const applyA = engine.request({ kind: 'apply', address: 0, arc: 150 }, 'ui');
+    const queued = {
+      dapcA: send('DAPC', 0, 150),
+      maxA: send('RECALL_MIN_LEVEL', 0),
+      queryA: send('QUERY_ACTUAL_LEVEL', 0),
+      applyB: engine.request({ kind: 'apply', address: 1, arc: 150 }, 'ui'),
     };
-    watch();
-    expect(
-      (
-        await drive(
-          engine.setBench({ A: { presentation: 'tc', settings: { minRaiseLifts: false } } }, 'ui'),
-        )
-      ).ok,
-    ).toBe(true);
-    // As the DALI re-review did: a hardware check step that lights A straight after the rebuild.
-    await drive(engine.runCheck('p4-max-below-level', 'ui', { confirmed: true }));
-    await clock.advance(10_000);
-    expect(changes.length).toBeGreaterThan(1);
-    for (let i = 1; i < changes.length; i++)
-      expect((changes[i] ?? 0) - (changes[i - 1] ?? 0)).toBeGreaterThanOrEqual(1990);
+    const rebuild = engine.setBench(
+      { A: { presentation: 'tc', settings: { minRaiseLifts: false } } },
+      'ui',
+    );
+    // The first was on its way before the rebuild began. The rest of A's changes are turned away.
+    expect((await drive(applyA)).ok).toBe(true);
+    for (const r of [await drive(queued.dapcA), await drive(queued.maxA)]) {
+      expect(r).toMatchObject({
+        ok: false,
+        kind: 'refused',
+        reason: 'A0 is held: the simulated bench is being rebuilt.',
+      });
+      expect(r.ok ? 0 : r.retryAt).toBeGreaterThan(start);
+    }
+    expect(await drive(queued.queryA)).toEqual({ ok: true, answers: [150] });
+    expect((await drive(send('OFF', 0))).ok).toBe(true);
+    expect((await drive(queued.applyB)).ok).toBe(true);
+    expect(await drive(rebuild)).toEqual({ ok: true });
+    expect(heard(from).slice(0, 4)).toEqual(['DAPC', 'QUERY_ACTUAL_LEVEL', 'DAPC', 'OFF']);
+    expect(sim.unit('B')?.gear.levelAt(clock.now())).toBe(150);
+    // A takes a level again at once, while the scan that follows is still running.
+    expect(engine.snapshot().jobs.map((j) => j.kind)).toEqual(['scan']);
+    const again = clock.now();
+    expect((await drive(engine.request({ kind: 'apply', address: 0, arc: 180 }, 'ui'))).ok).toBe(
+      true,
+    );
+    expect(clock.now() - again).toBeLessThan(250);
+    expect(sim.unit('A')?.gear.levelAt(clock.now())).toBe(180);
     engine.dispose();
   });
 
@@ -553,18 +569,31 @@ describe('start and set-up', () => {
 });
 
 describe('the ceiling in the engine', () => {
-  it('does not relight a tape a person turned off while the hold waited (S5-L4)', async () => {
-    const { engine, settle, idle, sim, clock } = setup();
+  it('does not relight a tape a person turned off while the ceiling waited for the flash limit (S5-L4)', async () => {
+    const { engine, settle, drive, idle, sim, clock } = setup();
     await settle();
+    await drive(engine.request({ kind: 'apply', address: 0, arc: 220 }, 'ui'));
     await idle();
-    void engine.request({ kind: 'apply', address: 0, arc: 220 }, 'ui');
+    for (const arc of [0, 220, 0, 220, 0, 220])
+      expect((await drive(engine.request({ kind: 'apply', address: 0, arc }, 'ui'))).ok).toBe(true);
+    // Three flashes already, so dimming A to the new ceiling has to wait.
+    const lowered = engine.setCeiling(150, 'ui');
     await clock.advance(100);
-    // The person turns A off: held by the rate guard, and retried by the coalescer.
-    void engine.request({ kind: 'level', address: 0, arc: 0 }, 'ui');
-    await clock.advance(50);
-    void engine.setCeiling(150, 'ui');
-    await clock.advance(12_000);
+    expect(sim.unit('A')?.gear.levelAt(clock.now())).toBe(220);
+    // The person turns A off meanwhile, which is never held.
+    expect((await drive(engine.request({ kind: 'apply', address: 0, arc: 0 }, 'ui'))).ok).toBe(
+      true,
+    );
     expect(sim.unit('A')?.gear.levelAt(clock.now())).toBe(0);
+    let relit = false;
+    const watch = () => {
+      relit ||= (sim.unit('A')?.gear.levelAt(clock.now()) ?? 0) > 0;
+      clock.at(clock.now() + 5, watch);
+    };
+    watch();
+    expect(await drive(lowered)).toEqual({ ok: true });
+    await clock.advance(5000);
+    expect(relit).toBe(false);
     expect(engine.snapshot().ceilingArc).toBe(150);
     engine.dispose();
   });
@@ -591,35 +620,36 @@ describe('Apply on lit gear without automatic activation', () => {
 });
 
 describe('rebuilding the bench alongside other work (DALI second re-review)', () => {
-  it('lets a ceiling lowered during a rebuild land in seconds, not at the end of the open hold', async () => {
-    const { engine, settle, drive, idle, sim, clock } = setup();
+  it('dims the other lights at once when the ceiling is lowered during a rebuild', async () => {
+    // Taking away two lit drivers turns them off one after the other, so the rebuild is still going
+    // when the ceiling's change reaches the bus.
+    const { engine, settle, drive, sim, clock } = simEngine({
+      extras: [
+        { address: 4, lightType: 'C2' },
+        { address: 5, lightType: 'C2' },
+      ],
+    });
     await settle();
-    await idle();
-    await drive(engine.request({ kind: 'apply', address: 1, arc: 220 }, 'ui'));
-    await idle();
-    await drive(engine.request({ kind: 'apply', address: 0, arc: 200 }, 'ui'));
-    await clock.advance(100);
-    const t0 = clock.now();
-    const rebuild = engine.setBench(
-      { A: { presentation: 'tc', settings: { minRaiseLifts: false } } },
-      'ui',
-    );
-    await clock.advance(200);
+    for (const address of [1, 4, 5])
+      expect((await drive(engine.request({ kind: 'apply', address, arc: 220 }, 'ui'))).ok).toBe(
+        true,
+      );
+    await clock.advance(3000);
+    const start = clock.now();
+    const rebuild = engine.setExtras([], 'ui');
     const lowered = engine.setCeiling(120, 'ui');
-    let under: number | undefined;
-    const watch = () => {
-      if (under === undefined && (sim.unit('B')?.gear.levelAt(clock.now()) ?? 255) <= 120)
-        under = clock.now() - t0;
-      if (under === undefined && clock.now() - t0 < 70_000) clock.at(clock.now() + 10, watch);
-    };
-    watch();
-    expect((await drive(lowered)).ok).toBe(true);
-    expect((await drive(rebuild)).ok).toBe(true);
-    expect(under).toBeDefined();
-    expect(under ?? Infinity).toBeLessThan(5000);
-    // Held at the new ceiling, not switched off: the governor's hold asked the ceiling's work to try
-    // again soon, so it did not give up and fall back to OFF.
-    expect(sim.unit('B')?.gear.levelAt(clock.now())).toBe(120);
+    const level = () => sim.unit('B')?.gear.levelAt(clock.now()) ?? -1;
+    while (level() > 120 && clock.now() < start + 5000) await clock.advance(10);
+    // It asked again as soon as the rebuild let go, and held the light at the new ceiling. It did
+    // not give up and switch it off.
+    expect(clock.now() - start).toBeLessThan(1000);
+    expect(level()).toBe(120);
+    expect(await drive(rebuild)).toEqual({ ok: true });
+    // The two drivers that went cannot take the new MAX LEVEL, and it says so.
+    const r = await drive(lowered);
+    expect(r.ok ? '' : r.reason).toContain('MAX LEVEL did not take on A4, A5.');
+    expect(engine.snapshot().ceilingArc).toBe(120);
+    expect(level()).toBe(120);
     engine.dispose();
   });
 
@@ -628,15 +658,19 @@ describe('rebuilding the bench alongside other work (DALI second re-review)', ()
     await settle();
     await idle();
     await drive(engine.request({ kind: 'apply', address: 0, arc: 200 }, 'ui'));
-    await clock.advance(100);
     const first = engine.setBench(
       { A: { presentation: 'tc', settings: { minRaiseLifts: false } } },
       'ui',
     );
-    await clock.advance(50);
+    // Its OFF is still on the bus.
+    await clock.advance(10);
     const second = await drive(engine.setBench({ A: { presentation: 'tc', settings: {} } }, 'ui'));
     expect(second.ok ? '' : second.reason).toContain('being rebuilt');
     expect((await drive(first)).ok).toBe(true);
+    // Once the first is done, another can start.
+    expect(await drive(engine.setBench({ A: { presentation: 'tc', settings: {} } }, 'ui'))).toEqual(
+      { ok: true },
+    );
     engine.dispose();
   });
 
