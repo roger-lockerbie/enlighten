@@ -350,6 +350,21 @@ describe('panic', () => {
     await b.drive(p1);
     expect(b.sim.unit('A')?.gear.levelAt(b.clock.now())).toBe(0);
   });
+  it('a second panic while one runs latches again, and drops what was queued after a resume', async () => {
+    const { b, scheduler } = recordingBench();
+    await b.ready();
+    const p1 = scheduler.panic();
+    b.governor.resume('ui');
+    const queued = scheduler.submit(tx([{ id: 'DAPC', address: A, value: 150 }]));
+    await b.clock.advance(5);
+    const p2 = scheduler.panic();
+    expect(p2).toBe(p1);
+    await b.drive(p1);
+    await b.clock.advance(1000);
+    expect((await queued).kind).toBe('dropped');
+    expect(b.governor.isLatched).toBe(true);
+    expect(b.sim.unit('A')?.gear.levelAt(b.clock.now())).toBe(0);
+  });
   it('is not delayed by the flash limit', async () => {
     const { b, scheduler, log } = recordingBench();
     await b.ready();

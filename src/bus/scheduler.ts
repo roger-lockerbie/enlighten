@@ -343,7 +343,6 @@ export class Scheduler {
    * and broadcast OFF. The flash limit is not asked (SPEC S4.3, S3.8).
    */
   panic(): Promise<void> {
-    if (this.panicking !== undefined) return this.panicking;
     this.panics++;
     this.gate.latch();
     this.wake?.();
@@ -351,6 +350,8 @@ export class Scheduler {
     for (const q of [...this.interactive.splice(0), ...this.background.splice(0)]) {
       q.resolve({ kind: 'dropped', reason: 'Panic dropped this transaction.', results: [] });
     }
+    // A second panic while the first is being sent drops what was queued since, and OFF is on its way.
+    if (this.panicking !== undefined) return this.panicking;
     this.panicking = this.sendPanic().finally(() => {
       this.panicking = undefined;
       this.pump();

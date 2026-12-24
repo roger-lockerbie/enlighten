@@ -215,6 +215,8 @@ export function frameCount(cmds: readonly Command[]): number {
 }
 
 export class ConsoleExec {
+  /** What had been asked for when the line under way began, shared by the requests it makes. */
+  private line: { from?: number } = {};
   private readonly host: ConsoleHost;
   private readonly o: ExecOptions;
   /** True for the executor `explain` runs: it prints what would be sent and sends nothing. */
@@ -302,6 +304,7 @@ export class ConsoleExec {
 
   /** Run one command. False when it was refused, faulted or stopped, which ends a script. */
   async run(c: ConsoleCommand): Promise<boolean> {
+    this.line = {};
     switch (c.cmd) {
       case 'level':
         return this.each(c.to, (a, many) => this.level(a, c.arc, c.fadeMs, many));
@@ -449,7 +452,7 @@ export class ConsoleExec {
     const start = this.host.now();
     let said = false;
     let intent = first;
-    const turn: Turn = {};
+    const turn: Turn = { line: this.line };
     for (;;) {
       const r = await this.host.request(intent, this.o.source, turn);
       if (r.ok || r.retryAt === undefined || this.host.stopped()) return r;

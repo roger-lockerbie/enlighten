@@ -28,6 +28,8 @@ export interface Change extends Reach {
 /** The place in the order that a request keeps while it is tried again. */
 export interface Turn {
   place?: number;
+  /** For one of several requests that a typed line makes: what had been asked for when the line began. */
+  readonly line?: { from?: number };
 }
 
 /** Why a change that waits is given up. */
@@ -43,7 +45,13 @@ export function touches(lights: Lights, address: number): boolean {
   return lights === 'all' || lights.includes(address);
 }
 
-type Places = Map<number | 'all', number>;
+/** The places of the changes to each light, oldest first. */
+type Places = Map<number | 'all', number[]>;
+
+/** How many are kept for a light, so that one that is refused can be taken back. */
+const KEPT = 8;
+
+const lastOf = (places: readonly number[] | undefined): number => places?.at(-1) ?? 0;
 
 export class Asked {
   /** The place of the last thing asked for. */
@@ -62,11 +70,25 @@ export class Asked {
   /** Note a change. Gives its place. */
   note({ lights, sets, off }: Reach): number {
     const n = ++this.last;
+    const add = (m: Places, x: number | 'all'): void => {
+      m.set(x, [...(m.get(x) ?? []), n].slice(-KEPT));
+    };
     for (const x of lights === 'all' ? (['all'] as const) : lights) {
-      for (const part of sets) this.changed[part].set(x, n);
-      if (off) this.dark.set(x, n);
+      for (const part of sets) add(this.changed[part], x);
+      if (off) add(this.dark, x);
     }
     return n;
+  }
+
+  /** Take back a change that was refused. What it would have ended stands again. */
+  undo(place: number): void {
+    for (const m of [this.changed.level, this.changed.colour, this.dark])
+      for (const [x, places] of m)
+        if (places.includes(place))
+          m.set(
+            x,
+            places.filter((n) => n !== place),
+          );
   }
 
   /** Note a stop. What waits is not sent after it, but for a line of a script that goes on. */
@@ -82,7 +104,7 @@ export class Asked {
    */
   private one(c: Change, x: number | 'all'): Over | undefined {
     const after = (m: Places): boolean =>
-      (m.get(x) ?? 0) > c.place || (m.get('all') ?? 0) > c.place;
+      lastOf(m.get(x)) > c.place || lastOf(m.get('all')) > c.place;
     if (c.off) return undefined;
     if (c.sets.includes('level') && after(this.dark)) return 'off';
     return c.source !== 'script' && c.sets.some((part) => after(this.changed[part]))
@@ -104,7 +126,7 @@ export class Asked {
     const each = c.lights === 'all' ? (['all'] as const) : c.lights;
     const why = each.map((x) => this.one(c, x));
     const none = why.length > 0 && !why.includes(undefined);
-    const dark = [...this.dark.values()].some((n) => n > c.place);
+    const dark = [...this.dark.values()].some((n) => lastOf(n) > c.place);
     if (none && why.includes('off')) return 'off';
     if (c.lights === 'all' && dark && c.sets.includes('level')) return 'off';
     if ((c.source === 'script' ? this.halted : this.stopped) > c.place) return 'stopped';

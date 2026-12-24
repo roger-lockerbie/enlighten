@@ -485,6 +485,12 @@ type LiveValue = (
   readonly change: Change;
 };
 
+/** What a slot holds where the scene leaves the level as it is. */
+const NO_LEVEL = 255;
+
+/** A change as it was noted, with the values of controls that it ended. */
+type Noted = Change & { readonly ended: readonly (readonly [string, LiveValue | undefined])[] };
+
 /** The live controls that set each part of a light, by how their keys start. */
 const CONTROLS: Record<Part, readonly string[]> = { level: ['level'], colour: ['tc', 'rgbwaf'] };
 const LEVEL: readonly Part[] = ['level'];
@@ -501,7 +507,27 @@ const partsOf = (c: Command): readonly Part[] =>
         ? LEVEL
         : [];
 
+/** These go on from where the light is, so a slider's last value still counts. */
+const STEPS: ReadonlySet<string> = new Set([
+  'UP',
+  'DOWN',
+  'STEP_UP',
+  'STEP_DOWN',
+  'DT8_TC_STEP_COOLER',
+  'DT8_TC_STEP_WARMER',
+]);
+
 const isOff = (c: Command): boolean => c.id === 'OFF' || (c.id === 'DAPC' && c.value === 0);
+/** The commands of a request that has any. */
+const commandsOf = (i: Intent): readonly Command[] => {
+  if (i.kind === 'commands') return i.commands;
+  const c = i.kind === 'raw' ? decode({ a: i.a & 0xff, b: i.b & 0xff }) : undefined;
+  return c === undefined ? [] : [c];
+};
+const isStep = (i: Intent): boolean => {
+  const moves = commandsOf(i).filter((c) => partsOf(c).length > 0);
+  return moves.length > 0 && moves.every((c) => STEPS.has(c.id));
+};
 const levelOk = (arc: number): boolean => Number.isInteger(arc) && arc >= 0 && arc <= 254;
 const NOTHING: Reach = { lights: [], sets: [], off: false };
 const dropped = (reason: string) => ({ ok: false, kind: 'dropped', reason }) as const;
@@ -1355,7 +1381,9 @@ export class Engine {
       this.rebuilding = true;
       // A slider value still on its way would light the tape again after the OFF.
       this.giveUp(
-        this.coalescer.drop((key) => TAPE_B_ADDRESSES.some((n) => key.endsWith(`:${String(n)}`))),
+        this.coalescer
+          .drop((key) => TAPE_B_ADDRESSES.some((n) => key.endsWith(`:${String(n)}`)))
+          .map(([key]) => key),
         'stopped',
       );
       this.holdTapeB(hw, 'Tape B’s light type is changing.');
@@ -1503,7 +1531,10 @@ export class Engine {
     return now;
   }
 
-  /** Queue a change, to be sent unless its lights are switched off before it goes. */
+  /**
+   * Queue a change, to be sent unless its lights are switched off before it goes. A stop does not end
+   * what the bus has been given.
+   */
   private queue(conn: Conn, tx: Transaction, c: Change): Promise<TxResult> {
     return conn.scheduler.submit(tx, 'interactive', () => this.ended(c, ['off']));
   }
@@ -1566,7 +1597,7 @@ export class Engine {
       if (!wide(x)) return [x];
       const mine = this.lightsOf(conn, x.address);
       return left
-        .filter((n) => touches(mine, n))
+        .filter((n) => touches(mine, n) && this.surelyIn(n, x.address))
         .flatMap((n) => (n === TAPE_B ? own : [n]))
         .map((n) => ({ ...x, address: short(n) }));
     });
@@ -1956,6 +1987,20 @@ export class Engine {
   // Requests
 
   async request(intent: Intent, source: Source, turn: Turn = {}): Promise<RequestResult> {
+    const noted: { change?: Noted } = {};
+    const r = await this.ask(intent, source, turn, noted);
+    // The console asks again when it is told to wait, so its change still stands.
+    const again = !r.ok && r.retryAt !== undefined && (source === 'console' || source === 'script');
+    if (!r.ok && (r.kind ?? 'refused') === 'refused' && !again) this.takeBack(noted.change);
+    return r;
+  }
+
+  private async ask(
+    intent: Intent,
+    source: Source,
+    turn: Turn,
+    noted: { change?: Noted },
+  ): Promise<RequestResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false, reason: 'Hardware: disconnected.' };
     // Said here first, or a colour would be refused for what a driver in the other type lacks.
@@ -1968,7 +2013,14 @@ export class Engine {
       return { ok: false, reason: this.whyHeld(conn) };
     }
     const reach = this.reachOf(conn, intent) ?? NOTHING;
+    if (turn.line !== undefined && turn.place === undefined) {
+      // One light of a typed line that names several. An OFF since the line began came after it.
+      turn.line.from ??= this.asked.place;
+      const off = this.ended({ ...reach, source, place: turn.line.from }, ['off']);
+      if (off !== undefined) return dropped(off);
+    }
     const change = this.noteAsked(reach, source, intent, turn.place);
+    noted.change = change;
     if (turn.place !== undefined) {
       const over = this.over(change);
       if (over !== undefined) return dropped(over);
@@ -2068,8 +2120,8 @@ export class Engine {
           };
         if (f !== undefined && reach.off && intent.commands.every((c) => c.id === 'OFF'))
           return this.offAhead(conn, f, intent.commands, reach.lights, source, label);
-        if (f !== undefined)
-          return this.inTurnFor<RequestResult>(conn, change, dropped, async () => {
+        if (f !== undefined) {
+          const go = async (): Promise<RequestResult> => {
             const left = this.standing(conn, change, intent.commands, [f.address]);
             if (left?.length === 0) return dropped(OVER_TEXT.newer);
             const o = this.forOutputs(conn, f, left ?? intent.commands);
@@ -2086,7 +2138,12 @@ export class Engine {
               : this.sendFive(conn, { light: o.light, levels: o.levels }, () =>
                   this.queue(conn, tx, change),
                 );
-          });
+          };
+          // Only what reaches tape B waits its turn. For tape A alone it would go over a newer change.
+          return reach.sets.length > 0 && !touches(reach.lights, TAPE_B)
+            ? go()
+            : this.inTurnFor<RequestResult>(conn, change, dropped, go);
+        }
         let tx: Transaction;
         try {
           tx = txOf(intent.commands, source, label);
@@ -2214,6 +2271,18 @@ export class Engine {
       .map((d) => d.address);
   }
 
+  /**
+   * Whether a light is in a group for certain. One whose groups were not read may be, which matters for
+   * what a change can reach. Sent to by its own address, it would hear what the group's frame may not
+   * have been for.
+   */
+  private surelyIn(n: number, a: Address): boolean {
+    if (a.kind !== 'group' || (a.n === TAPE_B_GROUP && this.tapeB === '5C' && n === TAPE_B))
+      return true;
+    const groups = this.deviceViews().find((d) => d.address === n)?.groups;
+    return groups !== undefined && (groups & (1 << a.n)) !== 0;
+  }
+
   private lightAt(n: number): number {
     return this.tapeB === '5C' && TAPE_B_ADDRESSES.includes(n) ? TAPE_B : n;
   }
@@ -2232,9 +2301,9 @@ export class Engine {
       const sets = level && colour ? BOTH : level ? LEVEL : COLOUR;
       return { lights, sets, off: level && i.arc === 0 };
     }
-    const cmds = i.kind === 'raw' ? [decode({ a: i.a & 0xff, b: i.b & 0xff })] : i.commands;
+    const cmds = commandsOf(i);
     const moves = cmds.flatMap((c) =>
-      c?.address === undefined || !LIGHT_CHANGING.has(c.id) ? [] : [{ c, a: c.address }],
+      c.address === undefined || !LIGHT_CHANGING.has(c.id) ? [] : [{ c, a: c.address }],
     );
     if (moves.length === 0) return undefined;
     const lights = moves.map((m) => this.lightsOf(conn, m.a));
@@ -2242,7 +2311,7 @@ export class Engine {
       lights: lights.some((x) => x === 'all')
         ? 'all'
         : [...new Set(lights.flatMap((x) => (x === 'all' ? [] : x)))],
-      sets: [...new Set(cmds.flatMap((c) => (c === undefined ? [] : partsOf(c))))],
+      sets: [...new Set(cmds.flatMap(partsOf))],
       off: moves.every((m) => isOff(m.c)),
     };
   }
@@ -2251,23 +2320,51 @@ export class Engine {
    * Note that a change was asked for, so one that waits gives way to it. A control's value that waits to
    * set the same thing on its lights is dropped now, or it would go after this and undo it. A colour is
    * kept when its light is only switched off. `again` is the place of one that is being tried again.
+   * `keeps` says whether a light's level stays as it is, as with a scene that has none for it.
    */
-  private noteAsked(reach: Reach, source: Source, intent?: Intent, again?: number): Change {
+  private noteAsked(
+    reach: Reach,
+    source: Source,
+    intent?: Intent,
+    again?: number,
+    keeps: (light: number) => boolean = () => false,
+  ): Noted {
     const { lights, sets, off } = reach;
     if (again !== undefined || sets.length === 0)
-      return { ...reach, source, place: again ?? this.asked.place };
+      return { ...reach, source, place: again ?? this.asked.place, ended: [] };
     const own =
       intent === undefined || !('address' in intent)
         ? undefined
         : `${intent.kind}:${String(intent.address)}`;
     const place = this.asked.note(reach);
+    // A step works from where the light is, so it does not take the place of a slider's last value.
+    if (intent !== undefined && isStep(intent)) return { ...reach, source, place, ended: [] };
     const starts = sets.flatMap((part) => CONTROLS[part]);
-    const waits = this.coalescer.drop((key) => {
+    const ended = this.coalescer.drop((key) => {
       const [kind = '', n] = key.split(':');
-      return key !== own && starts.includes(kind) && touches(lights, this.lightAt(Number(n)));
+      const light = this.lightAt(Number(n));
+      if (key === own || !starts.includes(kind) || !touches(lights, light)) return false;
+      return kind !== 'level' || !keeps(light);
     });
-    this.giveUp(waits, off ? 'off' : 'newer');
-    return { ...reach, source, place };
+    this.giveUp(
+      ended.map(([key]) => key),
+      off ? 'off' : 'newer',
+    );
+    return { ...reach, source, place, ended };
+  }
+
+  /**
+   * A change that was refused did not happen. What waited and gave way to it stands again, unless
+   * something newer has come.
+   */
+  private takeBack(c: Noted | undefined): void {
+    if (c === undefined || c.sets.length === 0) return;
+    this.asked.undo(c.place);
+    for (const [key, v] of c.ended) {
+      if (v === undefined || this.coalescer.has(key) || this.over(v.change) !== undefined) continue;
+      this.givenUp.delete(key);
+      this.coalescer.set(key, v);
+    }
   }
 
   /**
@@ -3125,7 +3222,14 @@ export class Engine {
     if (plan.rows.length === 0) return no('Nothing here would change any light.');
     // A look that waits gives way to it, or the look would change what the plan was made from.
     const lights = [...new Set(plan.rows.map((r) => r.address))];
-    this.noteAsked({ lights, sets: BOTH, off: false }, source);
+    const change = this.noteAsked({ lights, sets: BOTH, off: false }, source);
+    const started = await this.start(conn, def, plan, source);
+    if (!started.ok) this.takeBack(change);
+    return started;
+  }
+
+  /** Check a plan that was made for a run, and start it. */
+  private async start(conn: Conn, def: RunDef, plan: Plan, source: Source): Promise<Outcome> {
     this.checking = true;
     let refused: string | undefined;
     try {
@@ -3428,8 +3532,15 @@ export class Engine {
   ): Promise<Outcome> {
     const at = this.active();
     const lights = at === undefined ? [] : this.lightsOf(at, target);
-    const change = this.noteAsked({ lights, sets: BOTH, off: false }, source);
-    return this.sceneJob(`Recall scene ${String(slot)}`, async (conn, _submit, job) => {
+    const views = this.deviceViews();
+    // A slot with no level leaves the light's level as it is.
+    const keeps = (n: number): boolean =>
+      views.find((d) => d.address === n)?.scenes?.[slot] === NO_LEVEL;
+    const reach = { lights, sets: BOTH, off: false };
+    const change = this.noteAsked(reach, source, undefined, undefined, keeps);
+    // Until the scene itself has gone to a light, a recall that fails changed nothing.
+    const recalled = { any: false };
+    const done = await this.sceneJob(`Recall scene ${String(slot)}`, async (conn, _submit, job) => {
       const f = this.fitting(conn);
       const to = (a: Address): Transaction[] =>
         f !== undefined && a.kind === 'short' && a.n === f.address
@@ -3446,11 +3557,15 @@ export class Engine {
           const over = this.over(change);
           if (over !== undefined) return { kind: 'dropped', reason: over };
           const left = this.left(change);
-          for (const n of left?.filter((x) => !went.has(x)) ?? [undefined]) {
+          const one = left?.filter((x) => !went.has(x) && this.surelyIn(x, target));
+          for (const n of one ?? [undefined]) {
+            // Asked again for each: one can be switched off while the one before it is sent.
+            if (n !== undefined && this.asked.left(change, [n]).length === 0) continue;
             const tx = to(n === undefined ? target : short(n))[step];
             if (tx === undefined) continue;
             label = tx.label ?? label;
             const r = await submit(tx);
+            if (r.kind !== 'refused' && step === steps - 1) recalled.any = true;
             if (r.kind !== 'done') return r;
             if (n !== undefined) went.add(n);
           }
@@ -3468,6 +3583,8 @@ export class Engine {
       );
       if (r.kind !== 'done') throw new StepError(`${label}: ${r.reason}`);
     });
+    if (!done.ok && !recalled.any) this.takeBack(change);
+    return done;
   }
 
   /** Do something for a driver, or for each of tape B's outputs when it is in 5C. */

@@ -9,8 +9,8 @@ import type { Command } from '../dali/codec.ts';
 import { frameText } from '../dali/codec.ts';
 
 import type { Look } from '../design/look.ts';
-import type { TapeBType } from '../sim/settings.ts';
-import { Simulator } from '../sim/simulator.ts';
+import type { ExtraUnit, TapeBType } from '../sim/settings.ts';
+import { extraUnit, Simulator } from '../sim/simulator.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
 import { FakeHardware } from '../../tests/harness/hardware.ts';
 import type { Source } from '../safety/types.ts';
@@ -43,14 +43,18 @@ const blue: Look = {
 };
 
 /** The bench on the simulator, or through a hasseb at its real pace. */
-async function bench(tapeB: TapeBType = '5C', hasseb = false) {
+async function bench(tapeB: TapeBType = '5C', hasseb = false, extras: readonly ExtraUnit[] = []) {
   let hw: FakeHardware | undefined;
   const b = simEngine({
     tapeB,
+    extras,
     ...(hasseb
       ? {
-          make: (clock) =>
-            (hw = new FakeHardware(Simulator.bench({ tapeB, at: 0 }), clock, HASSEB_MEAN)),
+          make: (clock) => {
+            const real = Simulator.bench({ tapeB, at: 0 });
+            for (const x of extras) real.add(extraUnit(x, 0));
+            return (hw = new FakeHardware(real, clock, HASSEB_MEAN));
+          },
         }
       : {}),
   });
@@ -64,6 +68,8 @@ async function bench(tapeB: TapeBType = '5C', hasseb = false) {
   const sim = hw?.sim ?? b.sim;
   const log = () => hw?.inner.log ?? b.log;
   const lit = (unit: 'A' | 'B') => sim.unitsOf(unit).map((u) => Math.round(u.gear.finalLevel()));
+  const at = (address: number) =>
+    Math.round(sim.all.find((u) => u.gear.shortAddress === address)?.gear.finalLevel() ?? NaN);
   const ask = (i: Intent, source: Source = 'ui') => b.drive(b.engine.request(i, source));
   /** Ask for something and go on. Says how it ended, and when. */
   const start = <T>(p: Promise<T>) => {
@@ -80,7 +86,15 @@ async function bench(tapeB: TapeBType = '5C', hasseb = false) {
   /** How long until a frame was on the bus, from now on. */
   const frameAt = (text: string, from: number) =>
     (log().find((l) => l.at >= from && frameText(l.frame.frame) === text)?.at ?? NaN) - from;
-  return { ...b, lit, ask, start, say, frameAt };
+  /** Move a slider, sixty times a second. */
+  const slide = async (address: number, from: number, to: number) => {
+    for (let i = 10; i >= 0; i--) {
+      const arc = Math.round(to + ((from - to) * i) / 10);
+      start(b.engine.request({ kind: 'level', address, arc, live: true }, 'ui'));
+      await b.clock.advance(16);
+    }
+  };
+  return { ...b, hw, lit, at, ask, start, say, frameAt, slide };
 }
 type Bench = Awaited<ReturnType<typeof bench>>;
 
@@ -833,4 +847,212 @@ it('a look for tape A waits for the flash limit too while tape B is in 5C', asyn
     if (l.r?.ok !== true) expect(l.r).toMatchObject({ reason: 'A newer change took its place.' });
   expect(all.slice(-2).map((l) => l.r?.ok)).toEqual([true, true]);
   b.engine.dispose();
+});
+
+const max = (n: number): Intent => ({
+  kind: 'commands',
+  light: true,
+  commands: [{ id: 'RECALL_MAX_LEVEL', address: short(n) }],
+});
+
+describe('a change that did not happen', () => {
+  const yellow: Intent = { kind: 'apply', address: 1, arc: 180, channels: [254, 254, 0, 0, 0, 0] };
+
+  it('refused, leaves the slider where it was let go, and dark when that was off', async () => {
+    for (const hasseb of [false, true])
+      for (const to of [0, 60])
+        for (const gap of [0, 60, 600]) {
+          const b = await bench('C5', hasseb);
+          await b.ask(yellow);
+          await b.clock.advance(3000);
+          // A look for tape A is on the bus, and the slider's last value waits behind it.
+          b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+          await b.slide(1, 165, to);
+          await b.clock.advance(gap);
+          // At full, both colours together go over the ceiling.
+          const button = b.start(b.engine.request(max(1), 'ui'));
+          await b.clock.advance(6000);
+          const name = `${String(hasseb)} ${String(to)} ${String(gap)}`;
+          expect(button.r, name).toMatchObject({ ok: false, kind: 'refused' });
+          expect(b.lit('B'), name).toEqual([to]);
+          expect(
+            b.engine.snapshot().feedback.find((f) => f.key === 'level:1'),
+            name,
+          ).toMatchObject({ state: 'sent', text: `Sent level ${String(to)}.` });
+          b.engine.dispose();
+        }
+  });
+
+  it('refused, does not put the value back over an OFF that came meanwhile', async () => {
+    const b = await bench('C5', true);
+    await b.ask(yellow);
+    await b.clock.advance(3000);
+    b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+    await b.slide(1, 165, 60);
+    const button = b.start(b.engine.request(max(1), 'ui'));
+    b.start(b.engine.request(off(short(1), true), 'ui'));
+    await b.clock.advance(6000);
+    expect(button.r?.ok).toBe(false);
+    expect(b.lit('B')).toEqual([0]);
+    b.engine.dispose();
+  });
+
+  it('refused as a run, leaves a look that waits to show', async () => {
+    const b = await bench();
+    const { look } = await greenWaits(b);
+    // On and off as fast as the bus goes is more than three flashes a second, and is refused at the start.
+    const steps = Array.from({ length: 10 }, (_, i) => ({
+      target: short(1),
+      arc: i % 2 === 0 ? 200 : 0,
+      colour: { kind: 'none' as const },
+      durationMs: 0,
+    }));
+    const strobe: RunDef = { kind: 'sequence', sequence: { name: 'Too fast', steps } };
+    const run = b.start(b.engine.runDesign(strobe, 'ui'));
+    // The check is on a copy with a clock of its own, so hardly any time goes by here.
+    for (let i = 0; i < 5000 && !run.done; i++) await b.clock.advance(0);
+    expect(run.r?.ok).toBe(false);
+    expect(look.done).toBe(false);
+    await b.clock.advance(4000);
+    expect(look.r).toMatchObject({ ok: true });
+    expect(b.lit('B')).toEqual(GREEN);
+    b.engine.dispose();
+  });
+});
+
+describe('a change that leaves the level as it is', () => {
+  it('a step lets the slider reach its last value, and goes on from there', async () => {
+    for (const type of ['C5', '5C'] as const)
+      for (const gap of [0, 40, 100]) {
+        const b = await bench(type, true);
+        for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 170, mirek: 160 });
+        await b.clock.advance(3000);
+        await b.slide(0, 170, 60);
+        await b.clock.advance(gap);
+        await b.ask({
+          kind: 'commands',
+          light: true,
+          commands: [{ id: 'STEP_UP', address: short(0) }],
+        });
+        await b.clock.advance(5000);
+        // The step can go first, on a bus with one frame in 160 ms. It was 171 before.
+        expect([60, 61], `${type} ${String(gap)}`).toContain(b.lit('A')[0]);
+        b.engine.dispose();
+      }
+  });
+
+  it('a scene with no level for a light lets its slider reach the last value', async () => {
+    for (const type of ['C5', '5C'] as const)
+      for (const hasseb of [false, true])
+        for (const gap of [0, 60]) {
+          const b = await bench(type, hasseb);
+          await b.drive(
+            b.engine.sceneWrite(0, 3, { name: 'A', arc: 100, colour: { kind: 'none' } }, 'ui'),
+          );
+          for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 170, mirek: 160 });
+          await b.clock.advance(3000);
+          await b.slide(1, 100, 0);
+          await b.clock.advance(gap);
+          const scene = b.start(b.engine.sceneRecall(broadcast, 3, undefined, 'ui'));
+          await b.clock.advance(6000);
+          const name = `${type} ${String(hasseb)} ${String(gap)}`;
+          expect(scene.r, name).toEqual({ ok: true });
+          expect(b.lit('A'), name).toEqual([100]);
+          expect(b.lit('B').map(Boolean), name).not.toContain(true);
+          b.engine.dispose();
+        }
+  });
+});
+
+it('a button for tape A does not wait for looks on tape B in 5C', async () => {
+  for (const hasseb of [false, true]) {
+    const b = await bench('5C', hasseb);
+    for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 180, mirek: 160 });
+    await b.clock.advance(3000);
+    for (let i = 0; i < 3; i++) b.start(b.engine.request(slow(i), 'ui'));
+    await b.clock.advance(50);
+    const button = b.start(b.engine.request(max(0), 'ui'));
+    await b.clock.advance(150);
+    b.start(b.engine.request({ kind: 'level', address: 0, arc: 60 }, 'ui'));
+    await b.clock.advance(12_000);
+    // It went before the slider, as it was asked for, and behind one look and not three.
+    expect(b.lit('A'), String(hasseb)).toEqual([60]);
+    expect(button.ms, String(hasseb)).toBeLessThan(hasseb ? 1800 : 300);
+    b.engine.dispose();
+  }
+});
+
+it('a scene sent light by light leaves out one switched off while it goes on', async () => {
+  const more: ExtraUnit[] = [{ address: 7, lightType: 'C5' }];
+  for (const type of ['C5', '5C'] as const)
+    for (const gap of [300, 700, 900, 1100, 1400]) {
+      const b = await bench(type, true, more);
+      for (const a of [0, 1, 7]) {
+        await b.drive(
+          b.engine.sceneWrite(a, 3, { name: 'x', arc: 170, colour: { kind: 'none' } }, 'ui'),
+        );
+        await b.ask({ kind: 'apply', address: a, arc: 90 });
+      }
+      await b.clock.advance(3000);
+      b.start(b.engine.sceneRecall(broadcast, 3, FADE, 'ui'));
+      // A newer look for tape A means the scene goes to the other two one at a time.
+      b.start(b.engine.request({ kind: 'apply', address: 0, arc: 60 }, 'ui'));
+      await b.clock.advance(gap);
+      b.start(b.engine.request(off(short(7), true), 'ui'));
+      await b.clock.advance(9000);
+      expect([b.at(0), b.at(7)], `${type} ${String(gap)}`).toEqual([60, 0]);
+      b.engine.dispose();
+    }
+});
+
+it('a group scene sent light by light leaves out one whose groups were not read', async () => {
+  for (const lost of [false, true]) {
+    const b = await bench('C5', true);
+    const hw = b.hw;
+    if (hw === undefined) throw new Error('no hardware');
+    await b.ask({
+      kind: 'commands',
+      commands: [{ id: 'ADD_TO_GROUP', address: short(0), value: 2 }],
+    });
+    for (const a of [0, 1])
+      await b.drive(
+        b.engine.sceneWrite(a, 3, { name: 'x', arc: 170, colour: { kind: 'none' } }, 'ui'),
+      );
+    // Tape B's answers about its groups are lost, and it is not in the group.
+    hw.loses = (f) => lost && f.frame.a === 3 && (f.frame.b === 0xc0 || f.frame.b === 0xc1);
+    await b.drive(b.engine.rescan('ui'));
+    await b.settle();
+    const groups = b.engine.snapshot().devices.find((d) => d.address === 1)?.groups;
+    expect(groups).toBe(lost ? undefined : 0);
+    for (const a of [0, 1]) await b.ask(off(short(a), true));
+    await b.clock.advance(3000);
+    b.start(b.engine.sceneRecall(group(2), 3, FADE, 'ui'));
+    await b.clock.advance(5);
+    b.start(b.engine.request({ kind: 'apply', address: 0, arc: 60 }, 'ui'));
+    await b.clock.advance(7000);
+    expect([b.at(0), b.at(1)], String(lost)).toEqual([60, 0]);
+    b.engine.dispose();
+  }
+});
+
+it('a typed line for several lights ends when they are switched off part way', async () => {
+  for (const type of ['C5', '5C'] as const)
+    for (const hasseb of [false, true])
+      for (const gap of [0, 20, 100, 200])
+        for (const [to, want] of [
+          [broadcast, 0],
+          [short(1), 60],
+        ] as const) {
+          const b = await bench(type, hasseb);
+          for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 90 });
+          await b.clock.advance(3000);
+          b.start(b.say('level 0,1 60'));
+          await b.clock.advance(gap);
+          b.start(b.engine.request(off(to, true), 'ui'));
+          await b.clock.advance(6000);
+          const name = `${type} ${String(hasseb)} ${String(gap)}`;
+          expect(b.lit('A'), name).toEqual([want]);
+          expect(b.lit('B').map(Boolean), name).not.toContain(true);
+          b.engine.dispose();
+        }
 });

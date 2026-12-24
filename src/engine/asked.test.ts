@@ -101,6 +101,24 @@ describe('what was asked for since', () => {
     expect(a.left(dark, [0, 1])).toEqual([0, 1]);
   });
 
+  it('stands again when what came after it was refused', () => {
+    const a = new Asked();
+    const mine = ask(a, [0, 1]);
+    const newer = ask(a, [0, 1]);
+    const dark = off(a, [1]);
+    expect(a.since(mine)).toBe('off');
+    a.undo(dark.place);
+    expect(a.since(mine)).toBe('newer');
+    a.undo(newer.place);
+    expect(a.since(mine)).toBeUndefined();
+    expect(a.left(mine, [0, 1])).toEqual([0, 1]);
+    // One that was taken back does not hide one that was not.
+    const [all, next] = [ask(a, 'all'), ask(a, 'all')];
+    a.undo(all.place);
+    expect(a.since(mine)).toBe('newer');
+    expect(a.since(next)).toBeUndefined();
+  });
+
   it('gives everything up at a stop', () => {
     const a = new Asked();
     const [mine, none] = [ask(a, [1]), ask(a, [])];

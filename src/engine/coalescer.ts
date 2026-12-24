@@ -48,20 +48,28 @@ export class Coalescer<T> {
     return n;
   }
 
-  /** Drop what waits for some keys, and give them. A value that is on its way is not tried again. */
-  drop(which: (key: string) => boolean): string[] {
-    const keys = [...this.slots.keys()].filter(which);
-    for (const k of keys) {
-      this.slots.get(k)?.wake?.();
+  /** True when a key has a value that waits or is on its way. */
+  has(key: string): boolean {
+    return this.slots.has(key);
+  }
+
+  /**
+   * Drop what waits for some keys, and give each with its value, if it had one that has not gone. A value
+   * that is on its way is not tried again.
+   */
+  drop(which: (key: string) => boolean): [key: string, value: T | undefined][] {
+    const dropped = [...this.slots].filter(([k]) => which(k));
+    for (const [k, slot] of dropped) {
+      slot.wake?.();
       this.slots.delete(k);
     }
-    return keys;
+    return dropped.map(([k, slot]) => [k, slot.newest]);
   }
 
   /** Drop everything, as when runners stop, a target changes, or at panic, and give the keys. */
   cancel(): string[] {
     this.generation++;
-    return this.drop(() => true);
+    return this.drop(() => true).map(([k]) => k);
   }
 
   private async flush(key: string, slot: Slot<T>): Promise<void> {

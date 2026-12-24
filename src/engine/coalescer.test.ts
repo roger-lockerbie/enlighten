@@ -113,7 +113,9 @@ describe('Coalescer.drop', () => {
     const { clock, c, sent } = setup();
     for (const v of [1, 2]) c.set('a', v);
     for (const v of [5, 6]) c.set('b', v);
-    expect(c.drop((k) => k !== 'b')).toEqual(['a']);
+    expect(c.drop((k) => k !== 'b')).toEqual([['a', 2]]);
+    expect(c.has('a')).toBe(false);
+    expect(c.has('b')).toBe(true);
     await clock.advance(200);
     expect(sent.map((s) => [s[0], s[1]])).toEqual([
       ['a', 1],
