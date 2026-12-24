@@ -25,6 +25,11 @@ async function bench(o: { five?: boolean; target?: 'simulator' | 'hardware' } = 
 const levels = (b: Bench) => b.sim.unitsOf('B').map((u) => Math.round(u.gear.finalLevel()));
 const sum = (b: Bench) => levels(b).reduce((s, v) => s + arcToFraction(v), 0);
 
+const one = (n: number, value: number): Command => ({ id: 'DAPC', address: short(n), value });
+/** One white for the other, with the one that comes on first, as the app sends it. */
+const warm = [one(4, 200), one(5, 0)];
+const cool = [one(5, 200), one(4, 0)];
+
 describe('the ceiling over five outputs', () => {
   it('holds what they add up to, and keeps the mix', async () => {
     const b = await bench();
@@ -116,15 +121,58 @@ describe('the ceiling over five outputs', () => {
 });
 
 describe('the flash limit over five outputs', () => {
-  /** One output off as another comes on, as fast as the bus goes, at the same brightness. */
-  it('counts a colour change as one change, however many frames it takes', async () => {
+  /** One white on and the other off, as fast as the bus goes: twice as bright for a moment. */
+  it('counts the bright moment inside a change of white, and allows three a second', async () => {
     const b = await bench();
-    // Four changes of white in well under a second: warm to cool and back is no flash at all.
-    for (let i = 0; i < 4; i++) {
-      const to = i % 2 === 0 ? [0, 0, 0, 200, 0] : [0, 0, 0, 0, 200];
-      expect((await b.send(dapc(to))).kind).toBe('done');
+    await b.send(cool);
+    await b.clock.advance(2000);
+    for (const swap of [warm, cool, warm]) expect((await b.send(swap)).kind).toBe('done');
+    const r = await b.send(cool);
+    expect(r).toMatchObject({
+      kind: 'refused',
+      reason: 'Flash limit: more than three flashes a second (room).',
+    });
+    expect(levels(b)).toEqual([0, 0, 0, 200, 0]);
+    // It passes as soon as the first of the three has left the second before it.
+    const at = r.kind === 'refused' ? (r.retryAt ?? NaN) : NaN;
+    expect(at - b.clock.now()).toBeGreaterThan(700);
+    expect(at - b.clock.now()).toBeLessThan(1000);
+    await b.clock.advanceTo(at);
+    expect((await b.send(cool)).kind).toBe('done');
+  });
+
+  it('never holds a change of white that comes a third of a second after the one before', async () => {
+    const b = await bench();
+    for (let i = 0; i < 30; i++) {
+      const from = b.clock.now();
+      expect((await b.send(i % 2 === 0 ? warm : cool)).kind).toBe('done');
+      await b.clock.advanceTo(from + 334);
     }
-    expect(levels(b)).toEqual([0, 0, 0, 0, 200]);
+  });
+
+  it('counts outputs that all go the same way as one change, however many frames it takes', async () => {
+    const b = await bench();
+    // Six in well under a second, five frames each: three flashes and no more.
+    for (let i = 0; i < 6; i++)
+      expect((await b.send(dapc(i % 2 === 0 ? [90, 80, 70, 60, 50] : [0, 0, 0, 0, 0]))).kind).toBe(
+        'done',
+      );
+    expect((await b.send(dapc([90, 80, 70, 60, 50]))).kind).toBe('refused');
+  });
+
+  it('takes a white that fades to the other as one change, as the two cross', async () => {
+    const b = await bench();
+    await b.send(warm);
+    // 200 ms, as a slider's DAPC sequence gives.
+    const smooth = (cmds: Command[]): Command[] => [
+      ...[4, 5].map((n): Command => ({ id: 'ENABLE_DAPC_SEQUENCE', address: short(n) })),
+      ...cmds,
+    ];
+    for (let i = 0; i < 24; i++) {
+      const w = i % 12 < 6 ? 200 - 4 * (i % 6) : 180 + 4 * (i % 6);
+      const cmds = [one(5, 380 - w), one(4, w)];
+      expect((await b.send(smooth(cmds))).kind).toBe('done');
+    }
   });
 
   it('refuses the fourth flash of the light, by whichever outputs make it', async () => {
@@ -152,12 +200,26 @@ describe('the flash limit with one output not read', () => {
     expect((await b.send([{ id: 'DAPC', address: short(5), value: 0 }])).kind).toBe('fault');
     // The other four and the one that is not known take turns. Each change is a turn of one light.
     const kinds: string[] = [];
-    for (let i = 0; i < 8; i++)
-      kinds.push(
-        (await b.send(i % 2 === 0 ? dapc([0, 200, 0, 0, 0]) : dapc([0, 0, 0, 0, 90]))).kind,
-      );
+    // The one that comes on goes first, so the light only goes one way.
+    const other = dapc([0, 200, 0, 0, 0]);
+    const itself = dapc([0, 0, 0, 0, 90]).reverse();
+    for (let i = 0; i < 8; i++) kinds.push((await b.send(i % 2 === 0 ? other : itself)).kind);
     expect(kinds.slice(0, 5)).toEqual(Array.from({ length: 5 }, () => 'done'));
     expect(kinds.slice(0, 7)).toContain('refused');
+  });
+
+  it('still counts the bright moment as the other outputs swap', async () => {
+    const b = await bench({ target: 'hardware' });
+    await b.send(cool);
+    await b.clock.advance(2000);
+    b.sink.fault = () => ({ reached: true });
+    expect((await b.send([one(3, 0)])).kind).toBe('fault');
+    b.sink.fault = undefined;
+    await b.clock.advance(2000);
+    const kinds: string[] = [];
+    for (let i = 0; i < 4; i++) kinds.push((await b.send(i % 2 === 0 ? warm : cool)).kind);
+    // Two turns each, as with every output known.
+    expect(kinds).toEqual(['done', 'done', 'done', 'refused']);
   });
 });
 

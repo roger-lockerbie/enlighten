@@ -84,20 +84,27 @@ function lightOf(units: readonly SimUnit[], at: number, heading: boolean): Light
   return { lum, red: red > 0 && red >= RED * all ? red : 0 };
 }
 
-/** A value of one light, by the change that made it. */
+/** What one transaction did, as far as the rule for switching off goes. */
+interface Sent {
+  /** False once it has done anything but switch off. */
+  off: boolean;
+}
+
+/** A value of one light, by the step that made it. */
 interface Point {
   readonly t: number;
   readonly v: Light;
-  /** Made by commands that only switch off. */
-  readonly off: boolean;
+  readonly by: Sent;
 }
 
-/** What one change is doing to one light, or to the room. */
+/** What one step is doing to one light, or to the room. */
 interface Open {
   readonly t: number;
   /** When the last frame of it arrived. */
   last: number;
-  off: boolean;
+  /** The units of this light it goes to. A command to others is the next step. */
+  readonly units: string;
+  readonly by: Sent;
 }
 
 export interface RateProblem {
@@ -110,21 +117,23 @@ export interface RateProblem {
 const ROOM = 'room';
 
 /**
- * Follows the frames on the simulated bus and notes what each change does to each light. A change is
- * one transaction, or the part of one from where it sets an output a second time.
+ * Follows the frames on the simulated bus and notes what each step does to each light. A step is the
+ * commands of one transaction that go to the same units one after another, up to where it sets an
+ * output a second time. One driver's colour and its level are one step. Two outputs of tape B in 5C
+ * are two, and so are two tapes to the room: the light between them can be seen.
  */
 export class TraceRecorder {
   private readonly sim: Simulator;
   private readonly log: readonly SimLog[];
   private next: number;
   private prev: Frame | undefined;
-  /** The transaction of the change under way, what it has set, and when it began. */
+  /** The transaction under way, what it did, and what its present part has set. */
   private from: { by: object; tx: number | undefined } | undefined;
-  private began = 0;
+  private sent: Sent = { off: true };
   private readonly set = new Set<string>();
   /** Units with a colour loaded that no level or ACTIVATE has brought in yet. */
   private readonly loaded = new Set<string>();
-  /** The lights the change under way has reached. */
+  /** The lights the present part of the transaction has reached. */
   private readonly reached = new Set<string>();
   private readonly open = new Map<string, Open>();
   private readonly points = new Map<string, Point[]>();
@@ -177,26 +186,31 @@ export class TraceRecorder {
       ...parts.map((p) => `${p} ${u.id}`),
       ...(this.loaded.delete(u.id) ? [`colour ${u.id}`] : []),
     ]);
+    if (!same) this.sent = { off: true };
     if (!same || keys.some((k) => this.set.has(k))) {
       this.set.clear();
       this.reached.clear();
       this.from = from;
-      this.began = at;
     }
     for (const k of keys) this.set.add(k);
-    const off = cmd.id === 'OFF' || (cmd.id === 'DAPC' && cmd.value === 0);
+    this.sent.off &&= cmd.id === 'OFF' || (cmd.id === 'DAPC' && cmd.value === 0);
     for (const scope of new Set([...units.map(driverOf), ROOM])) {
       const o = this.open.get(scope);
-      if (o !== undefined && this.reached.has(scope)) {
+      const to = units
+        .filter((u) => scope === ROOM || driverOf(u) === scope)
+        .map((u) => u.id)
+        .join();
+      if (o !== undefined && this.reached.has(scope) && o.units === to) {
         o.last = at;
-        o.off &&= off;
         continue;
       }
       this.reached.add(scope);
       if (!this.points.has(scope))
-        this.points.set(scope, [{ t: at, v: this.light(scope, at - 0.001, false), off: true }]);
+        this.points.set(scope, [
+          { t: at, v: this.light(scope, at - 0.001, false), by: { off: true } },
+        ]);
       this.close(scope, at - 0.001);
-      this.open.set(scope, { t: this.began, last: at, off });
+      this.open.set(scope, { t: at, last: at, units: to, by: this.sent });
     }
   }
 
@@ -205,7 +219,7 @@ export class TraceRecorder {
     return lightOf(units, at, heading);
   }
 
-  /** What a change did to a light, once the next change to it starts or the test ends. */
+  /** What a step did to a light, once the next step on it starts or the test ends. */
   private close(scope: string, end: number): void {
     const o = this.open.get(scope);
     const points = this.points.get(scope);
@@ -217,16 +231,17 @@ export class TraceRecorder {
     // A fade cut short got part of the way. A colour fade may dip on its way, as one change.
     const part = (a: number, b: number, v: number) =>
       Math.min(Math.max(v, Math.min(a, b)), Math.max(a, b));
-    // In the room, what the change did at once counts too: another light may be fading.
-    if (scope === ROOM) points.push({ t: o.t, v: now, off: o.off });
+    // With several outputs, what the step did at once counts too: another of them may be fading.
+    if (scope === ROOM || this.sim.all.filter((u) => driverOf(u) === scope).length > 1)
+      points.push({ t: o.t, v: now, by: o.by });
     points.push({
       t: o.t,
       v: { lum: part(now.lum, to.lum, was.lum), red: part(now.red, to.red, was.red) },
-      off: o.off,
+      by: o.by,
     });
   }
 
-  /** Every light's values, with the last change to each taken to its end. */
+  /** Every light's values, with the last step on each taken to its end. */
   values(): ReadonlyMap<string, readonly Point[]> {
     for (; this.next < this.log.length; this.next++) {
       const l = this.log[this.next];
@@ -267,8 +282,8 @@ export function flashesOver(turns: readonly number[]): { t: number; turns: numbe
 }
 
 /**
- * Every place a light or the room made more than three full flashes in a second, but where the change
- * that did it only switched lights off. OFF is never refused (ADR 0028). It can add to a flash already
+ * Every place a light or the room made more than three full flashes in a second, but where the
+ * transaction that did it only switched lights off. OFF is never refused (ADR 0028). It can add to a flash already
  * under way, in the room most of all, where another light may be fading up. It cannot go on: a light
  * has to come on again first, and that is refused.
  */
@@ -277,7 +292,7 @@ export function rateProblems(rec: TraceRecorder): RateProblem[] {
   for (const [scope, list] of rec.values())
     for (const what of ['brightness', 'red'] as const) {
       const turns = turnsOf(list.map((p) => ({ t: p.t, v: what === 'red' ? p.v.red : p.v.lum })));
-      const off = new Set(list.filter((p) => p.off).map((p) => p.t));
+      const off = new Set(list.filter((p) => p.by.off).map((p) => p.t));
       for (const x of flashesOver(turns)) if (!off.has(x.t)) out.push({ scope, what, ...x });
     }
   return out;

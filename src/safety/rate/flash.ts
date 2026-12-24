@@ -2,11 +2,15 @@
  * The flash limit (SPEC S3, ADR 0028): no more than three full flashes in any one second, for each
  * light and for the room. It is the only thing the flash limit counts.
  *
- * It counts changes, not samples. A change is what one transaction does to the light: the light just
- * before its first command, and the light it is heading for after its last. A second level or a second
- * colour for the same output in one transaction starts another change, so a transaction cannot hide a
- * flash in itself. A change that takes the light 10% or more the other way from the change before is a
- * turn, and two turns make a flash. The same is counted for strong red coming and going, on its own.
+ * It counts steps, not samples. A step is what the commands of one transaction do to the light when
+ * they go to the same gear, one after another: the light just before the first, and the light it is
+ * heading for after the last. One driver's colour and its level are one step. Tape B in 5C is five
+ * outputs, so a colour there is a step for each output it changes, and the light between them counts:
+ * from one white to the other it is twice as bright for a moment. Two tapes in one transaction are two
+ * steps to the room. A second level or a second colour for the same output starts another change, so a
+ * transaction cannot hide a flash in itself. A step that takes the light 10% or more the other way from
+ * the step before is a turn, and two turns make a flash. The same is counted for strong red coming and
+ * going, on its own.
  */
 import type { Command } from '../../dali/codec.ts';
 import { LUMINANCE_WEIGHT } from '../../sim/profile.ts';
@@ -103,11 +107,18 @@ function move(s: Turns, v: number, t: number): void {
   }
 }
 
-/** A change under way: what it did at once, and where it is heading. */
-interface Open {
+/** A step: when it was made, what it did at once, and where it is heading or where it ended. */
+interface Step {
   readonly t: number;
   readonly now: Glow;
   readonly to: Glow;
+}
+
+/** A change under way: the light before it, the steps that are over, and the one that is not. */
+interface Open {
+  readonly from: Glow;
+  readonly done: readonly Step[];
+  readonly step: Step;
   /** The change reached gear whose light is not known. */
   readonly unsure: boolean;
 }
@@ -115,16 +126,33 @@ interface Open {
 const between = (v: number, a: number, b: number): number =>
   Math.min(Math.max(v, Math.min(a, b)), Math.max(a, b));
 
+/**
+ * A step that the next one follows ended there: where it was heading, or part way when its fade was cut
+ * short. A colour's fade can pass through a darker mix on its way, which is still the one step, so the
+ * light is held between where the step began and where it was heading.
+ */
+const ended = (s: Step, light: Glow): Step => ({
+  ...s,
+  to: {
+    lum: between(light.lum, s.now.lum, s.to.lum),
+    red: between(light.red, s.now.red, s.to.red),
+    all: between(light.all, s.now.all, s.to.all),
+  },
+});
+
 /** One light's history, or the room's. */
 export class Track {
   private readonly lum: Turns;
   private readonly red: Turns;
   private open: Open | undefined;
-  /** In the room, what a change does at once counts too: another light may be fading the other way. */
-  private readonly room: boolean;
+  /**
+   * Made of several outputs, as the room is and tape B in 5C. What a step does at once counts too then:
+   * another output may be fading the other way.
+   */
+  private readonly several: boolean;
 
-  constructor(from: Glow, room = false, copy?: Track) {
-    this.room = copy?.room ?? room;
+  constructor(from: Glow, several = false, copy?: Track) {
+    this.several = copy?.several ?? several;
     this.lum = copy === undefined ? turnsFrom(from.lum) : copyTurns(copy.lum);
     this.red = copy === undefined ? turnsFrom(strongRed(from)) : copyTurns(copy.red);
     this.open = copy?.open;
@@ -134,61 +162,75 @@ export class Track {
     return new Track(DARK, false, this);
   }
 
-  /** The change made at `open.t` took the light to `end`. */
-  private settle(o: Open, end: Glow): void {
-    if (o.unsure) {
-      // What such gear shows is not known, so its change counts as a turn, whichever way it went.
-      for (const s of [this.lum, this.red]) s.at.push(o.t);
-      restart(this.lum, end.lum);
-      restart(this.red, strongRed(end));
-      return;
+  /** Take the light through the steps of a change that is over. */
+  private settle(o: Open, last: Step): void {
+    const steps = [...o.done, last];
+    for (const [s, of] of [
+      [this.lum, (g: Glow) => g.lum],
+      [this.red, strongRed],
+    ] as const) {
+      const go = (x: Turns): void => {
+        for (const { t, now, to } of steps) {
+          if (this.several) move(x, of(now), t);
+          move(x, of(to), t);
+        }
+      };
+      if (!o.unsure) {
+        go(s);
+        continue;
+      }
+      // What such gear shows is not known, so its change counts as a turn, whichever way it went, and
+      // as more where the steps of the gear beside it make more.
+      const own = turnsFrom(of(o.from));
+      go(own);
+      s.at.push(...(own.at.length > 1 ? own.at : [steps[0]?.t ?? last.t]));
+      restart(s, of(last.to));
     }
-    if (this.room) {
-      move(this.lum, o.now.lum, o.t);
-      move(this.red, strongRed(o.now), o.t);
-    }
-    move(this.lum, end.lum, o.t);
-    move(this.red, strongRed(end), o.t);
   }
 
-  /**
-   * A new change starts at `t`, with the light at `before`. The change before it ended there: where it
-   * was heading, or part way when this one cut its fade short. A colour's fade can pass through a
-   * darker mix on its way, which is still the one change, so the light is held between where that
-   * change began and where it was heading.
-   */
+  /** A new change starts at `t`, with the light at `before`. The change before it ended there. */
   begin(before: Glow, t: number): void {
     const o = this.open;
-    if (o !== undefined) {
-      const part: Glow = {
-        lum: between(before.lum, o.now.lum, o.to.lum),
-        red: between(before.red, o.now.red, o.to.red),
-        all: between(before.all, o.now.all, o.to.all),
-      };
-      this.settle(o, part);
-    }
+    if (o !== undefined) this.settle(o, ended(o.step, before));
     for (const s of [this.lum, this.red]) s.at = s.at.filter((x) => x > t - 2 * WINDOW_MS);
-    this.open = { t, now: before, to: before, unsure: false };
+    this.open = {
+      from: before,
+      done: [],
+      step: { t, now: before, to: before },
+      unsure: false,
+    };
+  }
+
+  /** The change goes on to other gear at `t`, with the light at `before`: its next step. */
+  next(before: Glow, t: number): void {
+    const o = this.open;
+    if (o === undefined) return;
+    this.open = {
+      ...o,
+      done: [...o.done, ended(o.step, before)],
+      step: { t, now: before, to: before },
+    };
   }
 
   /** Other gear makes up the light from here on, so it starts again from `v`. Call it after `begin`. */
   rebase(v: Glow): void {
     restart(this.lum, v.lum);
     restart(this.red, strongRed(v));
-    if (this.open !== undefined) this.open = { ...this.open, now: v, to: v };
+    const o = this.open;
+    if (o !== undefined) this.open = { ...o, from: v, step: { ...o.step, now: v, to: v } };
   }
 
-  /** What the change under way does, as its commands arrive. */
+  /** What the step under way does, as its commands arrive. */
   reach(now: Glow, to: Glow, unsure: boolean): void {
     const o = this.open;
     if (o === undefined) return;
-    this.open = { ...o, now, to, unsure: o.unsure || unsure };
+    this.open = { ...o, step: { ...o.step, now, to }, unsure: o.unsure || unsure };
   }
 
   /** The turns with the change under way at its end: brightness, then red. */
   turns(): { lum: readonly number[]; red: readonly number[] } {
     const c = this.copy();
-    if (c.open !== undefined) c.settle(c.open, c.open.to);
+    if (c.open !== undefined) c.settle(c.open, c.open.step);
     return { lum: c.lum.at, red: c.red.at };
   }
 }
@@ -216,16 +258,15 @@ const NONE: ReadonlySet<string> = new Set();
 /** The light just before a time, which is before a command delivered then has done anything. */
 const JUST_BEFORE_MS = 0.001;
 
-/** Counts the turns every light and the room make, change by change. */
+/** Counts the turns every light and the room make, step by step. */
 export class FlashCount {
   private readonly tracks = new Map<string, Track>();
   private readonly lightOf: (u: SimUnit) => string;
   /** The transaction the change under way belongs to, and the outputs it has set so far. */
   private tx: number | undefined;
   private readonly touched = new Set<string>();
-  /** The lights this change has reached, and when it began. */
-  private readonly begun = new Set<string>();
-  private changeAt = 0;
+  /** The lights this change has reached, and the gear of each that its last command went to. */
+  private readonly begun = new Map<string, string>();
   /** Gear that may have a colour loaded and not shown: its next level brings that in as well. */
   private readonly waiting = new Set<string>();
   /** The gear each light was last added up from, and whether its light was known. */
@@ -243,8 +284,7 @@ export class FlashCount {
     for (const [k, t] of this.tracks) c.tracks.set(k, t.copy());
     c.tx = this.tx;
     for (const k of this.touched) c.touched.add(k);
-    for (const k of this.begun) c.begun.add(k);
-    c.changeAt = this.changeAt;
+    for (const [k, v] of this.begun) c.begun.set(k, v);
     for (const k of this.waiting) c.waiting.add(k);
     for (const [k, v] of this.madeOf) c.madeOf.set(k, v);
     c.hidden = this.hidden;
@@ -276,7 +316,6 @@ export class FlashCount {
       this.touched.clear();
       this.tx = tx;
       this.begun.clear();
-      this.changeAt = at;
     }
     for (const k of keys) this.touched.add(k);
     // Every output of each light this reaches, and of the room.
@@ -299,21 +338,26 @@ export class FlashCount {
       const made = units.map((u) => `${u.id} ${String(!modelled && hidden.has(u.id))}`).join();
       const other = track !== undefined && this.madeOf.get(scope) !== made;
       this.madeOf.set(scope, made);
-      if (!this.begun.has(scope)) {
-        this.begun.add(scope);
-        const before = sum(at - JUST_BEFORE_MS);
+      const to = [
+        ...r.units.filter((u) => room || this.lightOf(u) === scope),
+        ...r.unsure.filter((x) => room || x.light === scope),
+      ]
+        .map((x) => x.id)
+        .join();
+      const last = this.begun.get(scope);
+      this.begun.set(scope, to);
+      const before = sum(at - JUST_BEFORE_MS);
+      if (last === undefined) {
         if (track === undefined) {
-          track = new Track(before, room);
+          track = new Track(before, room || units.length > 1);
           this.tracks.set(scope, track);
         }
-        track.begin(
-          other ? sumOf(partsOf(this.hidden), at - JUST_BEFORE_MS) : before,
-          this.changeAt,
-        );
+        track.begin(other ? sumOf(partsOf(this.hidden), at - JUST_BEFORE_MS) : before, at);
         if (other) track.rebase(before);
         track.reach(sum(at), sum(), isUnsure(scope));
         continue;
       }
+      if (last !== to) track?.next(before, at);
       // Gear that stopped being known part way through a change makes the whole of it unsure.
       track?.reach(sum(at), sum(), other || isUnsure(scope));
     }

@@ -23,9 +23,9 @@ const c = (id: string, address?: Address, value?: number): Command => ({
 });
 
 /** A track that goes from one level to the next, each a change of its own, 100 ms apart. */
-function through(levels: readonly number[], room = false): Track {
+function through(levels: readonly number[], several = false): Track {
   const [first = 0, ...rest] = levels;
-  const t = new Track(glow(first), room);
+  const t = new Track(glow(first), several);
   let now = first;
   rest.forEach((v, i) => {
     t.begin(glow(now), 100 * (i + 1));
@@ -84,7 +84,7 @@ describe('turns', () => {
     expect(t.turns().lum).toEqual([]);
   });
 
-  it('in the room, counts what a change did at once beside what fades on', () => {
+  it('in the room or a light of several outputs, counts what a change did at once beside what fades on', () => {
     // One light fades down for long. Another steps up, and the room is back where it was by the next.
     const t = new Track(glow(1), true);
     t.begin(glow(1), 0);
@@ -133,6 +133,78 @@ describe('turns', () => {
     // It was as bright before, but with gear that no longer counts.
     t.reach(glow(1, 1), glow(1, 1), false);
     expect(t.turns()).toEqual({ lum: [100], red: [100] });
+  });
+
+  it('counts the light between two steps of one change, each turn at its own step', () => {
+    const t = new Track(glow(1));
+    t.begin(glow(1), 100);
+    t.reach(glow(2), glow(2), false);
+    t.next(glow(2), 130);
+    t.reach(glow(1), glow(1), false);
+    expect(t.turns().lum).toEqual([100, 130]);
+    // All one way is one turn, dated at the step that passed 10%.
+    const up = new Track(glow(1));
+    up.begin(glow(1), 100);
+    up.reach(glow(1.05), glow(1.05), false);
+    up.next(glow(1.05), 130);
+    up.reach(glow(2), glow(2), false);
+    up.next(glow(2), 160);
+    up.reach(glow(3), glow(3), false);
+    expect(up.turns().lum).toEqual([130]);
+  });
+
+  it('takes a step whose fade the next one cuts short as the part that ran', () => {
+    const t = new Track(glow(1));
+    t.begin(glow(1), 100);
+    // One output starts to fade up. It has added 5% when the other starts to fade down.
+    t.reach(glow(1), glow(2), false);
+    t.next(glow(1.05), 130);
+    t.reach(glow(1.05), glow(1), false);
+    expect(t.turns().lum).toEqual([]);
+    // Half way up, it was seen.
+    const seen = new Track(glow(1));
+    seen.begin(glow(1), 100);
+    seen.reach(glow(1), glow(2), false);
+    seen.next(glow(1.5), 130);
+    seen.reach(glow(1.5), glow(1), false);
+    expect(seen.turns().lum).toEqual([100, 130]);
+  });
+
+  it('counts strong red between two steps', () => {
+    const t = new Track(glow(1));
+    t.begin(glow(1), 100);
+    t.reach(glow(0.2, 0.9), glow(0.2, 0.9), false);
+    t.next(glow(0.2, 0.9), 130);
+    t.reach(glow(1), glow(1), false);
+    expect(t.turns()).toEqual({ lum: [100, 130], red: [100, 130] });
+  });
+
+  it('counts a change to gear that is not known by its steps when they make more than one turn', () => {
+    const swap = (t: Track, at: number): void => {
+      t.begin(glow(1), at);
+      t.reach(glow(2), glow(2), true);
+      t.next(glow(2), at + 30);
+      t.reach(glow(1), glow(1), false);
+    };
+    const t = new Track(glow(1));
+    swap(t, 100);
+    expect(t.turns()).toEqual({ lum: [100, 130], red: [100] });
+    swap(t, 200);
+    expect(t.turns().lum).toEqual([100, 130, 200, 230]);
+    // Steps that all go one way are the one turn, at the first of them.
+    const up = new Track(DARK);
+    up.begin(DARK, 100);
+    up.reach(DARK, DARK, true);
+    up.next(DARK, 130);
+    up.reach(glow(1), glow(1), true);
+    expect(up.turns().lum).toEqual([100]);
+  });
+
+  it('has no step to go on to before the first change', () => {
+    const idle = new Track(glow(1));
+    idle.next(glow(1), 100);
+    idle.reach(glow(0), glow(0), false);
+    expect(idle.turns().lum).toEqual([]);
   });
 
   it('forgets turns that no limit can use, and nothing is under way before the first change', () => {
@@ -267,7 +339,7 @@ describe('what counts as one change', () => {
     expect(count([white, [...red, c('DAPC', b, 200)]]).get('B brightness')).toBe(1);
   });
 
-  it('in the room, a light that goes off while another fades up is a flash, and in one light it is not', () => {
+  it('a light that goes off while another fades up is a flash, in the room and in a light of both', () => {
     const a = short(0);
     const txs = [
       [c('DAPC', short(1), 200)],
@@ -277,7 +349,20 @@ describe('what counts as one change', () => {
     // Down at once, then up with the fade.
     expect(count(txs).get('room brightness')).toBe(3);
     const one = count(txs, Simulator.bench(), true, undefined, () => 'both');
-    expect(one.get('both brightness')).toBe(1);
+    expect(one.get('both brightness')).toBe(3);
+  });
+
+  it('in a light of five outputs, one that steps while another fades the other way is a flash', () => {
+    // A bright tape beside it hides this from the room.
+    const a = short(0);
+    const up = [c('DTR0', undefined, 9), c('SET_FADE_TIME', short(4)), c('DAPC', short(4), 254)];
+    const txs = [[c('DAPC', a, 254)], [c('DAPC', short(5), 170)], up, [c('DAPC', short(5), 120)]];
+    const got = count(txs, Simulator.bench({ tapeB: '5C' }), true, undefined, (u) =>
+      u.gear.shortAddress === 0 ? 'A' : 'B',
+    );
+    // On, then down at once and up again with the fade.
+    expect(got.get('B brightness')).toBe(3);
+    expect(got.get('room brightness')).toBe(1);
   });
 
   it('red is strong in the room only when it is nearly all the light there is', () => {
@@ -380,11 +465,43 @@ describe('what counts as one change', () => {
     expect(got.get('room brightness')).toBe(2);
   });
 
+  it('each output of one light is a step, and one driver’s colour and level are one', () => {
+    const five = () => Simulator.bench({ tapeB: '5C' });
+    const tape = (): string => 'tape';
+    const cool = [c('DAPC', short(5), 200), c('DAPC', short(4), 0)];
+    const lit = [c('DAPC', short(4), 200)];
+    const swap = count([lit, cool], five(), true, undefined, tape);
+    // It was going up already, so the first white's half of the swap is no turn. Its other half is.
+    expect(swap.get('tape brightness')).toBe(2);
+    expect(
+      count([lit, cool, lit, cool], five(), true, undefined, tape).get('tape brightness'),
+    ).toBe(4);
+    const b = short(1);
+    const dim = [...rgbwafCommands(b, [254, 0, 0, 0, 0, 255], true), c('DAPC', b, 254)];
+    const white = [...rgbwafCommands(b, [254, 254, 254, 0, 0, 255], true), c('DAPC', b, 200)];
+    // White to red is far darker, and the level takes it back to much the same: no turn.
+    expect(count([white, dim]).get('B brightness')).toBe(1);
+  });
+
+  it('another light between one driver’s colour and its level is a step of the room, not of the light', () => {
+    const [a, b] = [short(0), short(1)];
+    const white = [...rgbwafCommands(b, [254, 254, 254, 0, 0, 255], true), c('DAPC', b, 180)];
+    const mixed = [
+      ...rgbwafCommands(b, [254, 0, 0, 0, 0, 255], true),
+      c('DAPC', a, 1),
+      c('DAPC', b, 254),
+    ];
+    const got = count([white, mixed]);
+    // To red at once is darker, which the room shows. The light alone ends as bright as it was.
+    expect(got.get('room brightness')).toBe(3);
+    expect(got.get('B brightness')).toBeLessThan(3);
+  });
+
   it('commands that reach nothing, or change no light, are none', () => {
     expect(count([[c('DAPC', group(3), 200)], [c('QUERY_STATUS', short(0))]]).size).toBe(0);
   });
 
-  it('two lights that go opposite ways leave the room as it was', () => {
+  it('two lights that go opposite ways are seen between the two, in the room and not in either', () => {
     const got = count(
       [
         [c('DAPC', short(0), 200)],
@@ -393,7 +510,8 @@ describe('what counts as one change', () => {
       ],
       Simulator.bench({ b: da5l('C2') }),
     );
-    expect(got.get('room brightness')).toBe(1);
+    // On, then off and on again, then twice as bright and back.
+    expect(got.get('room brightness')).toBe(4);
     expect(got.get('A brightness')).toBe(3);
     expect(got.get('B brightness')).toBe(2);
   });

@@ -81,6 +81,47 @@ describe('the trace checker', () => {
     ).toBeGreaterThan(0);
   });
 
+  it('finds the bright moment as one output of a light comes on before another goes off', () => {
+    const warm = [level(short(4), 200), level(short(5), 0)];
+    const cool = [level(short(5), 200), level(short(4), 0)];
+    const swaps = Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? warm : cool));
+    const bench = () => Simulator.bench({ tapeB: '5C' });
+    // The first only comes on. Each one after it goes up and back, but the second was going up already.
+    expect(rateProblems(send(bench(), swaps.slice(0, 4)))).toEqual([]);
+    expect(rateProblems(send(bench(), swaps.slice(0, 5)))).toEqual([
+      { scope: 'B', what: 'brightness', t: 1401, turns: 8 },
+      { scope: 'room', what: 'brightness', t: 1401, turns: 8 },
+    ]);
+    // Three swaps a second are three flashes.
+    expect(rateProblems(send(bench(), swaps, 334))).toEqual([]);
+    // The other way round it is a dark moment, which is a flash as well.
+    const dips = swaps.map((s) => [...s].reverse());
+    expect(rateProblems(send(bench(), dips)).length).toBeGreaterThan(0);
+  });
+
+  it('finds the dark moment in the room as one tape goes off before another comes on', () => {
+    const swaps = Array.from({ length: 12 }, (_, i) => [
+      level(i % 2 === 0 ? B : A, 0),
+      level(i % 2 === 0 ? A : B, 200),
+    ]);
+    const found = rateProblems(send(Simulator.bench({ b: da5l('C2') }), swaps, 170));
+    expect(new Set(found.map((p) => p.scope))).toEqual(new Set(['room']));
+  });
+
+  it('excuses a turn made by switching off only when the whole transaction switches off', () => {
+    const up = [level(short(4), 200)];
+    const off = [level(short(4), 0)];
+    const bench = () => Simulator.bench({ tapeB: '5C' });
+    const seven = [up, off, up, off, up, off, up];
+    expect(rateProblems(send(bench(), [...seven, off]))).toEqual([]);
+    // With a dim output on in the same transaction, it is one the limit could have refused.
+    const found = rateProblems(send(bench(), [...seven, [level(short(5), 60), ...off]]));
+    expect(found.map((p) => [p.scope, p.turns])).toEqual([
+      ['B', 8],
+      ['room', 8],
+    ]);
+  });
+
   it('takes the part of a fade that ran when a change cuts it short', () => {
     const fade: Command[] = [
       { id: 'DTR0', value: 4 },

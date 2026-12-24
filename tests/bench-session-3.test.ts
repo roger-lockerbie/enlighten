@@ -90,7 +90,7 @@ describe.each(['C5', '5C'] as const)('bench session 3 with tape B in %s', (tapeB
 
   it('previews every look in the file', async () => {
     const b = await bench();
-    for (const look of (read(tapeB).workspace.looks ?? []).map((l) => good(parseLook(l))))
+    for (const look of (read(tapeB).workspace.looks ?? []).map((l) => good(parseLook(l)))) {
       expect(
         await b.drive(
           b.engine.request(
@@ -106,6 +106,9 @@ describe.each(['C5', '5C'] as const)('bench session 3 with tape B in %s', (tapeB
         ),
         look.name,
       ).toEqual({ ok: true, answers: [], ...(near(look, tapeB) ? { shown: NEAR } : {}) });
+      // As fast as a person can go from one to the next. In 5C, three colours a second is the limit.
+      await b.clock.advance(400);
+    }
     b.engine.dispose();
   });
 });

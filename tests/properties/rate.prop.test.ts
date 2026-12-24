@@ -74,6 +74,13 @@ const other: fc.Arbitrary<Command[]> = fc.oneof(
   // Several changes in one transaction.
   everyone.map((a) => [c('DAPC', a, 215), c('OFF', a), c('DAPC', a, 215)]),
   everyone.map((a) => [c('OFF', a), c('DAPC', a, 215)]),
+  // One tape for the other: the room is dark or twice as bright between the two.
+  fc.constantFrom<Command[]>(
+    [c('DAPC', A, 0), c('DAPC', B, 215)],
+    [c('DAPC', B, 0), c('DAPC', A, 215)],
+    [c('DAPC', A, 215), c('DAPC', B, 0)],
+    [c('DAPC', B, 215), c('DAPC', A, 0)],
+  ),
   fc.constant<Command[]>([...red, ...blue, ...red]),
   // A colour that comes in with a level, and another straight after it.
   fc.constant<Command[]>([
@@ -222,6 +229,71 @@ const fiveOther: fc.Arbitrary<Command[]> = fc.oneof(
     .integer({ min: 0, max: 3 })
     .map((v) => [c('DTR0', undefined, v), c('SET_FADE_TIME', group(15))]),
 );
+
+/**
+ * One light to another at much the same brightness, as the app sends it: only the outputs that change,
+ * with the ones that rise first. The other orders are there too, for a sender that is not the app.
+ */
+const swaps = fc
+  .array(
+    fc.record({
+      to: fc.array(fc.constantFrom(0, 0, 0, 120, 200, 215), { minLength: 5, maxLength: 5 }),
+      order: fc.constantFrom('rises', 'rises', 'falls', 'as they are'),
+    }),
+    { minLength: 8, maxLength: 24 },
+  )
+  .map((list) => {
+    let now = [0, 0, 0, 0, 0];
+    return list.flatMap(({ to, order }): Command[][] => {
+      const moves = to.map((v, i) => ({ v, i, by: v - (now[i] ?? 0) })).filter((m) => m.by !== 0);
+      now = to;
+      if (order !== 'as they are')
+        moves.sort((a, b) => (order === 'rises' ? b.by - a.by : a.by - b.by));
+      return moves.length === 0 ? [] : [moves.map((m) => c('DAPC', short(1 + m.i), m.v))];
+    });
+  });
+
+describe('P-rate: one colour for another in 5C', () => {
+  for (const [name, target, hasseb] of [
+    ['on the simulator', 'simulator', false],
+    ['on hardware', 'hardware', false],
+    ['through a transport like the hasseb', 'hardware', true],
+  ] as [string, Target, boolean][])
+    it(
+      `counts the light between two outputs, and never passes three flashes a second ${name}`,
+      async () => {
+        let refused = 0;
+        await fc.assert(
+          fc.asyncProperty(
+            swaps,
+            fc.integer({ min: 0, max: 60 }),
+            fc.constantFrom(0, 200),
+            fc.integer({ min: 1, max: 1_000_000 }),
+            async (stream, gap, other, seed) => {
+              const sim = Simulator.bench({ tapeB: '5C' });
+              const start = setUpFive(sim);
+              const b = makeBench({ sim, target, start, ...(hasseb ? { hasseb: seed } : {}) });
+              b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+              await b.ready();
+              // With the other tape on, the room can hide what the light itself does.
+              await b.run({ frames: framesForAll([c('DAPC', A, other)]), source: 'ui' });
+              const n = counted(b);
+              const { rec } = await play(
+                b,
+                stream.map((cmds): Step => ({ kind: 'tx', dt: gap, source: 'effect', cmds })),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (!hasseb && RUNS >= 25) expect(refused).toBeGreaterThan(RUNS);
+      },
+      timeout(RUNS),
+    );
+});
 
 describe('P-rate: tape B in 5C', () => {
   for (const [name, target] of [
@@ -493,6 +565,50 @@ describe('P-rate leaves slower light alone', () => {
             await b.clock.advance(1000);
             let last = b.clock.now();
             for (const [gap, cmds] of stream) {
+              await b.clock.advance(Math.max(0, last + gap - b.clock.now()));
+              last = b.clock.now();
+              const r = await b.run({ frames: framesForAll(cmds), source: 'effect' });
+              expect(r.kind, r.kind === 'refused' ? r.reason : '').toBe('done');
+            }
+          },
+        ),
+        { numRuns: RUNS },
+      );
+    },
+    timeout(RUNS),
+  );
+
+  it(
+    'never holds a colour in 5C that comes 0.4 s or more after the one before',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(
+            fc.tuple(
+              // Two turns a change, so a third of a second and what five frames can put between them.
+              fc.integer({ min: 400, max: 600 }),
+              fc.array(fc.integer({ min: 0, max: 215 }), { minLength: 5, maxLength: 5 }),
+            ),
+            { minLength: 8, maxLength: 30 },
+          ),
+          async (stream) => {
+            const sim = Simulator.bench({ tapeB: '5C' });
+            const b = makeBench({ sim, start: setUpFive(sim) });
+            b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+            await b.ready();
+            await b.clock.advance(1000);
+            let last = b.clock.now();
+            let now = [0, 0, 0, 0, 0];
+            for (const [gap, to] of stream) {
+              // As the app sends it: the outputs that rise first. The ceiling is kept out of it.
+              const lit = to.map((v) => Math.min(v, 150));
+              const cmds = lit
+                .map((v, i) => ({ v, i, by: v - (now[i] ?? 0) }))
+                .filter((m) => m.by !== 0)
+                .sort((x, y) => y.by - x.by)
+                .map((m) => c('DAPC', short(1 + m.i), m.v));
+              now = lit;
+              if (cmds.length === 0) continue;
               await b.clock.advance(Math.max(0, last + gap - b.clock.now()));
               last = b.clock.now();
               const r = await b.run({ frames: framesForAll(cmds), source: 'effect' });
