@@ -576,6 +576,84 @@ describe('P-rate: a lowest level raised during a fade to off', () => {
     );
 });
 
+/**
+ * One driver, its level or its colour on its way down from one change, and the other of the two stepped
+ * up by those that come after: each step is brighter at once, and the light goes on falling. Its lowest
+ * level can be raised too. With the other tape lit brighter, the room does not see it.
+ */
+describe('P-rate: a light steps up while an earlier fade takes it down', () => {
+  const STEPS = 14;
+  /** Greens, each at least a third brighter than the one before. */
+  const green = (i: number): number => Math.min(254, Math.round(4 * 1.34 ** i));
+  const mix = (g: number, activate = true): Command[] =>
+    rgbwafCommands(B, [0, g, 0, 255, 255, 255], activate);
+  const how = {
+    scenes: (i: number) => [c('GO_TO_SCENE', B, i)],
+    colours: (i: number) => [
+      c('DTR1', undefined, green(i)),
+      c('DT8_SET_TEMPORARY_RGB', B),
+      c('DT8_ACTIVATE', B),
+    ],
+    levels: (i: number) => [c('DAPC', B, 90 + 9 * i)],
+    limits: (i: number) => [c('DTR0', undefined, 80 + 9 * i), c('SET_MIN_LEVEL', B)],
+  };
+  for (const target of ['simulator', 'hardware'] as const)
+    it(
+      `never passes three flashes a second on ${target}`,
+      async () => {
+        let refused = 0;
+        await fc.assert(
+          fc.asyncProperty(
+            fc.constantFrom<keyof typeof how>('scenes', 'scenes', 'colours', 'levels', 'limits'),
+            fc.integer({ min: 0x05, max: 0x26 }),
+            fc.constantFrom(0, 200, 215, 254),
+            fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 200 })),
+            async (what, fade, other, gap) => {
+              const sim = Simulator.bench({});
+              const b = makeBench({ sim, target, start: 1000 });
+              await b.ready();
+              const send = (cmds: Command[]) => b.run({ frames: framesForAll(cmds), source: 'ui' });
+              await send(fadeCommands(B, { kind: 'extended', value: 0 }));
+              await send([c('DAPC', A, other)]);
+              // A scene of a colour alone leaves the level as it is.
+              for (let i = 0; what === 'scenes' && i <= STEPS; i++) {
+                await send(mix(green(i), false));
+                await send([c('DTR0', undefined, 255), c('SET_SCENE', B, i)]);
+              }
+              await send(mix(what === 'levels' || what === 'limits' ? 254 : green(0)));
+              await send([c('DAPC', B, what === 'levels' ? 90 : 215)]);
+              await b.clock.advance(3000);
+              await send([
+                c('DTR0', undefined, 0),
+                c('DTR1', undefined, 0),
+                c('DTR2', undefined, 0),
+              ]);
+              await send(fadeCommands(B, { kind: 'extended', value: fade }));
+              await send(what === 'levels' ? mix(0) : [c('DAPC', B, 0)]);
+              await send(fadeCommands(B, { kind: 'extended', value: 0 }));
+              const n = counted(b);
+              const { rec } = await play(
+                b,
+                Array.from({ length: STEPS }, (_, i): Step => ({
+                  kind: 'tx',
+                  dt: gap,
+                  source: 'script',
+                  cmds: how[what](i + 1),
+                })),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) expect(refused).toBeGreaterThan(RUNS / 2);
+      },
+      timeout(RUNS),
+    );
+});
+
 describe('P-rate: tape B in 5C', () => {
   for (const [name, target] of [
     ['on the simulator', 'simulator'],

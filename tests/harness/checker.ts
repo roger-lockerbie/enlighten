@@ -113,6 +113,8 @@ interface Open {
   /** The units of this light it goes to. A command to others is the next step. */
   readonly units: string;
   readonly by: Sent;
+  /** The drivers of one output whose level or colour still fades from an earlier step. */
+  through: ReadonlySet<string>;
 }
 
 export interface RateProblem {
@@ -130,7 +132,8 @@ const ROOM = 'room';
  * output a second time. One driver's colour and its level are one step. Two outputs of tape B in 5C
  * are two, and so are two tapes to the room: the light between them can be seen. While one output fades
  * up and another fades down, the light is read all the way, as it can be darker in between. The same goes
- * for one that goes up and then off in one fade. The strong
+ * for one that goes up and then off in one fade, and for one driver whose level still fades from an
+ * earlier step while this one sets its colour, or the reverse. The strong
  * red of several outputs is read all the way whichever way they go: it can come and go in between.
  */
 export class TraceRecorder {
@@ -147,6 +150,8 @@ export class TraceRecorder {
   /** The lights the present part of the transaction has reached. */
   private readonly reached = new Set<string>();
   private readonly open = new Map<string, Open>();
+  /** The drivers of one output that a fade from before their last step still moves, or a new limit. */
+  private readonly through = new Set<string>();
   private readonly points = new Map<string, Point[]>();
 
   /** Follow a bus from now on. The log is the transport's own, which grows as frames arrive. */
@@ -207,6 +212,15 @@ export class TraceRecorder {
     }
     for (const k of keys) this.set.add(k);
     this.sent.off &&= cmd.id === 'OFF' || (cmd.id === 'DAPC' && cmd.value === 0);
+    const limit = cmd.id === 'SET_MIN_LEVEL' || cmd.id === 'SET_MAX_LEVEL';
+    const goesOn = (driver: string, began: number): void => {
+      const mine = this.sim.all.filter((u) => driverOf(u) === driver);
+      const older = mine.some((u) =>
+        Object.values(u.gear.fadesAt(at)).some((f) => f.start < began - 0.0005 && f.end > at),
+      );
+      if (mine.length === 1 && (limit || older)) this.through.add(driver);
+      else this.through.delete(driver);
+    };
     for (const scope of new Set([...units.map(driverOf), ROOM])) {
       const o = this.open.get(scope);
       const to = units
@@ -215,6 +229,8 @@ export class TraceRecorder {
         .join();
       if (o !== undefined && this.reached.has(scope) && o.units === to) {
         o.last = at;
+        if (scope !== ROOM) goesOn(scope, o.t);
+        o.through = new Set(this.through);
         continue;
       }
       this.reached.add(scope);
@@ -223,7 +239,9 @@ export class TraceRecorder {
           { t: at, v: this.light(scope, at - 0.001, false), by: { off: true } },
         ]);
       this.close(scope, at - 0.001);
-      this.open.set(scope, { t: at, last: at, units: to, by: this.sent });
+      if (scope !== ROOM) goesOn(scope, at);
+      const through = new Set(this.through);
+      this.open.set(scope, { t: at, last: at, units: to, by: this.sent, through });
     }
   }
 
@@ -250,18 +268,25 @@ export class TraceRecorder {
       scope !== ROOM && units.length > 1
         ? v
         : Math.min(Math.max(v, Math.min(a, b)), scope === ROOM ? Infinity : Math.max(a, b));
-    // With several outputs, what the step did at once counts too: another of them may be fading.
-    if (scope === ROOM || units.length > 1) points.push({ t: o.t, v: now, by: o.by });
+    // With several outputs, what the step did at once counts too: another of them may be fading. It does
+    // for one driver whose level or colour goes on fading from before.
+    const through = units.some((u) => o.through.has(driverOf(u)));
+    if (scope === ROOM || units.length > 1 || through) points.push({ t: o.t, v: now, by: o.by });
     const went = units.map((u) => lightOf([u], end, false).lum - lightOf([u], from, false).lum);
     // A level can go up and then down in one step too: a fade to off that starts below the lowest level.
     const opposite =
+      through ||
       (went.some((x) => x > 0) && went.some((x) => x < 0)) ||
       units.some((u) => this.bothWays(u, from, end));
     const together = went.filter((x) => x !== 0).length > 1;
     if (opposite || together) {
       const step = Math.max(EVERY_MS, (end - from) / AT_MOST);
-      const read = (t: number, v: Light) =>
-        points.push({ t, v: opposite ? v : { lum: now.lum, red: v.red }, by: o.by });
+      const read = (t: number, seen: Light): void => {
+        const v = opposite ? seen : { lum: now.lum, red: seen.red };
+        const before = points.at(-1)?.v;
+        // A light that stays as it was cannot turn.
+        if (before?.lum !== v.lum || before.red !== v.red) points.push({ t, v, by: o.by });
+      };
       for (let t = from + step; t < end; t += step) read(t, this.light(scope, t, false));
       read(end, was);
       if (opposite) return;

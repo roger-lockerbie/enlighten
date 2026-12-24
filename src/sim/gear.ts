@@ -72,20 +72,22 @@ export interface StoredColour {
   readonly ch: readonly number[];
 }
 
-interface LevelPlan {
-  readonly from: number;
-  readonly to: number;
+/** When a fade starts and ends. */
+export interface Span {
   readonly start: number;
   readonly end: number;
+}
+
+interface LevelPlan extends Span {
+  readonly from: number;
+  readonly to: number;
   /** DAPC 0 with a fade: switch off when the fade to MIN ends. */
   readonly offAtEnd: boolean;
 }
 
-interface ColourPlan {
+interface ColourPlan extends Span {
   readonly from: Colour;
   readonly to: Colour;
-  readonly start: number;
-  readonly end: number;
 }
 
 export interface OutputPlan {
@@ -372,6 +374,12 @@ export class Da5l {
 
   colourAt(t: number): Colour {
     return colourAt(this.planAt(t).colour, t);
+  }
+
+  /** When the fades of the level and of the colour that are in force at a time start and end. */
+  fadesAt(t: number): { readonly level: Span; readonly colour: Span } {
+    const { level, colour } = this.planAt(t);
+    return { level, colour };
   }
 
   /** The arc level's share of full output at a time, on the curve in use. */

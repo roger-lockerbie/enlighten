@@ -405,6 +405,62 @@ describe('what counts as one change', () => {
     expect(got.get('B brightness')).toBeLessThanOrEqual(2);
   });
 
+  describe('one driver that steps up while an earlier fade takes it down', () => {
+    const b = short(1);
+    const green = (g: number, on = true) => rgbwafCommands(b, [0, g, 0, 0, 0, 255], on);
+    const fade = (v: number) => [c('DTR0', undefined, v), c('SET_FADE_TIME', b)];
+    const lit = [...green(60), c('DAPC', b, 215)];
+
+    it('goes up at each colour and down between them', () => {
+      // On, then down with the fade; up and down again for each colour that follows.
+      const got = count([
+        lit,
+        fade(7),
+        [c('DAPC', b, 0)],
+        fade(0),
+        green(110),
+        green(160),
+        green(220),
+      ]);
+      expect(got.get('B brightness')).toBe(8);
+      expect(got.get('room brightness')).toBe(8);
+    });
+
+    it('is seen in its own light when the other tape hides it from the room', () => {
+      const other = [c('DAPC', short(0), 254)];
+      const dim = [...green(20), c('DAPC', b, 150)];
+      const got = count([other, dim, fade(7), [c('DAPC', b, 0)], fade(0), green(60), green(160)]);
+      expect(got.get('B brightness')).toBe(6);
+      expect(got.get('room brightness')).toBe(1);
+    });
+
+    it('goes up at each level, too, while a colour fades to dark', () => {
+      const wait = Array.from({ length: 10 }, () => c('DTR0', undefined, 0));
+      const got = count([
+        [...green(254), c('DAPC', b, 100)],
+        fade(3),
+        [...green(0), ...wait],
+        fade(0),
+        [c('DAPC', b, 130), ...wait],
+        [c('DAPC', b, 160), ...wait],
+      ]);
+      expect(got.get('B brightness')).toBe(6);
+    });
+
+    it('goes up at a raised lowest level, and the fade to off goes on from there', () => {
+      const lowest = (v: number) => [c('DTR0', undefined, v), c('SET_MIN_LEVEL', b)];
+      const got = count([lit, fade(3), [c('DAPC', b, 0)], lowest(230)]);
+      expect(got.get('B brightness')).toBe(4);
+    });
+
+    it('is one change as before when the colour and the level go together, or the fade is over', () => {
+      expect(count([lit, fade(7), [...green(160), c('DAPC', b, 0)]]).get('B brightness')).toBe(2);
+      // At a fade of 0 the level is there at once, so each colour only goes up.
+      const got = count([lit, [c('DAPC', b, 100)], green(110), green(160)]);
+      expect(got.get('B brightness')).toBe(3);
+    });
+  });
+
   it('in the room, the dark moment inside one light counts, and the one between two tapes does not', () => {
     const lightOf = (u: SimUnit): string => (u.gear.shortAddress === 0 ? 'A' : 'B');
     const slow = (n: number): Command[] => [c('DTR0', undefined, 4), c('SET_FADE_TIME', short(n))];

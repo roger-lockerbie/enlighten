@@ -148,6 +148,8 @@ interface Step {
   readonly now: Glow;
   readonly to: Glow;
   readonly way: Way;
+  /** For one driver: a fade that an earlier step began goes on through this one. */
+  readonly through?: boolean;
   /**
    * For one command that moves several outputs and may have gone out sooner than it is dated: how much
    * sooner, and the whole way, as it was set to go before any later command cut it short.
@@ -209,9 +211,15 @@ function waysOf(
  * goes up to it first. Each part is then a step, made where it began, as any other change is.
  *
  * The levels say which way each goes, not the light: one driver's colour can be darker on the way, and
- * that is still one change.
+ * that is still one change. `through` is for one driver whose level and colour are moved by two changes:
+ * its light is read as it is.
  */
-export function crossing(units: readonly SimUnit[], from: number, to: number): Way {
+export function crossing(
+  units: readonly SimUnit[],
+  from: number,
+  to: number,
+  through = false,
+): Way {
   const ends = [...new Set(units.flatMap((u) => u.gear.breakpoints(from, to)))].sort(
     (a, b) => a - b,
   );
@@ -220,12 +228,18 @@ export function crossing(units: readonly SimUnit[], from: number, to: number): W
     const last = Math.max(start, end - JUST_BEFORE_MS);
     return { start, last, end, fade: waysOf(units, start, last), then: waysOf(units, last, end) };
   });
-  const opposite = parts.some(({ fade }) => fade.up && fade.down);
-  const both = ['up', 'down'].every((k) =>
-    parts.some(({ fade, then }) => fade[k as 'up' | 'down'] || then[k as 'up' | 'down']),
+  const opposite = through || parts.some(({ fade }) => fade.up && fade.down);
+  const both =
+    through ||
+    ['up', 'down'].every((k) =>
+      parts.some(({ fade, then }) => fade[k as 'up' | 'down'] || then[k as 'up' | 'down']),
+    );
+  const moving = units.filter(
+    (u) => through || ends.some((t) => u.gear.levelAt(t) !== u.gear.levelAt(from)),
   );
-  const moving = units.filter((u) => ends.some((t) => u.gear.levelAt(t) !== u.gear.levelAt(from)));
-  const red = moving.length > 1 && units.some((u) => glowOf(u, from).red + glowOf(u, to).red > 0);
+  const red =
+    (through || moving.length > 1) &&
+    units.some((u) => glowOf(u, from).red + glowOf(u, to).red > 0);
   if (!both && !red) return STRAIGHT;
   const still = units
     .filter((u) => !moving.includes(u))
@@ -257,6 +271,7 @@ export function crossing(units: readonly SimUnit[], from: number, to: number): W
     };
     const points = [
       ...(opposite ? [least((g) => g.lum)] : []),
+      ...(through ? [least((g) => -g.lum)] : []),
       ...(red ? [least((g) => -redShare(g))] : []),
     ];
     const found = [read(start), ...way, ...points].sort((x, y) => x.t - y.t);
@@ -288,15 +303,15 @@ export type Kind = 'driver' | 'outputs' | 'room';
 
 /**
  * A step that the next one follows ended there: where it was heading, or part way when its fade was cut
- * short. One driver is held between where the step began and where it was heading. Outputs are taken as
- * they were: one of them may be waiting at its lowest level to go off, and where it was heading leaves
+ * short. One driver is held between where the step began and where it was heading, unless an earlier fade
+ * went on through it. Outputs are taken as they were: one of them may be waiting at its lowest level to go off, and where it was heading leaves
  * its light out. The room can be brighter than at both ends for the same reason, and that counts. That
  * it can be darker, between two lights that fade opposite ways, does not (S12b-K1).
  */
 const ended = (s: Step, light: Glow, way: Way, kind: Kind): Step => {
   const hold = (of: (g: Glow) => number): number => {
     const [v, a, b] = [of(light), of(s.now), of(s.to)];
-    if (kind === 'outputs') return v;
+    if (kind === 'outputs' || s.through === true) return v;
     return kind === 'room' ? Math.max(v, Math.min(a, b)) : between(v, a, b);
   };
   return {
@@ -313,7 +328,8 @@ export class Track {
   private open: Open | undefined;
   /**
    * What makes it up. It can change, as tape B's light type can. What a step does at once counts too
-   * where there is more than one output: another of them may be fading the other way.
+   * where there is more than one output: another of them may be fading the other way. It does for one
+   * driver when its level still fades from an earlier step and this one sets its colour, or the reverse.
    */
   kind: Kind;
 
@@ -336,8 +352,8 @@ export class Track {
       [this.red, strongRed, 'red'],
     ] as const) {
       const go = (x: Turns): void => {
-        for (const { t, now, to, way } of steps) {
-          if (this.kind !== 'driver') move(x, of(now), t);
+        for (const { t, now, to, way, through } of steps) {
+          if (this.kind !== 'driver' || through === true) move(x, of(now), t);
           if (way[by].length === 0) move(x, of(to), t);
           let last = { t, v: of(now) };
           for (const m of way[by]) {
@@ -427,10 +443,10 @@ export class Track {
   }
 
   /** What the step under way does, as its commands arrive. */
-  reach(now: Glow, to: Glow, unsure: boolean): void {
+  reach(now: Glow, to: Glow, unsure: boolean, through = false): void {
     const o = this.open;
     if (o === undefined) return;
-    this.open = { ...o, step: { ...o.step, now, to }, unsure: o.unsure || unsure };
+    this.open = { ...o, step: { ...o.step, now, to, through }, unsure: o.unsure || unsure };
   }
 
   /** The turns with the change under way at its end, where it gets to by `way`: brightness, then red. */
@@ -461,6 +477,9 @@ export interface Reached {
 
 const NONE: ReadonlySet<string> = new Set();
 
+/** These move a light that is outside the new limit at once, and a fade under way goes on from there. */
+const LIMITS: ReadonlySet<string> = new Set(['SET_MIN_LEVEL', 'SET_MAX_LEVEL']);
+
 /** Counts the turns every light and the room make, step by step. */
 export class FlashCount {
   private readonly tracks = new Map<string, Track>();
@@ -478,6 +497,8 @@ export class FlashCount {
   private readonly madeOf = new Map<string, string>();
   /** The gear whose light was not known at the last change. */
   private hidden: ReadonlySet<string> = NONE;
+  /** The lights of one driver that an earlier fade still moves, through the last step on them. */
+  private through: ReadonlySet<string> = NONE;
 
   constructor(lightOf: (u: SimUnit) => string) {
     this.lightOf = lightOf;
@@ -494,6 +515,7 @@ export class FlashCount {
     for (const k of this.waiting) c.waiting.add(k);
     for (const [k, v] of this.madeOf) c.madeOf.set(k, v);
     c.hidden = this.hidden;
+    c.through = this.through;
     return c;
   }
 
@@ -501,14 +523,22 @@ export class FlashCount {
    * How a light got from one time to another. The room is read where one of its lights went both ways.
    * How it looks between two lights that fade opposite ways is not counted (S12b-K1).
    */
-  private wayOf(units: readonly SimUnit[], room: boolean, from: number, to: number): Way {
-    if (!room) return crossing(units, from, to);
+  private wayOf(
+    units: readonly SimUnit[],
+    room: boolean,
+    from: number,
+    to: number,
+    through: ReadonlySet<string> = this.through,
+  ): Way {
+    const one = (us: readonly SimUnit[]): Way =>
+      crossing(us, from, to, us.length === 1 && us.some((u) => through.has(this.lightOf(u))));
+    if (!room) return one(units);
     const lights = new Map<string, SimUnit[]>();
     for (const u of units) {
       const k = this.lightOf(u);
       lights.set(k, [...(lights.get(k) ?? []), u]);
     }
-    const ways = [...lights.values()].map((us) => crossing(us, from, to));
+    const ways = [...lights.values()].map(one);
     const read = (t: number): Moment => ({
       t,
       light: units.reduce<Glow>((g, u) => add(g, glowOf(u, t)), DARK),
@@ -579,6 +609,9 @@ export class FlashCount {
     const isUnsure = (scope: string): boolean =>
       scope === ROOM ? unsure.size > 0 : unsure.has(scope);
     const hidden = r.hidden ?? NONE;
+    const were = this.through;
+    const through = new Set(were);
+    this.through = through;
     const rooms = r.hidden === undefined ? [ROOM] : [ROOM, ROOM_AS_MODELLED];
     for (const scope of new Set([...lights, ...unsure, ...rooms])) {
       const modelled = scope === ROOM_AS_MODELLED;
@@ -608,7 +641,17 @@ export class FlashCount {
         const since = track?.since();
         return since === undefined
           ? STRAIGHT
-          : this.wayOf(us, room, Math.max(since, at - PAST_MS), upTo);
+          : this.wayOf(us, room, Math.max(since, at - PAST_MS), upTo, were);
+      };
+      // Whether one driver's fade from an earlier step goes on through the one that began at `from`.
+      const goesOn = (from: number): boolean => {
+        const [u] = units;
+        if (kind !== 'driver' || u === undefined) return false;
+        const { level, colour } = u.gear.fadesAt(at);
+        const on = LIMITS.has(cmd.id) || [level, colour].some((f) => f.start < from && f.end > at);
+        if (on) through.add(scope);
+        else through.delete(scope);
+        return on;
       };
       // The next command may cut this one short, and by then it may be further on than it seems. Only
       // for one command that moves several outputs, as a scene does. Sent one by one, as the app sends
@@ -625,16 +668,16 @@ export class FlashCount {
           this.tracks.set(scope, track);
         }
         track.kind = kind;
-        const were = other ? this.unitsOf(sim, scope, this.hidden) : units;
-        track.begin(other ? sumOf(were, upTo) : before, at, wayOf(were));
+        const past = other ? this.unitsOf(sim, scope, this.hidden) : units;
+        track.begin(other ? sumOf(past, upTo) : before, at, wayOf(past));
         if (other) track.rebase(before);
-        track.reach(sum(at), sum(), isUnsure(scope));
+        track.reach(sum(at), sum(), isUnsure(scope), goesOn(at));
         ahead();
         continue;
       }
       if (last !== to) track?.next(before, at, wayOf(units));
       // Gear that stopped being known part way through a change makes the whole of it unsure.
-      track?.reach(sum(at), sum(), other || isUnsure(scope));
+      track?.reach(sum(at), sum(), other || isUnsure(scope), goesOn(track.since() ?? at));
       ahead();
     }
     this.hidden = hidden;
