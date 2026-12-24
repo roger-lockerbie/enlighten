@@ -196,6 +196,12 @@ export function levelCommands(
     .map((o) => ({ id: 'DAPC', address: short(o.n), value: o.to }));
 }
 
+/** The same change with the outputs that fall first. What goes before the levels stays where it is. */
+export function fallsFirst(cmds: readonly Command[]): Command[] {
+  const levels = cmds.filter((c) => c.id === 'DAPC');
+  return [...cmds.filter((c) => c.id !== 'DAPC'), ...levels.reverse()];
+}
+
 /** Set one fade on all five outputs: by the group in as few frames as one driver, or one by one. */
 export function fittingFade(f: Fitting, fade: FadeSetting): Command[] {
   if (f.group !== undefined) return fadeCommands(group(f.group), fade);

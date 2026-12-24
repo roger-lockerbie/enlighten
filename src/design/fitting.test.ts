@@ -4,6 +4,7 @@ import { DEFAULT_OUTPUTS_5C, type OutputOrder } from '../sim/profile.ts';
 import {
   asChannels,
   colourBetween,
+  fallsFirst,
   FIRST_COLOUR,
   fittingFade,
   highestArc,
@@ -165,6 +166,14 @@ describe('the frames for five outputs', () => {
       { id: 'DAPC', address: { kind: 'short', n: 1 }, value: 0 },
     ]);
     expect(levelCommands(alone, [1, 2, 3, 4, 5], [1, 2, 3, 4, 5])).toEqual([]);
+  });
+
+  it('can send the same change with the falls first, and what goes before the levels in its place', () => {
+    const moves = levelCommands(alone, [0, 100, 0, 200, 0], [100, 0, 0, 200, 50]);
+    const sequence = { id: 'ENABLE_DAPC_SEQUENCE', address: { kind: 'group', n: 15 } } as const;
+    expect(fallsFirst([sequence, ...moves])).toEqual([sequence, moves[2], moves[1], moves[0]]);
+    // The one it was made from is left as it was.
+    expect(moves.map((c) => c.value)).toEqual([100, 0, 0]);
   });
 
   it('sends every output when the levels are not known, the lit ones first', () => {

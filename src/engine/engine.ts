@@ -100,6 +100,7 @@ import { channelsOf, oneSided, readFacts, takes, type DriverFacts } from './inve
 import { Router } from './router.ts';
 import { answers, ask, send, StepError, toSubmitted, txOf } from './submit.ts';
 import {
+  fallsFirst,
   fittingFade,
   levelsFor,
   NEAR_NOTE,
@@ -2125,7 +2126,10 @@ export class Engine {
     return { ok: false };
   }
 
-  /** A live control on tape B in 5C: only the outputs that change are sent. */
+  /**
+   * A live control on tape B in 5C: only the outputs that change are sent. A colour goes as a DAPC
+   * sequence where the bus is fast enough, so that one output fades up as another fades down.
+   */
   private async sendLiveFive(
     conn: Conn,
     f: Fitting,
@@ -2152,8 +2156,18 @@ export class Engine {
       );
       return { ok: true };
     }
-    const cmds = v.kind === 'level' && v.live ? this.smoothly(conn, f, b.commands) : b.commands;
-    const r = await conn.scheduler.submit(txOf(cmds, v.source, 'tape B'));
+    const cmds =
+      v.kind === 'level'
+        ? v.live
+          ? this.smoothly(conn, f, b.commands)
+          : b.commands
+        : (this.inSequence(conn, f, b.commands) ?? b.commands);
+    let r = await conn.scheduler.submit(txOf(cmds, v.source, 'tape B'));
+    // With the outputs that rise first, a colour that moves fast is brighter for a moment at each step,
+    // and the flash limit counts those. The other way round, the light goes on down as the step before
+    // ended, which makes half as many flashes, so the control is not held up.
+    if (r.kind === 'refused' && r.retryAt !== undefined && v.kind !== 'level')
+      r = await conn.scheduler.submit(txOf(fallsFirst(cmds), v.source, 'tape B'));
     if (r.kind === 'done') this.keepAsked(conn, b.light, b.levels);
     return this.liveResult(key, v, r, b.note);
   }
@@ -2164,12 +2178,15 @@ export class Engine {
    * the outputs would drag behind the control, so it is taken off first.
    */
   private smoothly(conn: Conn, f: Fitting, cmds: Command[]): Command[] {
-    if (f.group !== undefined) {
-      const all: Command[] = [{ id: 'ENABLE_DAPC_SEQUENCE', address: group(f.group) }, ...cmds];
-      const end = planFrames(framesForAll(all), 0, conn.governor.timing).at(-1)?.end ?? Infinity;
-      if (end <= DAPC_SEQUENCE_MS) return all;
-    }
-    return this.unfaded(conn, f, cmds);
+    return this.inSequence(conn, f, cmds) ?? this.unfaded(conn, f, cmds);
+  }
+
+  /** The commands in a DAPC sequence, or undefined where the bus is too slow for one. */
+  private inSequence(conn: Conn, f: Fitting, cmds: Command[]): Command[] | undefined {
+    if (f.group === undefined) return undefined;
+    const all: Command[] = [{ id: 'ENABLE_DAPC_SEQUENCE', address: group(f.group) }, ...cmds];
+    const end = planFrames(framesForAll(all), 0, conn.governor.timing).at(-1)?.end ?? Infinity;
+    return end <= DAPC_SEQUENCE_MS ? all : undefined;
   }
 
   /** Changes to tape B's outputs, with a fade that is set on any of them taken off first. */

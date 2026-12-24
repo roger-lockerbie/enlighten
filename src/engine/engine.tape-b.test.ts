@@ -2,11 +2,16 @@
 import { describe, expect, it } from 'vitest';
 import { flushMicrotasks } from '../bus/clock.ts';
 import { broadcast, group, short } from '../dali/address.ts';
-import { frameText } from '../dali/codec.ts';
+import { HASSEB_MEAN } from '../bus/timing.ts';
+import { decode, frameText } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
+import { Simulator } from '../sim/simulator.ts';
+import type { SimLog } from '../transport/sim.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
+import { FakeHardware } from '../../tests/harness/hardware.ts';
 import { arcToFraction } from '../dali/curve.ts';
 import { EFFECTS } from '../design/effects.ts';
+import { WHITE_LIMITS } from '../design/fitting.ts';
 import type { Engine, Intent, RunDef } from './engine.ts';
 
 async function bench(o: Parameters<typeof simEngine>[0] = { tapeB: '5C' }) {
@@ -208,6 +213,88 @@ describe('live controls on tape B in 5C', () => {
     expect(b.levels()).toEqual([0, 150, 0, 150, 0]);
     const f = b.engine.snapshot().feedback.find((x) => x.key === 'rgbwaf:1');
     expect(f?.text).toBe('Sent channels 0 254 0 254 0 0.');
+    b.engine.dispose();
+  });
+});
+
+/** The flash limit counts the light between two outputs, and a slider must not wait for it. */
+describe('a colour slider moved fast on tape B in 5C', () => {
+  type Bench = Awaited<ReturnType<typeof bench>>;
+  /** Move a slider from one end to the other and give what went out, and when. */
+  async function drag(
+    b: Bench,
+    log: () => readonly SimLog[],
+    ms: number,
+    at: (f: number) => Intent,
+  ) {
+    await b.ask({ kind: 'apply', address: 1, arc: 180, mirek: 153 });
+    await b.clock.advance(2500);
+    const from = log().length;
+    const start = b.clock.now();
+    let waited = 0;
+    for (let t = 0; t < ms; t += 16) {
+      await b.clock.advanceTo(start + t);
+      void b.engine.request(at(t / ms), 'ui');
+      if (b.engine.snapshot().feedback.some((f) => f.state === 'waiting')) waited++;
+    }
+    await b.clock.advanceTo(start + ms);
+    void b.engine.request(at(1), 'ui');
+    await b.idle();
+    const times = log()
+      .slice(from)
+      .map((l) => l.at);
+    return {
+      waited,
+      gap: Math.max(...times.map((t, i) => t - (times[i - 1] ?? start))),
+      late: (times.at(-1) ?? NaN) - start - ms,
+    };
+  }
+  const { coolest, warmest } = WHITE_LIMITS;
+  const white = (f: number): Intent => ({
+    kind: 'tc',
+    address: 1,
+    mirek: Math.round(coolest + (warmest - coolest) * f),
+  });
+  const hue = (f: number): Intent => {
+    const part = (shift: number) => Math.round(127 + 127 * Math.cos(2 * Math.PI * (f - shift)));
+    return { kind: 'rgbwaf', address: 1, channels: [part(0), part(1 / 3), part(2 / 3), 0, 0, 0] };
+  };
+
+  it.each([
+    ['the whites', white, [0, 0, 0, 180, 0]],
+    ['the hue', hue, [180, 130, 129, 0, 0]],
+  ] as const)('follows %s without a wait, as a DAPC sequence', async (_, at, end) => {
+    const b = await bench();
+    for (const ms of [300, 500, 1000]) {
+      const got = await drag(b, () => b.log, ms, at);
+      expect(got.waited, String(ms)).toBe(0);
+      expect(got.gap, String(ms)).toBeLessThan(80);
+      expect(got.late, String(ms)).toBeLessThan(250);
+      await b.clock.advance(300);
+      expect(b.levels()).toEqual(end);
+    }
+    b.engine.dispose();
+  });
+
+  it('keeps the bus full at the pace of the hasseb, where a sequence does not fit', async () => {
+    let hw: FakeHardware | undefined;
+    const b = await bench({
+      tapeB: '5C',
+      make: (clock) => {
+        hw = new FakeHardware(Simulator.bench({ tapeB: '5C', at: 0 }), clock, HASSEB_MEAN);
+        return hw;
+      },
+    });
+    if (hw === undefined) throw new Error('no hardware');
+    hw.engine = b.engine;
+    await b.drive(b.engine.setTarget('hardware', 'ui'));
+    await b.settle();
+    const { inner, sim } = hw;
+    const got = await drag(b, () => inner.log, 2000, white);
+    // A frame takes 160 ms. A wait for the flash limit took two of them, with the rises first alone.
+    expect(got.gap).toBeLessThan(240);
+    expect(sim.unitsOf('B').map((u) => Math.round(u.gear.finalLevel()))).toEqual([0, 0, 0, 180, 0]);
+    expect(inner.log.some((l) => decode(l.frame.frame)?.id === 'ENABLE_DAPC_SEQUENCE')).toBe(false);
     b.engine.dispose();
   });
 });
