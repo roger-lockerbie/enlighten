@@ -130,7 +130,7 @@ const ROOM = 'room';
  * output a second time. One driver's colour and its level are one step. Two outputs of tape B in 5C
  * are two, and so are two tapes to the room: the light between them can be seen. While one output fades
  * up and another fades down, the light is read all the way, as it can be darker in between. The strong
- * red of tape B in 5C is read all the way whichever way its outputs go: it can come and go in between.
+ * red of several outputs is read all the way whichever way they go: it can come and go in between.
  */
 export class TraceRecorder {
   private readonly sim: Simulator;
@@ -249,7 +249,7 @@ export class TraceRecorder {
     if (scope === ROOM || units.length > 1) points.push({ t: o.t, v: now, by: o.by });
     const went = units.map((u) => lightOf([u], end, false).lum - lightOf([u], from, false).lum);
     const opposite = went.some((x) => x > 0) && went.some((x) => x < 0);
-    const together = scope !== ROOM && went.filter((x) => x !== 0).length > 1;
+    const together = went.filter((x) => x !== 0).length > 1;
     if (opposite || together) {
       const step = Math.max(EVERY_MS, (end - from) / AT_MOST);
       const read = (t: number, v: Light) =>

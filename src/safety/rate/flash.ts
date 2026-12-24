@@ -165,6 +165,25 @@ const PAST_MS = 15_000;
 const redShare = (g: Glow): number => (g.all > 0 ? g.red / g.all : 0);
 
 /**
+ * The readings, with more where strong red starts and stops. It does so at once, while its brightness is
+ * part way through a change, so it is read on both sides of each.
+ */
+function withEdges(readings: readonly Moment[], read: (t: number) => Moment): Moment[] {
+  const isRed = (m: Moment): boolean => strongRed(m.light) > 0;
+  return readings.flatMap((m, i) => {
+    const p = readings[i - 1];
+    if (p === undefined || isRed(p) === isRed(m)) return [m];
+    let [a, b] = [p, m];
+    while (b.t - a.t > NEAR_MS) {
+      const mid = read((a.t + b.t) / 2);
+      if (isRed(mid) === isRed(p)) a = mid;
+      else b = mid;
+    }
+    return [a, b, m];
+  });
+}
+
+/**
  * How several outputs of one light got from one time to another. Between the ends of their fades each
  * follows a curve that bends one way. Where some rise as others fall, the light has one low point there.
  * The share of red has one high point there whichever way they go: a fade between two mixes that are not
@@ -208,7 +227,8 @@ export function crossing(units: readonly SimUnit[], from: number, to: number): W
       ...(opposite ? [least((g) => g.lum)] : []),
       ...(red ? [least((g) => -redShare(g))] : []),
     ];
-    return [...way, ...points].sort((x, y) => x.t - y.t);
+    const found = [read(start), ...way, ...points].sort((x, y) => x.t - y.t);
+    return (red ? withEdges(found, read) : found).slice(1);
   });
   return {
     lum: opposite ? all : [],
@@ -449,11 +469,13 @@ export class FlashCount {
     const ways = [...lights.values()]
       .filter((us) => us.length > 1)
       .map((us) => crossing(us, from, to));
-    const read = (by: keyof Way): Moment[] =>
-      [...new Set(ways.flatMap((w) => w[by].map((m) => m.t)))]
-        .sort((a, b) => a - b)
-        .map((t) => ({ t, light: units.reduce<Glow>((g, u) => add(g, glowOf(u, t)), DARK) }));
-    return { lum: read('lum'), red: read('red') };
+    const read = (t: number): Moment => ({
+      t,
+      light: units.reduce<Glow>((g, u) => add(g, glowOf(u, t)), DARK),
+    });
+    const all = (by: keyof Way): Moment[] =>
+      [...new Set(ways.flatMap((w) => w[by].map((m) => m.t)))].sort((a, b) => a - b).map(read);
+    return { lum: all('lum'), red: withEdges(all('red'), read) };
   }
 
   /** The gear that makes up a light, or the room, without `out`. */

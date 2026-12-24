@@ -699,6 +699,34 @@ describe('the light where outputs cross', () => {
     expect(t.turns(way).lum).toHaveLength(1);
   });
 
+  it('reads strong red up to where it stops, which can be part way through a rise', () => {
+    // Every output rises. Red is strong at the start, gets brighter, and is lost in the rest.
+    const sim = Simulator.bench({ tapeB: '5C' });
+    const [r, g, b] = [short(1), short(2), short(3)];
+    const all = [r, g, b];
+    const send = (at: number, ...cmds: Command[]) => {
+      for (const f of framesForAll(cmds)) sim.send(f, at, 0);
+    };
+    const to = (...v: number[]) => all.map((a, i) => c('DAPC', a, v[i]));
+    send(500, ...to(150, 40, 20));
+    send(600, c('DTR0', undefined, 9), ...all.map((a) => c('SET_FADE_TIME', a)));
+    send(1000, ...to(200, 200, 90));
+    const units = sim.unitsOf('B');
+    const end = Math.max(...units.map((u) => u.gear.settlesAt()));
+    const at = (t: number) => units.map((u) => glowOf(u, t)).reduce(add);
+    let lost = 1000;
+    while (strongRed(at(lost)) > 0) lost += 0.25;
+    expect(lost).toBeLessThan(end - 1000);
+    const t = new Track(at(999), true);
+    t.begin(at(999), 1000);
+    t.reach(at(1000), at(end), false);
+    const { red } = t.turns(crossing(units, 1000, end));
+    // Up by 10%, then gone.
+    expect(red).toHaveLength(2);
+    expect(Math.abs((red[1] ?? 0) - lost)).toBeLessThan(1);
+    expect(strongRed(at(red[0] ?? 0)) / strongRed(at(1000))).toBeCloseTo(1 / 0.9, 1);
+  });
+
   it('dates a turn where the light passed 10%, however slow the fade and few the readings', () => {
     // 5.7 s, so the readings are 0.35 s apart.
     const { units, lum, end } = swap(230, 0, 7);
