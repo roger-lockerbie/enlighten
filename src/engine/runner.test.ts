@@ -76,29 +76,24 @@ describe('the run loop', () => {
     ]);
   });
 
-  it('gives what the governor changed, once for each row', async () => {
+  it('gives what the governor changed, when it came first and how often, pass after pass', async () => {
     const send = (r: PlanRow): Submitted => (r.arc === 1 ? DONE : { ...DONE, note: 'Lowered.' });
     const once = await runPlan(env({ send }).e, plan([row(0, 1), row(1000, 2)], 2000), 0);
-    expect(once.notes).toEqual(new Map([[1, 'Lowered.']]));
+    expect(once.notes).toEqual(new Map([['Lowered.', { atMs: 1000, address: 0, times: 1 }]]));
     const again = plan([row(0, 2), row(500, 1)], 1000, 1000);
-    const twice = await runPlan(env({ send }).e, again, 0, 3500);
-    expect(twice.notes).toEqual(new Map([[0, 'Lowered.']]));
-    // The first words for a row are the ones that are kept.
+    const four = await runPlan(env({ send }).e, again, 200, 3700);
+    expect(four.notes).toEqual(new Map([['Lowered.', { atMs: 0, address: 0, times: 4 }]]));
+    // The time is from the start of the run, not of the pass.
     let n = 0;
-    const count = (): Submitted => ({ ...DONE, note: `Lowered ${String((n += 1))}.` });
-    const first = await runPlan(env({ send: count }).e, again, 0, 1500);
-    expect(first.notes).toEqual(
-      new Map([
-        [0, 'Lowered 1.'],
-        [1, 'Lowered 2.'],
-      ]),
-    );
+    const later = (): Submitted => ((n += 1) < 6 ? DONE : { ...DONE, note: 'Lowered.' });
+    const third = await runPlan(env({ send: later }).e, again, 200, 3700);
+    expect(third.notes).toEqual(new Map([['Lowered.', { atMs: 2500, address: 0, times: 2 }]]));
   });
 
   it('gives what the governor changed before a stop or a refusal too', async () => {
     const send = (r: PlanRow): Submitted =>
       r.arc === 2 ? { kind: 'refused', reason: 'No.' } : { ...DONE, note: 'Lowered.' };
-    const notes = new Map([[0, 'Lowered.']]);
+    const notes = new Map([['Lowered.', { atMs: 0, address: 0, times: 1 }]]);
     const two = plan([row(0, 1), row(1000, 2)], 2000);
     expect(await runPlan(env({ send }).e, two, 0)).toEqual({
       kind: 'refused',

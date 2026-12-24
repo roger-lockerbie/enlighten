@@ -5,9 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import { simEngine } from '../../tests/harness/engine.ts';
+import { withFloors } from '../bus/timing.ts';
 import { broadcast, short } from '../dali/address.ts';
+import { frameText } from '../dali/codec.ts';
 import type { Sequence, Step } from '../design/sequence.ts';
 import type { TapeBType } from '../sim/settings.ts';
+import { SimTransport } from '../transport/sim.ts';
 import type { RunDef } from './engine.ts';
 
 const step = (s: Partial<Step>): Step => ({
@@ -135,6 +138,10 @@ describe('running a sequence', () => {
     expect(text).toContain(`nothing is refused. ${kinds[0] ?? ''}`);
     expect(kinds.map((k) => k.slice(0, 9))).toEqual(['At 0 s, A', 'At 2 s, A', 'At 4 s, A']);
     expect(text).toMatch(/\. 3 more kinds of change\.$/);
+    if (def.kind !== 'sequence') return;
+    const four = run('Four', ...def.sequence.steps.slice(0, 4));
+    const fourth = await b.drive(b.engine.planCheck(four, 'ui'));
+    expect('text' in fourth && fourth.text).toMatch(/\. 1 more kind of change\.$/);
   });
 
   it('says in how many more changes the governor did the same', async () => {
@@ -149,7 +156,7 @@ describe('running a sequence', () => {
       ]),
     );
     const said =
-      ' At 1 s, A1, and 2 more like it: Its new colour would be above the ceiling on the way, so it goes off at once.';
+      ' At 1 s, A1, and 2 more changes like it: Its new colour would be above the ceiling on the way, so it goes off at once.';
     const r = await b.drive(b.engine.planCheck(def, 'ui'));
     expect('text' in r && r.text.endsWith(`nothing is refused.${said}`)).toBe(true);
     await b.drive(b.engine.runDesign(def, 'ui'));
@@ -197,6 +204,77 @@ describe('running a sequence', () => {
     expect(lastRun?.text).not.toContain('Level lowered');
   });
 
+  it('checks tape B in 5C from the colour it was asked for last, lit or not', async () => {
+    const green = { kind: 'rgbwaf', channels: [0, 254, 0, 0, 0, 0] } as const;
+    const up = step({ target: short(1), arc: 120, durationMs: 1000 });
+    const down = step({ target: short(1), arc: 0, durationMs: 1000 });
+    const plans: [string, RunDef][] = [
+      ['off before the run', run('Up', up)],
+      [
+        'off in the run',
+        run('Again', step({ target: short(1), arc: 90, colour: green }), down, up, down, up),
+      ],
+    ];
+    for (const [name, def] of plans) {
+      const copies: SimTransport[] = [];
+      const b = simEngine({
+        tapeB: '5C',
+        options: {
+          dryTransport: (sim, clock) => {
+            const t = new SimTransport(sim, clock, withFloors({}), { keepLog: true });
+            copies.push(t);
+            return t;
+          },
+        },
+      });
+      await b.settle();
+      if (name === 'off before the run') {
+        const look = { kind: 'apply', address: 1, arc: 90, channels: green.channels } as const;
+        await b.drive(b.engine.request(look, 'ui'));
+        await b.clock.advance(3000);
+        await b.drive(b.engine.request({ kind: 'level', address: 1, arc: 0 }, 'ui'));
+      }
+      await b.clock.advance(3000);
+      const from = b.log.length;
+      await b.drive(b.engine.runDesign(def, 'ui'));
+      await b.settle();
+      const sent = b.log.slice(from).map((l) => frameText(l.frame.frame));
+      // Green is the second output, which is at address 2.
+      expect(sent.at(-1), name).toBe('04 78');
+      const checked = copies[0]?.log.map((l) => frameText(l.frame.frame)) ?? [];
+      expect(checked.slice(-sent.length), name).toEqual(sent);
+      b.engine.dispose();
+    }
+  });
+
+  it('says when a repeating effect was first changed, counted from its start', async () => {
+    const b = await ready();
+    const pastel = {
+      kind: 'apply',
+      address: 1,
+      arc: 170,
+      channels: [254, 254, 0, 255, 255, 255],
+    } as const;
+    await b.drive(b.engine.request(pastel, 'ui'));
+    await b.clock.advance(3000);
+    const effect = {
+      name: 'Breathe',
+      type: 'breathe',
+      params: { depth: 8, period: 8 },
+      targets: [1],
+    } as const;
+    await b.drive(b.engine.runDesign({ kind: 'effect', effect }, 'ui'));
+    await b.clock.advance(60_000);
+    await b.drive(b.engine.setCeiling(150, 'ui'));
+    await b.clock.advance(60_000);
+    b.engine.stopRun();
+    await b.settle();
+    const text = b.engine.snapshot().lastRun?.text ?? '';
+    expect(text).toMatch(
+      /^Stopped: Stopped by a person\. At 1 min \d+ s, A1, and \d+ more changes? like it: /,
+    );
+  });
+
   it('refuses a plan the flash limit would refuse, with its reason, and sends none of it', async () => {
     const b = await ready();
     const flashes = (n: number) =>
@@ -222,9 +300,15 @@ describe('running a sequence', () => {
 
   it('stops with the reason when the flash limit holds a step for longer than a run waits', async () => {
     const b = await ready();
+    // The first step is one that the governor changes, and the words for that come after the reason.
+    const pink = { kind: 'rgbwaf', channels: [203, 8, 254, 255, 255, 255] } as const;
+    const lit = { kind: 'apply', address: 1, arc: 200, mirek: 250 } as const;
+    await b.drive(b.engine.request(lit, 'ui'));
+    await b.clock.advance(3000);
     const def = run(
       'Two',
-      step({ arc: 180, durationMs: 2000 }),
+      step({ target: short(1), arc: 0, colour: pink, durationMs: 2000 }),
+      step({ arc: 180, durationMs: 2000, together: true }),
       step({ arc: 60, durationMs: 2000 }),
     );
     expect((await b.drive(b.engine.runDesign(def, 'ui'))).ok).toBe(true);
@@ -250,7 +334,7 @@ describe('running a sequence', () => {
     const s = b.engine.snapshot();
     expect(s.lastRun).toMatchObject({
       outcome: 'refused',
-      text: 'Stopped at a refusal: Flash limit: more than three flashes a second (A0).',
+      text: 'Stopped at a refusal: Flash limit: more than three flashes a second (A0). At 0 s, A1: Its new colour would be above the ceiling on the way, so it goes off at once.',
     });
     expect(s.notices.at(-1)).toBe('Two: Flash limit: more than three flashes a second (A0).');
     await b.clock.advance(5000);

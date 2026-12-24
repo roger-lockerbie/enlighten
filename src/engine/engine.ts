@@ -128,7 +128,7 @@ import type { Sequence } from '../design/sequence.ts';
 import { timeText } from '../design/text.ts';
 import { driversFrom } from './drivers.ts';
 import { dryRun } from './dryrun.ts';
-import { ROW_PATIENCE_5C_MS, ROW_PATIENCE_MS, runPlan } from './runner.ts';
+import { ROW_PATIENCE_5C_MS, ROW_PATIENCE_MS, runPlan, type RunNotes } from './runner.ts';
 import {
   fiveLevels,
   readSlots,
@@ -206,24 +206,18 @@ export type Intent =
 const TOLD = 3;
 
 /**
- * What the governor changed in a plan's rows, in words: where each kind of change came first, and in how
- * many more changes of the plan it came again.
+ * What the governor changed in a plan, in words: when each kind of change came first, and in how many more
+ * changes it came again. A check goes through a plan that repeats a few times only, so it gives no number.
  */
-function changesText(plan: Plan, notes: ReadonlyMap<number, string> | undefined): string {
-  const kinds = new Map<string, { readonly first: number; again: number }>();
-  for (const [i, note] of notes ?? []) {
-    const kind = kinds.get(note);
-    if (kind === undefined) kinds.set(note, { first: i, again: 0 });
-    else kind.again += 1;
-  }
-  const told = [...kinds].slice(0, TOLD).flatMap(([note, { first, again }]) => {
-    const row = plan.rows[first];
-    const too = again === 0 ? '' : `, and ${String(again)} more like it`;
-    return row === undefined
-      ? []
-      : [` At ${timeText(row.atMs)}, A${String(row.address)}${too}: ${note}`];
+function changesText(notes: RunNotes | undefined, repeats = false): string {
+  const kinds = [...(notes ?? [])];
+  const told = kinds.slice(0, TOLD).map(([note, { atMs, address, times }]) => {
+    const again = times - 1;
+    const more = `${String(again)} more ${again === 1 ? 'change' : 'changes'} like it`;
+    const too = again === 0 ? '' : repeats ? ', and again as it repeats' : `, and ${more}`;
+    return ` At ${timeText(atMs)}, A${String(address)}${too}: ${note}`;
   });
-  const more = kinds.size - told.length;
+  const more = kinds.length - told.length;
   return `${told.join('')}${more > 0 ? ` ${String(more)} more ${more === 1 ? 'kind' : 'kinds'} of change.` : ''}`;
 }
 
@@ -466,7 +460,7 @@ interface Conn {
   readonly switchedOn: Map<number, number>;
   /** Changes to tape B in 5C go one after the other: each is worked out from the one before. */
   turn: Promise<unknown>;
-  /** The last OFF that went ahead of the turn. */
+  /** The last OFF that went ahead of the turn, Panic's too. */
   gone: Promise<unknown>;
 }
 
@@ -516,6 +510,7 @@ const NO_LEVEL = 255;
 
 /** The live controls that set each part of a light, by how their keys start. */
 const CONTROLS: Record<Part, readonly string[]> = { level: ['level'], colour: ['tc', 'rgbwaf'] };
+const CONTROL_KINDS: ReadonlySet<string> = new Set(Object.values(CONTROLS).flat());
 const LEVEL: readonly Part[] = ['level'];
 const COLOUR: readonly Part[] = ['colour'];
 const BOTH: readonly Part[] = [...LEVEL, ...COLOUR];
@@ -996,7 +991,12 @@ export class Engine {
     const all = this.conns();
     for (const c of all) c.governor.latch();
     this.emit();
-    const stops = all.map((c) => c.scheduler.panic());
+    const stops = all.map((c) => {
+      const off = c.scheduler.panic();
+      // What is asked of tape B after a Resume is worked out from outputs that are off by then.
+      c.gone = off.catch(() => undefined);
+      return off;
+    });
     // The server may be connected with no hardware connection in use: after a change to Simulator,
     // or while a connect is under way. Its lights still get panic (DALI re-review).
     if (
@@ -2373,10 +2373,12 @@ export class Engine {
       reach,
       true,
       step
-        ? { level: [], colour: [] }
+        ? 'step'
         : { level: each === 'all' ? each : each.filter((n) => !keeps(n)), colour: each },
     );
-    if (step) return { ...reach, source, place };
+    const control = intent !== undefined && CONTROL_KINDS.has(intent.kind);
+    const change = { ...reach, source, place, ...(control ? { control } : {}) };
+    if (step) return change;
     const starts = sets.flatMap((part) => CONTROLS[part]);
     const ended = this.coalescer.drop((key) => {
       const [kind = '', n] = key.split(':');
@@ -2389,7 +2391,7 @@ export class Engine {
       off ? 'off' : 'newer',
     );
     for (const [key, v] of ended) if (v !== undefined) this.gaveWay.set(key, v);
-    return { ...reach, source, place };
+    return change;
   }
 
   /** Whether scenes leave a light's level as it is: each of these slots holds none for it. */
@@ -2539,15 +2541,22 @@ export class Engine {
   private async sendLive(key: string, v: LiveValue): Promise<CoalescedResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false };
+    const gone = (reason: string): CoalescedResult => {
+      this.notSent(key, reason);
+      return { ok: false };
+    };
+    if (this.asked.stepped(v.change)) return gone(OVER_TEXT.newer);
     const f = this.fittingAt(conn, v.address);
     if (f !== undefined) {
-      const gone = (reason: string): CoalescedResult => {
-        this.notSent(key, reason);
-        return { ok: false };
-      };
       return this.inTurnFor(conn, v.change, gone, () => this.sendLiveFive(conn, f, key, v));
     }
     const a = short(v.address);
+    if (v.change.off && v.address === TAPE_B && conn.tapeB.held) {
+      // Let go at off as its driver began to be looked at: its outputs are not one light for now.
+      const off = this.heldTapeB(conn).map((n) => ({ id: 'OFF', address: short(n) }) as const);
+      const tx = txOf(off, v.source, 'level');
+      return this.liveResult(key, v, await this.queue(conn, tx, v.change));
+    }
     const now = this.clock.now();
     let cmds: Command[];
     let label: string;
@@ -3236,7 +3245,7 @@ export class Engine {
     }
     if (r.kind === 'failed') return { refused: `The plan could not be checked: ${r.reason}` };
     if (r.kind === 'stopped') return { refused: 'The check was stopped.' };
-    return { changes: changesText(plan, r.notes) };
+    return { changes: changesText(r.notes, plan.periodMs !== undefined) };
   }
 
   /** Check a plan without running it (SPEC R4.2, ADR 0005). */
@@ -3393,20 +3402,20 @@ export class Engine {
               kind,
               name,
               outcome: 'finished',
-              text: `Finished after ${timeText(took)}, ${timeText(Math.max(0, took - plan.endMs))} after its planned end. Every change was sent. The latest went out ${timeText(late)} after its time.${changesText(plan, r.notes)}${conn.tapeB.held ? ' Tape B was left alone.' : ''}${wall}`,
+              text: `Finished after ${timeText(took)}, ${timeText(Math.max(0, took - plan.endMs))} after its planned end. Every change was sent. The latest went out ${timeText(late)} after its time.${changesText(r.notes)}${conn.tapeB.held ? ' Tape B was left alone.' : ''}${wall}`,
             }
           : r.kind === 'refused'
             ? {
                 kind,
                 name,
                 outcome: 'refused',
-                text: `Stopped at a refusal: ${r.reason}${changesText(plan, r.notes)}`,
+                text: `Stopped at a refusal: ${r.reason}${changesText(r.notes)}`,
               }
             : {
                 kind,
                 name,
                 outcome: 'stopped',
-                text: `Stopped: ${job.why ?? 'stopped'}${changesText(plan, r.notes)}${wall}`,
+                text: `Stopped: ${job.why ?? 'stopped'}${changesText(r.notes)}${wall}`,
               };
       if (r.kind === 'refused') this.notice(`${name}: ${r.reason}`);
     }).then(ended, (e: unknown) => {

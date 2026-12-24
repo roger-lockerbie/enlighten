@@ -23,6 +23,8 @@ export interface Reach {
 export interface Change extends Reach {
   readonly place: number;
   readonly source: Source;
+  /** True for the value of a control that a person moves. A stop of a run is not about it. */
+  readonly control?: boolean;
 }
 
 /** The place in the order that a request keeps while it is tried again. */
@@ -70,6 +72,11 @@ export class Asked {
    * leave it as it is. Neither takes the place of a control's last value.
    */
   private readonly replaced: Record<Part, Places> = { level: new Map(), colour: new Map() };
+  /** The places of the last two steps up or down that reached each light. */
+  private readonly steps: Record<Part, Map<number | 'all', readonly number[]>> = {
+    level: new Map(),
+    colour: new Map(),
+  };
   /** The last stop, and the last that ended scripts too. */
   private stopped = 0;
   private halted = 0;
@@ -82,11 +89,12 @@ export class Asked {
   /**
    * Note a change. Gives its place. `open` is for one that can be refused, until `settle` or `undo`.
    * `replaces` says which lights it sets by itself, for each part, when that is not all that it reaches.
+   * A step sets none: it goes on from where they are.
    */
   note(
     { lights, sets, off }: Reach,
     open = false,
-    replaces: Readonly<Record<Part, Lights>> = { level: lights, colour: lights },
+    replaces: Readonly<Record<Part, Lights>> | 'step' = { level: lights, colour: lights },
   ): number {
     const n = ++this.last;
     const add = (m: Places, x: number | 'all'): void => {
@@ -97,13 +105,26 @@ export class Asked {
       for (const part of sets) add(this.changed[part], x);
       if (off) add(this.dark, x);
     }
-    for (const part of sets) for (const x of eachOf(replaces[part])) add(this.replaced[part], x);
+    for (const part of sets) {
+      if (replaces !== 'step') for (const x of eachOf(replaces[part])) add(this.replaced[part], x);
+      else
+        for (const x of eachOf(lights)) {
+          const { [part]: m } = this.steps;
+          m.set(x, [...(m.get(x) ?? []), n].slice(-2));
+        }
+    }
     return n;
   }
 
   /** Take back a change that was refused. What it would have ended stands again. */
   undo(place: number): void {
     this.close(place, false);
+    for (const m of Object.values(this.steps))
+      for (const [x, at] of m)
+        m.set(
+          x,
+          at.filter((n) => n !== place),
+        );
   }
 
   /** A change was not refused, so it stands for good. */
@@ -121,7 +142,7 @@ export class Asked {
       }
   }
 
-  /** Note a stop. What waits is not sent after it, but for a line of a script that goes on. */
+  /** Note a stop. What waits is not sent after it, but for a script or a control when only a run stops. */
   stop(scripts = true): void {
     this.stopped = ++this.last;
     if (scripts) this.halted = this.last;
@@ -152,9 +173,27 @@ export class Asked {
       eachOf(c.lights).some((x) => after(m, x) || after(m, 'all'));
     return (
       this.halted > c.place ||
+      this.stepped(c) ||
       (c.sets.includes('level') && since(this.dark)) ||
       c.sets.some((part) => since(this.replaced[part]))
     );
+  }
+
+  /**
+   * Whether a person has gone on by steps since the value of a control, as a dimmer held down does: two or
+   * more for one of its lights. They are ahead of a value that has not gone yet, so it would go out behind
+   * them and undo what the person sees. One step leaves it. Any number leave a light let go at off.
+   */
+  stepped(c: Change): boolean {
+    if (c.off) return false;
+    return c.sets.some((part) => {
+      const { [part]: m } = this.steps;
+      const all = m.get('all') ?? [];
+      return eachOf(c.lights).some((x) => {
+        const at = x === 'all' ? all : [...(m.get(x) ?? []), ...all];
+        return at.filter((n) => n > c.place).length > 1;
+      });
+    });
   }
 
   /** The lights, of some, that a change still stands for. */
@@ -173,7 +212,8 @@ export class Asked {
     const dark = [...this.dark.values()].some((n) => lastOf(n) > c.place);
     if (none && why.includes('off')) return 'off';
     if (c.lights === 'all' && dark && c.sets.includes('level')) return 'off';
-    if ((c.source === 'script' ? this.halted : this.stopped) > c.place) return 'stopped';
+    const goesOn = c.source === 'script' || c.control === true;
+    if ((goesOn ? this.halted : this.stopped) > c.place) return 'stopped';
     return none ? 'newer' : undefined;
   }
 }

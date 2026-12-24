@@ -35,9 +35,18 @@ export interface RunEnv {
   progress?(row: number, cycle: number, lateMs: number): void;
 }
 
+/** Where the governor first changed something in one way, from the start of the run, and how often. */
+export interface RunNote {
+  readonly atMs: number;
+  readonly address: number;
+  readonly times: number;
+}
+/** What the governor changed in a run, by what it says of it, in the order it came. */
+export type RunNotes = ReadonlyMap<string, RunNote>;
+
 export type RunResult = {
-  /** What the governor changed in the rows, by row. Left out when it changed nothing. */
-  readonly notes?: ReadonlyMap<number, string>;
+  /** Left out when the governor changed nothing. */
+  readonly notes?: RunNotes;
 } & (
   | { readonly kind: 'done'; readonly lateMs: number; readonly endedAt: number }
   | { readonly kind: 'stopped'; readonly lateMs: number }
@@ -60,7 +69,7 @@ export async function runPlan(
   until = Infinity,
 ): Promise<RunResult> {
   let late = 0;
-  const notes = new Map<number, string>();
+  const notes = new Map<string, RunNote>();
   const told = () => (notes.size === 0 ? {} : { notes });
   const done = (): RunResult => ({ kind: 'done', lateMs: late, endedAt: env.now(), ...told() });
   const stopped = (): RunResult => ({ kind: 'stopped', lateMs: late, ...told() });
@@ -80,7 +89,14 @@ export async function runPlan(
         began = env.now();
         const r = await env.submitRow(row);
         if (r.kind === 'done') {
-          if (r.note !== undefined && !notes.has(i)) notes.set(i, r.note);
+          if (r.note !== undefined) {
+            const first = notes.get(r.note) ?? {
+              atMs: due - start,
+              address: row.address,
+              times: 0,
+            };
+            notes.set(r.note, { ...first, times: first.times + 1 });
+          }
           break;
         }
         if (env.stopped() || r.kind === 'dropped') return stopped();

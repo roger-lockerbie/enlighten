@@ -909,6 +909,29 @@ describe('a change that did not happen', () => {
         }
   });
 
+  it('refused, leaves a slider’s value waiting for the flash limit when that holds it', async () => {
+    const b = await bench('C5');
+    await b.ask(yellow);
+    await b.clock.advance(3000);
+    for (let i = 0, ok = true; ok; i++) {
+      if (i > 12) throw new Error('never held');
+      await b.ask(off(short(1), true));
+      await b.clock.advance(60);
+      ok = (await b.ask(on(1))).ok;
+    }
+    const said = () => b.engine.snapshot().feedback.find((f) => f.key === 'level:1');
+    b.start(b.engine.request({ kind: 'level', address: 1, arc: 60 }, 'ui'));
+    await b.clock.advance(20);
+    expect(said()?.state).toBe('waiting');
+    expect((await b.ask(max(1))).ok).toBe(false);
+    await b.clock.advance(20);
+    expect(said()?.state).toBe('waiting');
+    await b.clock.advance(4000);
+    expect(b.lit('B')).toEqual([60]);
+    expect(said()).toMatchObject({ state: 'sent', text: 'Sent level 60.' });
+    b.engine.dispose();
+  });
+
   it('refused, does not put a slider’s 0 back over a look asked for since, or after a stop', async () => {
     const look: Intent = { kind: 'apply', address: 1, arc: 140 };
     for (const hasseb of [false, true])
@@ -1118,6 +1141,65 @@ describe('a slider let go at off or lower, whose value has given way', () => {
         }
   });
 
+  it('does not come back over a light that has been dimmed since, step by step', async () => {
+    const step: Intent = {
+      kind: 'commands',
+      light: true,
+      commands: [{ id: 'DOWN', address: short(1) }],
+    };
+    for (const type of ['C5', '5C'] as const)
+      for (const what of ['slider', 'scene', ...(type === 'C5' ? ['refused'] : [])])
+        for (const to of [190, 0]) {
+          const b = await bench(type, true);
+          await letGo(b, type === 'C5' ? yellow : white(1), to);
+          // The steps come after the slider, or after something that it gave way to and that then failed.
+          if (what !== 'slider') await b.clock.advance(500);
+          if (what === 'scene') b.start(b.engine.sceneRecall(short(1), 3, FADE, 'ui'));
+          if (what === 'refused') b.start(b.engine.request(max(1), 'ui'));
+          await b.clock.advance(what === 'slider' ? 100 : 300);
+          let low = Infinity;
+          for (let i = 0; i < 40; i++) {
+            if (i < 10) b.start(b.engine.request(step, 'switch'));
+            await b.clock.advance(200);
+            if (i === 9) low = Math.max(...b.lit('B'));
+          }
+          // Once the hand is off the dimmer, the light goes on down at most. It does not jump up. A DOWN
+          // that comes as a light fades to off leaves it at its lowest level.
+          const name = `${type} ${what} ${String(to)}`;
+          expect(Math.max(...b.lit('B')), name).toBeLessThanOrEqual(to === 0 ? 1 : low);
+          b.engine.dispose();
+        }
+  });
+
+  it('is off for all five outputs when the driver begins to be looked at before it goes', async () => {
+    for (const colour of [{ mirek: 250 }, { channels: [0, 254, 0, 0, 0, 0] as const }])
+      for (const gap of [0, 100]) {
+        const b = await bench('5C', true);
+        await letGo(b, { kind: 'apply', address: 1, arc: 180, ...colour }, 0);
+        await b.clock.advance(gap);
+        b.start(b.engine.rescan('ui'));
+        await b.clock.advance(60_000);
+        expect(b.lit('B'), String(gap)).toEqual(DARK);
+        expect(b.engine.snapshot().feedback.find((f) => f.key === 'level:1')).toMatchObject({
+          text: 'Sent level 0.',
+        });
+        b.engine.dispose();
+      }
+  });
+
+  it('goes on in 5C after Stop, which ends a run and not what a control was set to', async () => {
+    for (const to of [0, 60])
+      for (const gap of [0, 100, 400]) {
+        const b = await bench('5C', true);
+        await letGo(b, green, to);
+        await b.clock.advance(gap);
+        b.engine.stopRun();
+        await b.clock.advance(9000);
+        expect(Math.max(...b.lit('B')), `${String(to)} ${String(gap)}`).toBe(to);
+        b.engine.dispose();
+      }
+  });
+
   it('does not light the tape again once its driver has been checked', async () => {
     for (const type of ['C5', '5C'] as const)
       for (const refused of [0, 2])
@@ -1134,6 +1216,31 @@ describe('a slider let go at off or lower, whose value has given way', () => {
           b.engine.dispose();
         }
   });
+});
+
+it('a colour picked right after Panic and Resume does not light tape B again', async () => {
+  const picks: Intent[] = [
+    { kind: 'tc', address: 1, mirek: 330 },
+    { kind: 'rgbwaf', address: 1, channels: [254, 0, 0, 0, 0, 0] },
+    { kind: 'apply', address: 1, mirek: 330 },
+  ];
+  for (const type of ['C5', '5C'] as const)
+    for (const pick of picks)
+      for (const gap of [0, 200]) {
+        const b = await bench(type, true);
+        for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 180, mirek: 250 });
+        await b.clock.advance(3000);
+        b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+        await b.clock.advance(100);
+        b.start(b.engine.panic());
+        await b.clock.advance(gap);
+        b.engine.resume('ui');
+        b.start(b.engine.request(pick, 'ui'));
+        await b.clock.advance(30_000);
+        const name = `${type} ${pick.kind} ${String(gap)}`;
+        expect(b.lit('B').map(Boolean), name).not.toContain(true);
+        b.engine.dispose();
+      }
 });
 
 it('a scene asked for after a change of output order comes once the driver has been checked', async () => {
