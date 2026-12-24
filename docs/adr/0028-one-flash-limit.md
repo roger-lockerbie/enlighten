@@ -52,7 +52,7 @@ It counts changes, not samples:
 - In the room, what a change does at once counts as well as its end, because another light may be fading the other way.
 - A transaction that only switches off is never refused.
 
-Gear the scan could not read counts one turn for each command that reaches it. So does gear the scan may have missed, for a group or a broadcast, until a scan settles it. When one of tape B's five outputs is unread, the five count as one unread light. A frame that fails on its way leaves the gear unread, and in every group if the frame could change its groups. The room is added up without unread gear, because a light taken to be on, and not on, would hide what the others do. No query gives a driver's last active level, so going to it leaves the light not known until this session has set a level.
+Gear the scan could not read counts one turn for each command that reaches it. So does gear the scan may have missed, for a group or a broadcast, until a scan settles it. When one of tape B's five outputs is unread, the five count as one unread light. A frame that fails on its way leaves the gear unread, and in every group if the frame could change its groups. The room is then added up twice, and either sum can refuse. One leaves unread gear out, because a light taken to be on, and not on, would hide what the others do. The other has it as modelled, because while one light fades up, each step down of another is a flash, and a sum without the fade does not show it. No query gives a driver's last active level, so going to it leaves the light not known until this session has set a level.
 
 `src/safety/rate/flash.ts` is the whole of it.
 
@@ -91,10 +91,10 @@ The same file holds the other half of the promise: with no fade running, a chang
 - `FADE_BEHAVIOUR_CONFIRMED`, the holding rules and the question about whether the operator can see the lights are gone.
 - S9-P1, the disagreement between the old guard and its checker, goes with them.
 
-## Open: a rare fourth flash, with a fade running
+## Open: more than three flashes, with a fade running
 
-A run of 32,000 random streams for each property on hardware found three ways a fourth flash gets through. Each needs a fade under way. Together they came up six times. They are not accepted. They wait for the owner, and the property tests still fail on them.
+Long runs of random streams on hardware, and a review that built streams to do it, found three ways past three flashes that are left. Each needs a fade under way. Random streams met them four times in 384,000. They are not accepted. They wait for the owner, and the property tests still fail on them.
 
-- **A driver that is not known (S12b-P4).** After a frame that failed, and until the next scan, its driver counts one turn for each command, which is the rule the owner approved. As it fades it can make two in the room: down at once with one light, then up with the other. Counting two would close it. It would also hold group commands to three a second after a lost reply, or while a scan is in doubt, whatever they did.
-- **The hasseb's timing (S12b-P5).** A frame's time is known to about 0.15 s, so a dip just over 10% in the middle of a fade can be read as just under.
-- **Five outputs in 5C (S12b-P6).** Switching one output off as others fade adds a turn, and switching off is never refused. A fade that was rising when it was judged can then be cut short by the next change, and end lower.
+- **The hasseb's timing (S12b-P5).** A report comes 121 to 173 ms after the write, and where in that time the frame goes out is not known. While one light fades, another that steps the other way as fast as the bus goes makes a dip at each step, and its size depends on that time. The limit takes one time, so it misses some. With every driver known, 23 runs of 60 in 5C went over three flashes, and the worst second had five and a half. With both tapes it was about one run in seven, and four flashes. Judging each step at the earliest and the latest time would close it. It would also refuse some steps that make no flash. Measuring when the hasseb sends would settle most of it.
+- **Five outputs in 5C (S12b-P6).** Switching one output off as others fade adds a turn, and switching off is never refused. The list above says it can make a fourth flash. Switched off one by one, the five outputs made a fifth on DALI's own pace. A fade that was rising when it was judged can then be cut short by the next change, and end lower.
+- **A frame that is lost on its way (S12b-P4, S12b-E1).** Its driver is not where the model has it until it is read again. The second sum of the room does not help, because it adds up the wrong model. With a lost SET FADE TIME, half the runs at the hasseb's pace went over and nothing was refused. The engine now reads the driver again by itself once the bus is idle, which takes several seconds through the hasseb. Until then the gap is there.

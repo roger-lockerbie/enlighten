@@ -152,6 +152,13 @@ This is less protection than before. Accepted by the owner:
 - Switching off is never refused, so it can add to a flash already under way. In the room it can make a fourth flash in a second. It cannot go on, because a light has to come on again first.
 - Through the hasseb, a turn is timed by the report. Seven turns noted over a second can have been up to about 0.15 s closer together on the tape.
 
+Not accepted, and waiting for the owner (`docs/SECURITY_FINDINGS.md`):
+
+- In 5C, one change from one white to the other makes a flash that is not counted (S12b-1). Swapped as fast as the hasseb goes, that is up to 4 a second.
+- Through the hasseb, while one light fades and another steps the other way at the speed of the bus, up to five and a half flashes a second in the simulator (S12b-P5).
+- In 5C, switching the outputs off one by one while others fade can make a fifth flash (S12b-P6).
+- After a frame that was lost on its way, a driver is not where the app takes it to be, and can flash uncounted. The app reads it again once the bus is idle. For a person who carries on without a pause, that is until they stop (S12b-P4, S12b-E1).
+
 Sensitivity below three flashes a second is uncommon, and not absent (`docs/research/effects.md`). The manual says to keep fast sequences off the real tapes when a person sensitive to flashing light is in the room.
 
 ### 3.7 Supply chain
