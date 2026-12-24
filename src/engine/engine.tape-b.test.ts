@@ -334,6 +334,26 @@ describe('a colour chosen with a fade set on tape B in 5C', () => {
     b.engine.dispose();
   });
 
+  it.each([
+    ['a fade time', { kind: 'standard', value: 6 }],
+    ['an extended fade time', { kind: 'extended', value: 0x23 }],
+  ] as const)('keeps %s while the control moves', async (_, fadeSet) => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 180, mirek: WHITE_LIMITS.coolest });
+    await b.ask({ kind: 'apply', address: 1, fade: fadeSet });
+    await b.clock.advance(1000);
+    // Two values 150 ms apart.
+    await b.ask(white(WHITE_LIMITS.warmest - 20));
+    await b.clock.advance(150);
+    await b.ask(white(WHITE_LIMITS.warmest));
+    await b.clock.advance(500);
+    const [, , , warm = 0, cool = 0] = lit(b);
+    // In a sequence they would be there by now.
+    expect(warm).toBeLessThan(90);
+    expect(cool).toBeGreaterThan(120);
+    b.engine.dispose();
+  });
+
   it('gives a single choice at once when no fade is set', async () => {
     const b = await bench();
     await b.ask({ kind: 'apply', address: 1, arc: 180, mirek: WHITE_LIMITS.coolest });
@@ -341,6 +361,14 @@ describe('a colour chosen with a fade set on tape B in 5C', () => {
     await b.ask(white(WHITE_LIMITS.warmest));
     await b.idle();
     expect(lit(b)).toEqual([0, 0, 0, 180, 0]);
+    // The next one comes a third of a second later, from a person and not from a control that moves.
+    const sent = await b.frames(async () => {
+      await b.clock.advance(330);
+      await b.ask(white(WHITE_LIMITS.coolest));
+      await b.idle();
+    });
+    expect(sent).toHaveLength(2);
+    expect(lit(b)).toEqual([0, 0, 0, 0, 180]);
     b.engine.dispose();
   });
 });
@@ -375,23 +403,185 @@ describe('fast changes of colour on tape B in 5C', () => {
     b.engine.dispose();
   });
 
-  it('applies two looks in turn, three times a second', async () => {
+  const look = (i: number): Intent => ({
+    kind: 'apply',
+    address: 1,
+    arc: 180,
+    mirek: i % 2 === 0 ? 370 : 160,
+  });
+  /** Two looks in turn. How long each took to be answered. */
+  async function applied(every: number, fade?: number) {
     const b = await bench();
-    await b.ask({ kind: 'apply', address: 1, arc: 180, mirek: 160 });
+    await b.ask(look(1));
+    if (fade !== undefined)
+      await b.ask({ kind: 'apply', address: 1, fade: { kind: 'extended', value: fade } });
     await b.clock.advance(2000);
     const start = b.clock.now();
+    const took: number[] = [];
     for (let i = 0; i < 12; i++) {
-      await b.clock.advanceTo(Math.max(b.clock.now(), start + i * 360));
-      const r = await b.ask({
-        kind: 'apply',
-        address: 1,
-        arc: 180,
-        mirek: i % 2 === 0 ? 370 : 160,
-      });
-      expect(r, String(i)).toMatchObject({ ok: true });
+      await b.clock.advanceTo(Math.max(b.clock.now(), start + i * every));
+      const from = b.clock.now();
+      expect(await b.ask(look(i)), String(i)).toMatchObject({ ok: true });
+      took.push(b.clock.now() - from);
+    }
+    b.engine.dispose();
+    return Math.max(...took);
+  }
+
+  it('applies two looks in turn, three times a second, with no wait', async () => {
+    expect(await applied(360)).toBeLessThan(100);
+  });
+
+  it('applies them late, and loses none, where the limit holds one', async () => {
+    // Four a second is more than three flashes.
+    expect(await applied(250)).toBeLessThan(500);
+    // A 0.2 s fade makes three turns of each: up as the first white starts, down, and up again.
+    expect(await applied(450, 0x11)).toBeLessThan(500);
+  });
+
+  /** Looks in turn until the limit holds one. The tape shows `before`, and that look would be `after`. */
+  async function held() {
+    const b = await bench();
+    await b.ask(look(1));
+    await b.clock.advance(2000);
+    const shown = [b.levels()];
+    for (let i = 0; i < 8; i++) {
+      const st = { done: false };
+      const last = b.engine.request(look(i), 'ui');
+      void last.then(() => (st.done = true));
+      await b.clock.advance(120);
+      const { done } = st;
+      if (!done) return { b, last, before: shown.at(-1), after: shown.at(-2) };
+      expect(await last).toMatchObject({ ok: true });
+      shown.push(b.levels());
+    }
+    throw new Error('none was held');
+  }
+
+  it('gives way to a newer change, and to a stop, while it waits', async () => {
+    const newer = await held();
+    await newer.b.ask({ kind: 'commands', commands: [{ id: 'OFF', address: broadcast }] });
+    expect(await newer.b.drive(newer.last)).toMatchObject({ ok: false, kind: 'dropped' });
+    await newer.b.clock.advance(3000);
+    expect(newer.b.levels()).toEqual([0, 0, 0, 0, 0]);
+    newer.b.engine.dispose();
+
+    const stopped = await held();
+    stopped.b.engine.stopRunners('test');
+    expect(await stopped.b.drive(stopped.last)).toMatchObject({ ok: false, reason: 'Stopped.' });
+    await stopped.b.clock.advance(3000);
+    expect(stopped.b.levels()).toEqual(stopped.before);
+    stopped.b.engine.dispose();
+
+    const panicked = await held();
+    await panicked.b.drive(panicked.b.engine.panic());
+    expect(await panicked.b.drive(panicked.last)).toMatchObject({ ok: false });
+    panicked.b.engine.resume('ui');
+    await panicked.b.clock.advance(3000);
+    expect(panicked.b.levels()).toEqual([0, 0, 0, 0, 0]);
+    panicked.b.engine.dispose();
+  });
+
+  it('waits on while another light or a question is asked for', async () => {
+    const { b, last, before, after } = await held();
+    expect(before).not.toEqual(after);
+    await b.ask({ kind: 'level', address: 0, arc: 90 });
+    await b.ask({ kind: 'commands', commands: [{ id: 'QUERY_STATUS', address: short(1) }] });
+    expect(await b.drive(last)).toMatchObject({ ok: true });
+    expect(b.levels()).toEqual(after);
+    b.engine.dispose();
+  });
+
+  it('keeps an OFF typed after a look behind it, while the bus is busy', async () => {
+    const b = await bench();
+    await b.ask(look(1));
+    await b.clock.advance(2000);
+    for (const off of [
+      { kind: 'raw', a: 0xff, b: 0 },
+      { kind: 'commands', commands: [{ id: 'OFF', address: broadcast }] },
+    ] as Intent[]) {
+      const all = [0, 1, 2, 3].map((i) => b.engine.request(look(i), 'ui'));
+      // One frame on the bus, so the looks and the OFF wait for it.
+      all.push(b.engine.request({ kind: 'raw', a: 0x01, b: 0x90 }, 'ui'));
+      all.push(b.engine.request(off, 'console'));
+      await b.drive(Promise.all(all));
+      await b.clock.advance(3000);
+      expect(b.levels()).toEqual([0, 0, 0, 0, 0]);
     }
     b.engine.dispose();
   });
+});
+
+/** A run that is late can have a row held for most of a second, which is no reason to end it. */
+describe('fast colours in a sequence through the hasseb, with tape B in 5C', () => {
+  it('goes on to the end, late, where the limit holds a step', async () => {
+    let hw: FakeHardware | undefined;
+    const b = await bench({
+      tapeB: '5C',
+      make: (clock) =>
+        (hw = new FakeHardware(Simulator.bench({ tapeB: '5C', at: 0 }), clock, HASSEB_MEAN)),
+    });
+    if (hw === undefined) throw new Error('no hardware');
+    hw.engine = b.engine;
+    await b.drive(b.engine.setTarget('hardware', 'ui'));
+    await b.settle();
+    await b.clock.advance(3000);
+    for (const address of [0, 1]) {
+      await b.ask({ kind: 'level', address, arc: 140 });
+      await b.clock.advance(1500);
+    }
+    await b.clock.advance(3000);
+    const to = (arc: number, ch: readonly number[]) => ({
+      target: short(1),
+      arc,
+      colour: { kind: 'rgbwaf', channels: [...ch, 255, 255, 255] },
+      durationMs: 300,
+    });
+    const steps = Array.from({ length: 5 }, () => [to(200, [0, 0, 254]), to(150, [254, 0, 0])]);
+    const def = { kind: 'sequence', sequence: { name: 'Swap', steps: steps.flat() } };
+    expect(await b.drive(b.engine.runDesign(def as unknown as RunDef, 'ui'))).toEqual({ ok: true });
+    await b.settle();
+    expect(b.engine.snapshot().lastRun).toMatchObject({ outcome: 'finished' });
+    b.engine.dispose();
+  });
+});
+
+/** ADR 0028: how the room looks between two tapes is not counted, and C5 runs as it did before. */
+describe('two tapes that fade into each other', () => {
+  it.each(['C5', '5C'] as const)(
+    'run at 0.6 s a step in %s, to the end and on time',
+    async (tapeB) => {
+      const b = await bench({ tapeB });
+      for (const address of [0, 1]) await b.ask({ kind: 'level', address, arc: 120 });
+      await b.clock.advance(3000);
+      const a = (arc: number) => ({
+        target: short(0),
+        arc,
+        colour: { kind: 'none' },
+        durationMs: 600,
+      });
+      const other = (arc: number, colour: object) => ({
+        target: short(1),
+        arc,
+        colour,
+        durationMs: 600,
+        together: true,
+      });
+      const red = { kind: 'rgbwaf', channels: [254, 0, 0, 255, 255, 255] };
+      const pass = [a(160), other(0, red), a(0), other(160, { kind: 'tc', mirek: 160 })];
+      const def = {
+        kind: 'sequence',
+        sequence: { name: 'Cross', steps: [...pass, ...pass, ...pass] },
+      };
+      expect(await b.drive(b.engine.runDesign(def as unknown as RunDef, 'ui'))).toEqual({
+        ok: true,
+      });
+      await b.settle();
+      expect(b.engine.snapshot().lastRun).toMatchObject({ outcome: 'finished' });
+      expect(b.engine.snapshot().lastRun?.text).toContain('0 s after its planned end');
+      b.engine.dispose();
+    },
+  );
 });
 
 describe('the flash limit on tape B after its light type is changed', () => {

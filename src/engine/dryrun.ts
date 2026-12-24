@@ -10,7 +10,6 @@
 import { VirtualClock, flushMicrotasks, type Clock } from '../bus/clock.ts';
 import { Scheduler } from '../bus/scheduler.ts';
 import type { BusTiming } from '../bus/timing.ts';
-import type { Command } from '../dali/codec.ts';
 import { rowCommands, type Plan } from '../design/plan.ts';
 import { Governor } from '../safety/governor.ts';
 import { applySafetyProfile, patient, scan, type Submit } from '../safety/profile.ts';
@@ -92,8 +91,7 @@ export async function dryRun(o: DryRunOptions, plan: Plan): Promise<DryRunResult
         patienceMs: 0,
         submitRow: (row) => {
           const cmds = rowCommands(row, o.auto(row.address));
-          const go = (c: readonly Command[]) => raw(txOf(c, o.source, 'dry run'));
-          return row.five === undefined ? go(cmds) : eitherWay(cmds, go);
+          return raw((row.five === undefined ? txOf : eitherWay)(cmds, o.source, 'dry run'));
         },
       },
       plan,

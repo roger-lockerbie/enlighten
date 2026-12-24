@@ -114,7 +114,7 @@ import type { Sequence } from '../design/sequence.ts';
 import { timeText } from '../design/text.ts';
 import { driversFrom } from './drivers.ts';
 import { dryRun } from './dryrun.ts';
-import { ROW_PATIENCE_MS, runPlan } from './runner.ts';
+import { ROW_PATIENCE_5C_MS, ROW_PATIENCE_MS, runPlan } from './runner.ts';
 import {
   fiveLevels,
   readSlots,
@@ -471,7 +471,10 @@ const REBUILD_RETRY_MS = 250;
 /** How much sooner than the gear's 200 ms the engine starts a new DAPC sequence. */
 const SEQUENCE_MARGIN_MS = 100;
 /** A colour that comes this soon after the one before is from a control that is moving. */
-const MOVING_MS = 400;
+const MOVING_MS = 250;
+
+/** How long an Apply from the page to tape B in 5C waits for the flash limit before it is given up. */
+const APPLY_PATIENCE_MS = 1000;
 
 /** A visible page sends a heartbeat every second. Three seconds without one stops runners (SPEC S4.6). */
 export const HEARTBEAT_LIMIT_MS = 3000;
@@ -589,6 +592,9 @@ export class Engine {
   private readonly feedback = new Map<string, ControlFeedback>();
   /** When each address last took a live DAPC, for the DAPC sequence. */
   private readonly lastLiveDapc = new Map<number, number>();
+  /** How many changes have been asked for, by address, and that may reach any light. */
+  private readonly asked = new Map<number, number>();
+  private askedOfAll = 0;
   /** When a colour control last asked for a change of tape B in 5C. */
   private lastColourFive = -Infinity;
   private monitorSeq = 0;
@@ -1411,6 +1417,15 @@ export class Engine {
     return next;
   }
 
+  /**
+   * Send commands as they are. One that changes light goes after the changes to tape B's outputs that
+   * were asked for before it, or an OFF typed after a look would go first and the look would undo it.
+   */
+  private inOrder(conn: Conn, tx: Transaction, changes: boolean): Promise<TxResult> {
+    const go = () => conn.scheduler.submit(tx);
+    return changes && this.fitting(conn) !== undefined ? this.inTurn(conn, go) : go();
+  }
+
   /** Commands that name lights, worked out for tape B's outputs when they reach it. */
   private forOutputs(
     conn: Conn,
@@ -1795,6 +1810,7 @@ export class Engine {
   // Requests
 
   async request(intent: Intent, source: Source): Promise<RequestResult> {
+    this.noteAsked(intent);
     const conn = this.active();
     if (conn === undefined) return { ok: false, reason: 'Hardware: disconnected.' };
     // Said here first, or a colour would be refused for what a driver in the other type lacks.
@@ -1857,33 +1873,11 @@ export class Engine {
         return { ok: true, answers: [], queued: true };
       }
       case 'apply': {
-        const f = this.fittingAt(conn, intent.address);
-        if (f !== undefined)
-          return this.inTurn(conn, async () => {
-            const b = this.buildApply(conn, f, intent);
-            if (typeof b === 'string') return { ok: false, reason: b };
-            if (b.commands.length === 0) {
-              if (b.light.arc > 0) return { ok: false, reason: 'Nothing to apply.' };
-              this.keepAsked(conn, b.light, b.levels);
-              return {
-                ok: true,
-                answers: [],
-                shown: 'The light is off. It keeps this colour for when it is on.',
-              };
-            }
-            return this.sendFive(conn, b, () =>
-              eitherWay(b.commands, (c) => conn.scheduler.submit(txOf(c, source, 'apply'))),
-            );
-          });
-        const cmds = this.compileApply(conn, intent);
-        if (typeof cmds === 'string') return { ok: false, reason: cmds };
-        if (cmds.length === 0) return { ok: false, reason: 'Nothing to apply.' };
-        const r = fromTx(await conn.scheduler.submit(txOf(cmds, source, 'apply')));
-        if (!r.ok || intent.channels === undefined) return r;
-        if (this.near(conn, intent.address, intent.channels)) return { ...r, shown: NEAR_SENT };
-        return intent.arc === undefined && this.partWhite(conn, intent.address, intent.channels)
-          ? { ...r, shown: WHITE_SENT }
-          : r;
+        // Tape B in 5C makes more turns for one look than one driver does, so a look can be held at a
+        // pace a person reaches. The console waits by itself, and says so.
+        const waits = source === 'ui' && this.fittingAt(conn, intent.address) !== undefined;
+        const go = () => this.apply(conn, intent, source);
+        return waits ? this.whenAllowed(intent.address, go) : go();
       }
       case 'raw': {
         const frame: Frame = { a: intent.a & 0xff, b: intent.b & 0xff };
@@ -1895,7 +1889,7 @@ export class Engine {
           expectReply: (s?.reply ?? 'none') !== 'none',
         };
         const tx: Transaction = { frames: [f], source, label: `raw ${frameText(frame)}` };
-        return fromTx(await conn.scheduler.submit(tx));
+        return fromTx(await this.inOrder(conn, tx, s !== undefined && LIGHT_CHANGING.has(s.id)));
       }
       case 'commands': {
         if (intent.commands.some((c) => c.id === 'RESET'))
@@ -1944,9 +1938,80 @@ export class Engine {
         } catch (e) {
           return { ok: false, reason: e instanceof Error ? e.message : String(e) };
         }
-        return fromTx(await conn.scheduler.submit(tx));
+        const changes = intent.commands.some((c) => LIGHT_CHANGING.has(c.id));
+        return fromTx(await this.inOrder(conn, tx, changes));
       }
     }
+  }
+
+  /** Send a look to one light, in one transaction. */
+  private async apply(
+    conn: Conn,
+    intent: Extract<Intent, { kind: 'apply' }>,
+    source: Source,
+  ): Promise<RequestResult> {
+    const f = this.fittingAt(conn, intent.address);
+    if (f !== undefined)
+      return this.inTurn(conn, async () => {
+        const b = this.buildApply(conn, f, intent);
+        if (typeof b === 'string') return { ok: false, reason: b };
+        if (b.commands.length === 0) {
+          if (b.light.arc > 0) return { ok: false, reason: 'Nothing to apply.' };
+          this.keepAsked(conn, b.light, b.levels);
+          return {
+            ok: true,
+            answers: [],
+            shown: 'The light is off. It keeps this colour for when it is on.',
+          };
+        }
+        return this.sendFive(conn, b, () =>
+          conn.scheduler.submit(eitherWay(b.commands, source, 'apply')),
+        );
+      });
+    const cmds = this.compileApply(conn, intent);
+    if (typeof cmds === 'string') return { ok: false, reason: cmds };
+    if (cmds.length === 0) return { ok: false, reason: 'Nothing to apply.' };
+    const r = fromTx(await conn.scheduler.submit(txOf(cmds, source, 'apply')));
+    if (!r.ok || intent.channels === undefined) return r;
+    if (this.near(conn, intent.address, intent.channels)) return { ...r, shown: NEAR_SENT };
+    return intent.arc === undefined && this.partWhite(conn, intent.address, intent.channels)
+      ? { ...r, shown: WHITE_SENT }
+      : r;
+  }
+
+  /**
+   * Try a change to one light again at the time the flash limit gives, so that it comes a little late
+   * and is not lost. A newer change to that light, a stop or a panic ends the wait.
+   */
+  private async whenAllowed(
+    address: number,
+    go: () => Promise<RequestResult>,
+  ): Promise<RequestResult> {
+    const { stops } = this;
+    const asked = this.askedOf(address);
+    const giveUpAt = this.clock.now() + APPLY_PATIENCE_MS;
+    for (;;) {
+      const r = await go();
+      if (r.ok || r.retryAt === undefined || r.retryAt > giveUpAt) return r;
+      await this.wait(Math.max(1, r.retryAt - this.clock.now()));
+      if (this.stops !== stops) return { ok: false, kind: 'dropped', reason: 'Stopped.' };
+      if (this.askedOf(address) !== asked)
+        return { ok: false, kind: 'dropped', reason: 'A newer change took its place.' };
+    }
+  }
+
+  /** How many changes have been asked for that reach a light. */
+  private askedOf(address: number): number {
+    return (this.asked.get(address) ?? 0) + this.askedOfAll;
+  }
+
+  /** Note that a change was asked for, so one that waits for the flash limit gives way to it. */
+  private noteAsked(intent: Intent): void {
+    if ('address' in intent)
+      this.asked.set(intent.address, (this.asked.get(intent.address) ?? 0) + 1);
+    // Which lights a command reaches is not worked out here. A query is not a change.
+    else if (intent.kind === 'raw' || intent.commands.some((c) => LIGHT_CHANGING.has(c.id)))
+      this.askedOfAll += 1;
   }
 
   /** Send a change to tape B's five outputs, and keep what was asked for once it has gone. */
@@ -2164,18 +2229,17 @@ export class Engine {
       );
       return { ok: true };
     }
-    const go = (c: readonly Command[]) => conn.scheduler.submit(txOf(c, v.source, 'tape B'));
-    let r: TxResult;
-    if (v.kind === 'level') r = await go(v.live ? this.smoothly(conn, f, b.commands) : b.commands);
+    let tx: Transaction;
+    if (v.kind === 'level')
+      tx = txOf(v.live ? this.smoothly(conn, f, b.commands) : b.commands, v.source, 'tape B');
     else {
       const now = this.clock.now();
       const moving = now - this.lastColourFive < MOVING_MS && !this.fades(conn, f);
       this.lastColourFive = now;
-      r = await eitherWay(
-        (moving ? this.inSequence(conn, f, b.commands) : undefined) ?? b.commands,
-        go,
-      );
+      const inOne = moving ? this.inSequence(conn, f, b.commands) : undefined;
+      tx = eitherWay(inOne ?? b.commands, v.source, 'tape B');
     }
+    const r = await conn.scheduler.submit(tx);
     if (r.kind === 'done') this.keepAsked(conn, b.light, b.levels);
     return this.liveResult(key, v, r, b.note);
   }
@@ -2774,6 +2838,7 @@ export class Engine {
     if ([...this.jobs].some((j) => RUN_JOBS.includes(j.kind)))
       return no('A sequence or an effect is running. Stop it first.');
     if (this.checking) return no('A check is running. Wait for it to end.');
+    this.askedOfAll += 1;
     const made = this.planFor(conn, def);
     if (!made.ok) return no(made.reason);
     const plan = made.value;
@@ -2834,7 +2899,7 @@ export class Engine {
           now: () => this.clock.now(),
           until: (time) => this.sleepIn(job, Math.max(0, time - this.clock.now())),
           stopped: () => job.aborted,
-          patienceMs: ROW_PATIENCE_MS,
+          patienceMs: this.tapeB === '5C' ? ROW_PATIENCE_5C_MS : ROW_PATIENCE_MS,
           submitRow: (row) => {
             const label = `${kind} "${name}"`;
             const { five } = row;
@@ -2846,7 +2911,7 @@ export class Engine {
               const r =
                 b.commands.length === 0
                   ? ({ kind: 'done', results: [] } as const)
-                  : await eitherWay(b.commands, (c) => submit(txOf(c, source, label)));
+                  : await submit(eitherWay(b.commands, source, label));
               if (r.kind === 'done') this.keepAsked(conn, b.light, b.levels);
               return r;
             });
@@ -3044,6 +3109,7 @@ export class Engine {
     fade: FadeSetting | undefined,
     source: Source,
   ): Promise<Outcome> {
+    this.askedOfAll += 1;
     return this.sceneJob(`Recall scene ${String(slot)}`, async (conn, submit) => {
       const f = target.kind === 'short' ? this.fittingAt(conn, target.n) : undefined;
       if (f === undefined) await recallSlot(submit, source, target, slot, fade);

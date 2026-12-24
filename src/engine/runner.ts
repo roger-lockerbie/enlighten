@@ -16,6 +16,11 @@ import type { Submitted } from '../safety/profile.ts';
  * accepts has that much to spare. Anything longer stops the run (ADR 0005).
  */
 export const ROW_PATIENCE_MS = 500;
+/**
+ * With tape B in 5C one colour for another makes more turns, so the flash limit can hold a row that
+ * comes late for longer. It looks at one second, so what it holds can go within one.
+ */
+export const ROW_PATIENCE_5C_MS = 1000;
 
 export interface RunEnv {
   now(): number;
