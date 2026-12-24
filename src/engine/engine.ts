@@ -19,7 +19,13 @@ import {
   type Frame,
 } from '../dali/codec.ts';
 import { spec } from '../dali/commands.ts';
-import { DAPC_SEQUENCE_MS, extendedFadeMs } from '../dali/fade.ts';
+import { LIGHT_CHANGING } from '../safety/rules.ts';
+import {
+  DAPC_SEQUENCE_MS,
+  extendedFadeMs,
+  fadeRateStepsPerSecond,
+  UP_DOWN_MS,
+} from '../dali/fade.ts';
 import {
   fadeCommands,
   framesForAll,
@@ -78,9 +84,11 @@ import { parseScript } from '../script/parse.ts';
 import { ConsoleExec, type Compiled, type ConsoleHost, type ConsoleLine } from './console.ts';
 import {
   buildFive,
+  lightNow,
   mergeDevices,
   mergeLight,
   presentArc,
+  rowFive,
   toOutputs,
   type Ask,
   type Built,
@@ -92,7 +100,6 @@ import { answers, ask, send, StepError, toSubmitted, txOf } from './submit.ts';
 import {
   fittingFade,
   levelsFor,
-  lightFrom,
   NEAR_NOTE,
   onOneSide,
   type Fitting,
@@ -181,6 +188,9 @@ export type Intent =
 
 /** A white and colour mix sent to a driver that lights one or the other (ADR 0029). */
 const NEAR_SENT = `This ${NEAR_NOTE}`;
+/** Whites asked for below full, with no level, from a driver with one level for both. */
+const WHITE_SENT =
+  'In C5 the two whites share one level, so they show at the level the light has. Set a level to dim them.';
 
 export type Answer = number | 'none' | 'collision';
 
@@ -407,6 +417,10 @@ interface Conn {
   /** Tape B in 5C: the light last asked for with the levels it gave, and the last that was not off. */
   asked?: { readonly light: LightState; readonly levels: readonly number[] };
   last?: LightState;
+  /** The levels tape B's outputs were left at in 5C, and the transaction that left them there. */
+  left?: { readonly tx: number | undefined; readonly levels: readonly number[] };
+  /** Addresses whose light this app has changed since the connection was made. */
+  readonly lit: Set<number>;
   /** Changes to tape B in 5C go one after the other: each is worked out from the one before. */
   turn: Promise<unknown>;
 }
@@ -424,6 +438,8 @@ interface Job {
 
 /** Console lines and scripts are a person's or a script's work, not the engine's own (ADR 0014). */
 const CONSOLE_JOBS: readonly string[] = ['console', 'script'];
+/** Frames the engine sends for itself, which light nothing a person asked for. */
+const OWN_SOURCES: readonly Source[] = ['internal', 'profile', 'panic'];
 /** A sequence or an effect that is running (ADR 0020). One at a time. */
 const RUN_JOBS: readonly string[] = ['sequence', 'effect'];
 /** Work a person started. None of it is the engine's inventory. */
@@ -716,6 +732,7 @@ export class Engine {
               held: false,
             },
       turn: Promise.resolve(),
+      lit: new Set(),
     };
     ref.conn = conn;
     return conn;
@@ -1024,12 +1041,12 @@ export class Engine {
       if (job.aborted) return;
       // While tape B's driver is in the other light type it is left alone, but not left lit.
       if (conn.tapeB.held && TAPE_B_ADDRESSES.includes(n)) {
-        if (offFirst) await this.offIfLit(n, submit);
+        if (offFirst) await this.offIfLit(conn, n, submit);
         continue;
       }
       conn.profiles.set(n, await applySafetyProfile(n, conn.governor, submit));
       this.emit();
-      if (offFirst) await this.offIfLit(n, submit);
+      if (offFirst) await this.offIfLit(conn, n, submit);
     }
     for (const n of found) {
       if (job.aborted) return;
@@ -1056,12 +1073,18 @@ export class Engine {
   }
 
   /** Look at what is at tape B's address, and hold it unless it is what the app is set to. */
-  private async checkTapeB(conn: Conn, submit: Submit): Promise<Found> {
+  private async checkTapeB(
+    conn: Conn,
+    submit: Submit,
+    onMatch?: () => Promise<void>,
+  ): Promise<Found> {
     const was = conn.tapeB.held;
     this.holdTapeB(conn, 'Looking at tape B’s driver.');
     let found: Found = { kind: 'unsure', what: 'the check did not finish' };
     try {
       found = await findTapeB(submit);
+      // Still held, so nothing a person sets can come before it.
+      if (!judgeTapeB(this.tapeB, found).held) await onMatch?.();
     } finally {
       const judged = judgeTapeB(this.tapeB, found);
       // A check that was stopped, or lost a reply, says nothing new: what was held stays held.
@@ -1103,30 +1126,33 @@ export class Engine {
     this.stopRunsFor('Tape B’s driver is being checked.');
     this.stopConsoleFor('Tape B’s driver is being checked.');
     const r = await this.runJob(conn, 'align', 'Tape B’s light type', async (job, submit) => {
-      const found = await this.checkTapeB(conn, submit);
+      // Its buttons may have been used since, so what this app lit before does not count.
+      for (const n of TAPE_B_ADDRESSES) conn.lit.delete(n);
+      const found = await this.checkTapeB(conn, submit, async () => {
+        // The check asks for gear with no address only when address 1 is silent. The answer decides
+        // what a group or a broadcast may do, so it is asked here, as a scan does.
+        await answers(
+          submit,
+          [{ id: 'QUERY_MISSING_SHORT_ADDRESS', address: broadcast }],
+          'internal',
+          'gear with no address',
+        );
+        // Whatever lit the driver before it matched was not this app, so it goes off first.
+        await send(
+          submit,
+          this.tapeBAddresses().map((n) => ({ id: 'OFF', address: short(n) })),
+          'profile',
+          'off: tape B was set again',
+        );
+        delete conn.asked;
+      });
       if (job.aborted) return;
       if (conn.tapeB.held) {
         // It is left alone, but not left lit: a driver changed at its buttons comes on at full.
         if (found.kind === 'absent' || found.kind === 'no-address') return;
-        for (const n of this.heldTapeB(conn)) await this.offIfLit(n, submit);
+        for (const n of this.heldTapeB(conn)) await this.offIfLit(conn, n, submit);
         return;
       }
-      // The check asks for gear with no address only when address 1 is silent. The answer decides
-      // what a group or a broadcast may do, so it is asked here, as a scan does.
-      await answers(
-        submit,
-        [{ id: 'QUERY_MISSING_SHORT_ADDRESS', address: broadcast }],
-        'internal',
-        'gear with no address',
-      );
-      // Whatever lit the driver before it matched was not this app, so it goes off first.
-      await send(
-        submit,
-        this.tapeBAddresses().map((n) => ({ id: 'OFF', address: short(n) })),
-        'profile',
-        'off: tape B was set again',
-      );
-      delete conn.asked;
       // In C5 only the plain dimmers at 2 to 5 are read again: they were its outputs, and have gone.
       const again = TAPE_B_ADDRESSES.filter((n) => {
         if (this.tapeB === '5C' || n === TAPE_B) return true;
@@ -1181,6 +1207,11 @@ export class Engine {
     if (hw !== undefined) {
       // From here to the end of the rebuild no other change to the bench may start.
       this.rebuilding = true;
+      // A slider value still on its way would light the tape again after the OFF.
+      this.coalescer.drop(
+        TAPE_B_ADDRESSES.flatMap((n) => ['level', 'tc', 'rgbwaf'].map((k) => `${k}:${String(n)}`)),
+      );
+      this.holdTapeB(hw, 'Tape B’s light type is changing.');
       try {
         await this.tapeBOff(hw, source);
       } finally {
@@ -1194,19 +1225,24 @@ export class Engine {
       (now) => {
         this.tapeB = type;
         this.order = order;
+        // Its outputs at 2 to 5 have gone, and no simulated driver can be there in 5C.
+        if (type === 'C5')
+          this.simConn.found = this.simConn.found.filter(
+            (n) => n === TAPE_B || !TAPE_B_ADDRESSES.includes(n),
+          );
         for (const c of this.conns()) {
           this.tellFive(c.governor);
           delete c.asked;
           delete c.last;
+          delete c.left;
           if (c.kind === 'hardware')
             this.holdTapeB(c, 'Tape B’s driver has not been looked at yet.');
         }
         this.buildB(this.benchSetup.B, now, TAPE_B);
       },
     );
-    if (!changed.ok) return changed;
     if (this.hwConn !== undefined) void this.recheckWhenFree(this.hwConn, source);
-    return OK;
+    return changed.ok ? OK : changed;
   }
 
   /** Tape B's real driver off, at the addresses it has in the light type the app is leaving. */
@@ -1235,8 +1271,9 @@ export class Engine {
 
   /** Tape B's five outputs as one light, when it is in 5C and all five have answered. */
   private fitting(conn: Conn): Fitting | undefined {
-    if (this.tapeB !== '5C' || conn.tapeB.state !== 'matches' || !conn.governor.fiveFound)
-      return undefined;
+    if (this.tapeB !== '5C' || conn.tapeB.state !== 'matches') return undefined;
+    // The simulated driver is what the app says it is, so it is one light before its scan is over.
+    if (conn.kind === 'hardware' && !conn.governor.fiveFound) return undefined;
     return {
       address: TAPE_B,
       outputs: TAPE_B_ADDRESSES,
@@ -1267,7 +1304,7 @@ export class Engine {
     const seen =
       levels === undefined
         ? { arc: 0, colour: { kind: 'none' as const } }
-        : lightFrom(f.order, levels);
+        : lightNow(f.order, asked, levels);
     // A light that went dark keeps the colour it had.
     const light = seen.arc > 0 ? seen : { arc: 0, colour: asked?.light.colour ?? seen.colour };
     return { light, levels, last: light.arc > 0 ? light : conn.last };
@@ -1293,18 +1330,55 @@ export class Engine {
   ): ReturnType<typeof toOutputs> {
     const now = this.fiveNow(conn, f);
     const views = this.deviceViews();
-    return toOutputs(f, now, commands, this.ceiling, (a) => {
-      const hit =
-        a.kind === 'broadcast'
-          ? views
-          : a.kind === 'group'
-            ? views.filter((d) => d.groups === undefined || (d.groups & (1 << a.n)) !== 0)
-            : [];
-      return {
-        mine: hit.some((d) => d.address === f.address),
-        others: hit.filter((d) => d.address !== f.address).map((d) => d.address),
-      };
-    });
+    return toOutputs(
+      f,
+      now,
+      commands,
+      this.ceiling,
+      (a) => {
+        const hit =
+          a.kind === 'broadcast'
+            ? views
+            : a.kind === 'group'
+              ? views.filter((d) => d.groups === undefined || (d.groups & (1 << a.n)) !== 0)
+              : [];
+        return {
+          mine: hit.some((d) => d.address === f.address),
+          others: hit.filter((d) => d.address !== f.address).map((d) => d.address),
+        };
+      },
+      this.dimStep(conn, f),
+    );
+  }
+
+  /** How many levels UP or DOWN moves tape B's outputs in its 200 ms, at the fade rate they have. */
+  private dimStep(conn: Conn, f: Fitting): number {
+    const rate = conn.governor.shadow.byShortAddress(f.address)?.gear.snapshot().fadeRate ?? 7;
+    return Math.max(1, Math.round((fadeRateStepsPerSecond(rate) * UP_DOWN_MS) / 1000));
+  }
+
+  /**
+   * Keep up with a light that something else changed: a scene recalled, a raw frame, a DALI command to
+   * one output. What a transaction left is taken in when the next one starts, so that switching off in
+   * five frames does not leave the last of them as the light to come back to.
+   */
+  private noteFive(conn: Conn, tx: number | undefined): void {
+    const f = this.fitting(conn);
+    const { left, asked } = conn;
+    delete conn.left;
+    if (f === undefined) return;
+    const same = (xs: readonly number[], ys: readonly number[]): boolean =>
+      ys.every((v, i) => v === xs[i]);
+    if (
+      left !== undefined &&
+      (tx === undefined || left.tx !== tx) &&
+      left.levels.some((v) => v > 0)
+    ) {
+      if (asked !== undefined && same(asked.levels, left.levels)) conn.last = asked.light;
+      else this.keepAsked(conn, lightNow(f.order, asked, left.levels), left.levels);
+    }
+    const levels = f.outputs.map((n) => conn.governor.heading(n));
+    if (levels.every((v) => v !== undefined)) conn.left = { tx, levels };
   }
 
   /** The colour an intent names, checked, or why it cannot be sent. */
@@ -1349,7 +1423,9 @@ export class Engine {
    * change of target. A comfort step, so a refusal or a silent driver is passed over. A scan asked
    * for later never does this.
    */
-  private async offIfLit(n: number, submit: Submit): Promise<void> {
+  private async offIfLit(conn: Conn, n: number, submit: Submit): Promise<void> {
+    // What a person has lit since then is theirs.
+    if (conn.lit.has(n)) return;
     const a = short(n);
     try {
       const level = await ask(
@@ -1570,7 +1646,10 @@ export class Engine {
       }
       return {
         ok: false,
-        reason: `Tape B is left alone until its driver is in ${this.tapeB}. The Devices page says what to do.`,
+        reason:
+          conn.tapeB.state === 'checking'
+            ? 'Tape B’s driver is being checked. Try again in a few seconds.'
+            : `Tape B is left alone until its driver is in ${this.tapeB}. The Devices page says what to do.`,
       };
     }
     switch (intent.kind) {
@@ -1638,8 +1717,10 @@ export class Engine {
         if (typeof cmds === 'string') return { ok: false, reason: cmds };
         if (cmds.length === 0) return { ok: false, reason: 'Nothing to apply.' };
         const r = fromTx(await conn.scheduler.submit(txOf(cmds, source, 'apply')));
-        return r.ok && this.near(conn, intent.address, intent.channels)
-          ? { ...r, shown: NEAR_SENT }
+        if (!r.ok || intent.channels === undefined) return r;
+        if (this.near(conn, intent.address, intent.channels)) return { ...r, shown: NEAR_SENT };
+        return intent.arc === undefined && this.partWhite(conn, intent.address, intent.channels)
+          ? { ...r, shown: WHITE_SENT }
           : r;
       }
       case 'raw': {
@@ -1666,10 +1747,22 @@ export class Engine {
         }
         const label = intent.label ?? intent.commands.map(commandText).join(', ');
         const f = intent.light === true ? this.fitting(conn) : undefined;
+        // A command to all is worked out light by light, so the lights have to be known.
+        const wide = intent.commands.some(
+          (c) => c.address !== undefined && c.address.kind !== 'short',
+        );
+        if (f !== undefined && wide && !conn.scanned)
+          return { ok: false, reason: 'The drivers are still being read. Try again in a moment.' };
         if (f !== undefined)
           return this.inTurn(conn, async () => {
             const o = this.forOutputs(conn, f, intent.commands);
-            if (o.commands.length === 0) return { ok: true, answers: [] };
+            if (o.commands.length === 0) {
+              // Near the bottom a step can be too small to move any output. It still counts, or the
+              // next one would start from the same place and the light would never leave it.
+              if (o.light !== undefined && o.levels !== undefined)
+                this.keepAsked(conn, o.light, o.levels);
+              return { ok: true, answers: [] };
+            }
             const tx = txOf(o.commands, source, label);
             return o.light === undefined || o.levels === undefined
               ? fromTx(await conn.scheduler.submit(tx))
@@ -1705,6 +1798,13 @@ export class Engine {
       oneSided(conn.facts.get(address)) &&
       onOneSide({ arc: 0, colour: { kind: 'rgbwaf', channels } }).near
     );
+  }
+
+  /** True when whites below full go to gear that has one level for both, so they are not dimmed. */
+  private partWhite(conn: Conn, address: number, channels: Channels): boolean {
+    if (!oneSided(conn.facts.get(address))) return false;
+    const s = onOneSide({ arc: 254, colour: { kind: 'rgbwaf', channels } });
+    return s.colour.kind === 'tc' && s.arc < 254;
   }
 
   /** SPEC D2: drive each address the way it reports it can be driven. */
@@ -2536,13 +2636,21 @@ export class Engine {
           until: (time) => this.sleepIn(job, Math.max(0, time - this.clock.now())),
           stopped: () => job.aborted,
           patienceMs: ROW_PATIENCE_MS,
-          submitRow: async (row) => {
-            const r = await submit(
-              txOf(rowCommands(row, auto(row.address)), source, `${kind} "${name}"`),
-            );
-            if (r.kind === 'done' && row.five !== undefined)
-              this.keepAsked(conn, { arc: row.arc, colour: row.five.colour }, row.five.to);
-            return r;
+          submitRow: (row) => {
+            const label = `${kind} "${name}"`;
+            const { five } = row;
+            if (five === undefined)
+              return submit(txOf(rowCommands(row, auto(row.address)), source, label));
+            return this.inTurn(conn, async () => {
+              // From what the five are at now, which a person may have changed since the plan was made.
+              const b = rowFive(five.fitting, this.fiveNow(conn, five.fitting), row, this.ceiling);
+              const r =
+                b.commands.length === 0
+                  ? ({ kind: 'done', results: [] } as const)
+                  : await submit(txOf(b.commands, source, label));
+              if (r.kind === 'done') this.keepAsked(conn, b.light, b.levels);
+              return r;
+            });
           },
           progress: (row, cycle, lateMs) => {
             late = Math.max(late, lateMs);
@@ -2571,7 +2679,7 @@ export class Engine {
               kind,
               name,
               outcome: 'finished',
-              text: `Finished after ${timeText(took)}, ${timeText(Math.max(0, took - plan.endMs))} after its planned end. Every change was sent. The latest went out ${timeText(late)} after its time.${wall}`,
+              text: `Finished after ${timeText(took)}, ${timeText(Math.max(0, took - plan.endMs))} after its planned end. Every change was sent. The latest went out ${timeText(late)} after its time.${conn.tapeB.held ? ' Tape B was left alone.' : ''}${wall}`,
             }
           : r.kind === 'refused'
             ? { kind, name, outcome: 'refused', text: `Stopped at a refusal: ${r.reason}` }
@@ -2894,6 +3002,16 @@ export class Engine {
     const cmd = decode(r.frame.frame, conn.prev);
     conn.prev = r.frame.frame;
     const a = cmd?.address;
+    this.noteFive(conn, r.txId);
+    if (
+      cmd !== undefined &&
+      a !== undefined &&
+      !OWN_SOURCES.includes(r.source) &&
+      LIGHT_CHANGING.has(cmd.id)
+    ) {
+      if (a.kind === 'short') conn.lit.add(a.n);
+      else for (let n = 0; n < 64; n++) conn.lit.add(n);
+    }
     this.monitor.push({
       seq: ++this.monitorSeq,
       at: r.wireStart,
@@ -3043,13 +3161,15 @@ export class Engine {
       const st = u.gear.snapshot();
       const colour = u.gear.colourAt(now);
       const drive = u.gear.outputAt(now);
+      const has = channelsOf(conn.facts.get(n));
       out.push({
         address: n,
         unit: u.id,
         level: u.gear.levelAt(now),
         target: u.gear.finalLevel(),
         mirek: colour.tc,
-        channels: [...colour.ch],
+        // A channel the driver does not have reads as full. It is said as "no change", which is what it is.
+        channels: colour.ch.map((v, i) => (i < has ? v : 255)),
         ...(colour.active === undefined ? {} : { colourType: colour.active }),
         fadeTime: st.fadeTime,
         extendedFade: st.extendedFade,

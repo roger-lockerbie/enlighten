@@ -107,3 +107,32 @@ describe('Coalescer', () => {
     expect(sent.map((s) => s[1])).toEqual([1, 3]);
   });
 });
+
+describe('Coalescer.drop', () => {
+  it('forgets what waits for a key, and leaves the others', async () => {
+    const { clock, c, sent } = setup();
+    for (const v of [1, 2]) c.set('a', v);
+    for (const v of [5, 6]) c.set('b', v);
+    c.drop(['a', 'none']);
+    await clock.advance(200);
+    expect(sent.map((s) => [s[0], s[1]])).toEqual([
+      ['a', 1],
+      ['b', 5],
+      ['b', 6],
+    ]);
+  });
+
+  it('does not try a refused value again, and takes a new one', async () => {
+    let refuse = true;
+    const { clock, c, sent } = setup(() => (refuse ? { ok: false, retryAt: 500 } : { ok: true }));
+    c.set('a', 7);
+    await clock.advance(100);
+    c.drop(['a']);
+    refuse = false;
+    await clock.advance(1000);
+    expect(sent.map((s) => s[1])).toEqual([7]);
+    c.set('a', 8);
+    await clock.advance(100);
+    expect(sent.map((s) => s[1])).toEqual([7, 8]);
+  });
+});

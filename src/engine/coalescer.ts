@@ -48,6 +48,14 @@ export class Coalescer<T> {
     return n;
   }
 
+  /** Drop what waits for these keys. A value that is on its way is not tried again. */
+  drop(keys: Iterable<string>): void {
+    for (const k of keys) {
+      this.slots.get(k)?.wake?.();
+      this.slots.delete(k);
+    }
+  }
+
   /** Drop everything waiting: runners stop, a target changes, or panic. */
   cancel(): void {
     this.generation++;
@@ -63,7 +71,7 @@ export class Coalescer<T> {
     const gen = this.generation;
     const r = await this.submit(key, value);
     slot.busy = false;
-    if (gen !== this.generation) return;
+    if (gen !== this.generation || this.slots.get(key) !== slot) return;
     if (!r.ok && r.retryAt !== undefined) {
       // A newer value has come in meanwhile: try it now. Otherwise this one again at the given time.
       if (newer(slot) !== undefined) {

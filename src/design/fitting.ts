@@ -154,7 +154,10 @@ export function asChannels(c: LookColour): Channels {
  */
 export function settleColour(before: LookColour, next: LookColour): LookColour {
   if (next.kind === 'none') return before;
-  if (next.kind === 'tc') return next;
+  if (next.kind === 'tc') {
+    const { coolest, warmest } = WHITE_LIMITS;
+    return { kind: 'tc', mirek: Math.min(warmest, Math.max(coolest, next.mirek)) };
+  }
   const kept = before.kind === 'rgbwaf' ? asChannels(before) : ([0, 0, 0, 0, 0, 0] as const);
   const [r, g, b, w, a, f] = next.channels.map((v, i) => (v === 255 ? (kept[i] ?? 0) : v));
   return { kind: 'rgbwaf', channels: [r ?? 0, g ?? 0, b ?? 0, w ?? 0, a ?? 0, f ?? 0] };

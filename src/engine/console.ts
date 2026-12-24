@@ -655,6 +655,9 @@ export class ConsoleExec {
         a,
       );
     }
+    const five =
+      a.kind === 'short' ? this.host.devices().find((d) => d.address === a.n)?.fitting : undefined;
+    if (five !== undefined) return this.query(a, 'fade', many);
     const ans = await this.ask(
       [
         { id: 'QUERY_FADE_TIME_FADE_RATE', address: a },
@@ -918,7 +921,26 @@ export class ConsoleExec {
     return [];
   }
 
-  private async query(a: Address, what: QueryWhat, many: boolean): Promise<boolean> {
+  private async query(
+    a: Address,
+    what: QueryWhat,
+    many: boolean,
+    output = false,
+  ): Promise<boolean> {
+    // In 5C tape B is five outputs, and each answers for itself. None of them knows a colour.
+    const d = a.kind === 'short' ? this.host.devices().find((x) => x.address === a.n) : undefined;
+    if (d?.fitting !== undefined && !output) {
+      if (what === 'tc') {
+        this.out(
+          'reply',
+          `${this.prefix(a, many)}in 5C the driver is five plain dimmers and holds no colour temperature. The app works it out from their levels, and the Playground shows it.`,
+        );
+        return true;
+      }
+      for (const n of d.fitting.outputs)
+        if (!(await this.query({ kind: 'short', n }, what, true, true))) return false;
+      return true;
+    }
     const p = this.prefix(a, many);
     const ids =
       what === 'summary'

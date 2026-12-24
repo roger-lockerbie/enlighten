@@ -1,7 +1,7 @@
 /** Tape B in 5C, driven as one light by the whole engine on the simulated bench (ADR 0029). */
 import { describe, expect, it } from 'vitest';
 import { flushMicrotasks } from '../bus/clock.ts';
-import { short } from '../dali/address.ts';
+import { broadcast, short } from '../dali/address.ts';
 import { frameText } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
@@ -270,6 +270,219 @@ describe('commands to lights, with tape B in 5C', () => {
   it('lists tape B once, with its outputs', async () => {
     const b = await bench();
     expect((await b.say('devices')).join('\n')).toContain('in 5C, A1 A2 A3 A4 A5 as one light');
+    b.engine.dispose();
+  });
+});
+
+describe('the same light in C5 and in 5C (app review)', () => {
+  const RED = [254, 0, 0, 0, 0, 255] as const;
+  const BLUE = [0, 0, 254, 0, 0, 255] as const;
+  const colour = (arc: number, channels: readonly number[]): Intent => ({
+    kind: 'apply',
+    address: 1,
+    arc,
+    channels: channels as never,
+  });
+  const cmd = (id: string): Intent => ({
+    kind: 'commands',
+    commands: [{ id, address: short(1) }],
+    light: true,
+  });
+  type B = Awaited<ReturnType<typeof bench>>;
+  /** What tape B shows, by output, whichever type it is in. */
+  const shown = (b: B) => b.light()?.terminals.map((v) => Math.round(v * 1000) / 1000);
+
+  it('keeps a colour in C5 when the panel sends back the channels it was shown', async () => {
+    const b = await bench({});
+    await b.ask(colour(120, [254, 0, 0, 255, 255, 255]));
+    const now = b.light()?.channels as unknown as number[];
+    expect(now).toEqual([254, 0, 0, 255, 255, 255]);
+    expect(await b.ask(colour(130, now))).toMatchObject({ ok: true });
+    expect(b.light()).toMatchObject({ target: 130, channels: [254, 0, 0, 255, 255, 255] });
+    b.engine.dispose();
+  });
+
+  it.each(['C5', '5C'] as const)(
+    'comes back on to the light it last showed in %s',
+    async (type) => {
+      const b = await bench({ tapeB: type });
+      const look = { name: 'Red', arc: 180, colour: { kind: 'rgbwaf', channels: RED } } as const;
+      await b.drive(b.engine.sceneWrite(1, 4, look, 'ui'));
+      // A slot recalled, then off and on.
+      await b.ask(colour(90, BLUE));
+      await b.drive(b.engine.sceneRecall(short(1), 4, undefined, 'ui'));
+      const red = shown(b);
+      await b.ask(cmd('OFF'));
+      await b.ask(cmd('GO_TO_LAST_ACTIVE_LEVEL'));
+      expect(shown(b)).toEqual(red);
+      // Dimmed down, then off and on.
+      for (let i = 0; i < 6; i++) await b.ask(cmd('DOWN'));
+      await b.clock.advance(500);
+      const dim = shown(b);
+      expect(dim).not.toEqual(red);
+      await b.ask(cmd('OFF'));
+      await b.ask(cmd('GO_TO_LAST_ACTIVE_LEVEL'));
+      await b.clock.advance(500);
+      expect(shown(b)?.[0]).toBeCloseTo(dim?.[0] ?? 0, 2);
+      // Recalled, put out by a raw frame, then a level alone.
+      await b.ask(colour(90, BLUE));
+      await b.drive(b.engine.sceneRecall(short(1), 4, undefined, 'ui'));
+      await b.say('raw ff 00');
+      await b.ask({ kind: 'apply', address: 1, arc: 120 });
+      expect(shown(b)?.[0]).toBeGreaterThan(0);
+      expect(shown(b)?.slice(1)).toEqual([0, 0, 0, 0]);
+      b.engine.dispose();
+    },
+  );
+
+  it('switched off one output at a time, it does not come back as the last of them', async () => {
+    const b = await bench();
+    await b.ask(colour(120, [254, 0, 0, 200, 0, 255]));
+    const pastel = b.levels();
+    const off = [1, 2, 3, 4, 5].map((n) => ({ id: 'DAPC', address: short(n), value: 0 }));
+    await b.ask({ kind: 'commands', commands: off });
+    await b.ask(cmd('GO_TO_LAST_ACTIVE_LEVEL'));
+    expect(b.levels()).toEqual(pastel);
+    b.engine.dispose();
+  });
+
+  it('keeps its colour when dimmed to the bottom and up again, and from off', async () => {
+    const b = await bench();
+    await b.ask(colour(170, [254, 40, 0, 0, 0, 255]));
+    const orange = b.levels();
+    for (let i = 0; i < 30; i++) {
+      await b.ask(cmd('DOWN'));
+      await b.clock.advance(200);
+    }
+    expect(b.levels()).toEqual([1, 0, 0, 0, 0]);
+    for (let i = 0; i < 19; i++) {
+      await b.ask(cmd('UP'));
+      await b.clock.advance(200);
+    }
+    const [r = 0, g = 0] = b.levels();
+    expect(r).toBeGreaterThan(160);
+    expect(Math.abs(r - g - ((orange[0] ?? 0) - (orange[1] ?? 0)))).toBeLessThanOrEqual(2);
+    // Whites, from off by one step.
+    await b.ask({ kind: 'apply', address: 1, arc: 0, mirek: 300 });
+    await b.ask(cmd('ON_AND_STEP_UP'));
+    for (let i = 0; i < 10; i++) await b.ask(cmd('UP'));
+    expect(b.light()?.mirek).toBe(300);
+    expect(b.levels().filter((v) => v > 0)).toHaveLength(2);
+    b.engine.dispose();
+  });
+
+  it('leaves the bottom by single steps, whites and all', async () => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 0, mirek: 302 });
+    await b.ask(cmd('ON_AND_STEP_UP'));
+    for (let i = 0; i < 40; i++) await b.ask(cmd('STEP_UP'));
+    expect(b.light()).toMatchObject({ target: 41, mirek: 302 });
+    expect(Math.max(...b.levels())).toBeGreaterThan(10);
+    b.engine.dispose();
+  });
+
+  it('dims a mix by one frame to the group while its outputs move together', async () => {
+    const b = await bench();
+    await b.ask(colour(170, [254, 40, 0, 0, 0, 255]));
+    expect(await b.frames(() => b.ask(cmd('DOWN')))).toEqual(['9F 02']);
+    expect(await b.frames(() => b.ask(cmd('STEP_DOWN')))).toEqual(['9F 04']);
+    // At 1, one step more switches it off.
+    await b.ask(colour(1, RED));
+    await b.ask(cmd('STEP_DOWN'));
+    expect(b.levels()).toEqual([1, 0, 0, 0, 0]);
+    await b.ask(cmd('STEP_DOWN_AND_OFF'));
+    expect(b.levels()).toEqual([0, 0, 0, 0, 0]);
+    b.engine.dispose();
+  });
+
+  it('is one light from the start, before its scan has read all five', async () => {
+    const b = simEngine({ tapeB: '5C' });
+    const levels = () => b.sim.unitsOf('B').map((u) => Math.round(u.gear.finalLevel()));
+    const all: Intent = {
+      kind: 'commands',
+      commands: [{ id: 'DAPC', address: broadcast, value: 90 }],
+      light: true,
+    };
+    expect(await b.drive(b.engine.request(all, 'ui'))).toMatchObject({
+      ok: false,
+      reason: 'The drivers are still being read. Try again in a moment.',
+    });
+    await b.drive(b.engine.request({ kind: 'apply', address: 1, arc: 100 }, 'ui'));
+    expect(levels()).toEqual([0, 0, 0, expect.any(Number), expect.any(Number)]);
+    expect(levels()[3]).toBeGreaterThan(80);
+    await b.settle();
+    expect(levels().slice(0, 3)).toEqual([0, 0, 0]);
+    expect(levels()[3]).toBeGreaterThan(80);
+    b.engine.dispose();
+  });
+
+  it('goes on in a colour picked while an effect runs', async () => {
+    const b = await bench();
+    await b.ask(colour(150, RED));
+    const spec = EFFECTS.find((e) => e.id === 'breathe');
+    const def: RunDef = {
+      kind: 'effect',
+      effect: {
+        name: 'Breathe',
+        type: 'breathe',
+        params: Object.fromEntries((spec?.params ?? []).map((p) => [p.key, p.default])),
+        targets: [1],
+      },
+    };
+    const r = await b.drive(b.engine.runDesign(def, 'ui'));
+    expect(r).toEqual({ ok: true });
+    await b.clock.advance(1500);
+    await b.ask({ kind: 'apply', address: 1, channels: BLUE });
+    for (let i = 0; i < 12; i++) {
+      await b.clock.advance(1000);
+      expect(b.levels()[0]).toBe(0);
+    }
+    expect(b.levels()[2]).toBeGreaterThan(0);
+    b.engine.stopRun();
+    b.engine.dispose();
+  });
+
+  it('remembers no level above the ceiling', async () => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 254, mirek: 300 });
+    expect(b.light()?.target).toBe(220);
+    b.engine.dispose();
+  });
+
+  it('takes a colour temperature outside the whites as the nearest one', async () => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 100, mirek: 500 });
+    expect(b.light()?.mirek).toBe(400);
+    b.engine.dispose();
+  });
+
+  it('answers a query for each output, and says it holds no colour temperature', async () => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 150, mirek: 400 });
+    const text = await b.say('query 1');
+    expect(text.filter((t) => t.includes('actual level'))).toHaveLength(5);
+    expect(text.join('\n')).toMatch(/A4.*actual level 150/);
+    expect((await b.say('query 1 tc')).join(' ')).toContain('holds no colour temperature');
+    expect((await b.say('fade 1')).length).toBeGreaterThanOrEqual(10);
+    b.engine.dispose();
+  });
+
+  it('says that C5 has one level for its whites', async () => {
+    const b = await bench({});
+    await b.ask({ kind: 'apply', address: 1, arc: 150, mirek: 300 });
+    const whites = { kind: 'apply', address: 1, channels: [0, 0, 0, 127, 0, 255] } as const;
+    expect(await b.ask(whites as Intent)).toMatchObject({
+      ok: true,
+      shown: expect.stringContaining('share one level') as string,
+    });
+    expect(b.light()?.target).toBe(150);
+    b.engine.dispose();
+  });
+
+  it('lists one driver for tape B straight after a change to C5', async () => {
+    const b = await bench();
+    await b.drive(setTapeB(b.engine, 'C5'));
+    expect(b.engine.snapshot().devices.map((d) => d.address)).toEqual([0, 1]);
     b.engine.dispose();
   });
 });

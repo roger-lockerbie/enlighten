@@ -79,6 +79,8 @@ export interface BusRecord {
   readonly end: number;
   readonly settle: number;
   readonly result: SendResult;
+  /** The number of the transaction the frame belongs to. Panic's frames have none. */
+  readonly txId?: number;
 }
 
 export interface SchedulerOptions {
@@ -257,7 +259,16 @@ export class Scheduler {
         { frame: f, at: deliverAt, ...this.earliest(wireStart), source: tx.source, tx: txId },
         result,
       );
-      this.onFrame?.({ frame: f, source: tx.source, wireStart, deliverAt, end, settle, result });
+      this.onFrame?.({
+        frame: f,
+        source: tx.source,
+        wireStart,
+        deliverAt,
+        end,
+        settle,
+        result,
+        txId,
+      });
       results.push(result);
       if (result.kind === 'fault' || result.kind === 'refused') {
         q.resolve({ kind: 'fault', reason: result.reason, results });

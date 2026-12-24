@@ -21,6 +21,7 @@ import {
   type LightState,
 } from '../design/fitting.ts';
 import type { LookColour } from '../design/look.ts';
+import type { PlanRow } from '../design/plan.ts';
 import type { DeviceView, FadeSetting, LightView } from './engine.ts';
 import type { DriverFacts } from './inventory.ts';
 
@@ -59,18 +60,36 @@ export function buildFive(f: Fitting, now: Now, ask: Ask, ceiling: number, again
     colour: colour.kind === 'none' ? FIRST_COLOUR : colour,
   };
   const { levels, lowered } = levelsFor(f.order, light, ceiling);
+  // What is remembered is what the light can be at, as a driver in C5 remembers it. Kept above the
+  // ceiling, it would jump when the ceiling is raised and something else is changed.
+  const kept: LightState = { ...light, arc: Math.min(light.arc, ceiling) };
   const commands = ask.fade === undefined ? [] : fittingFade(f, ask.fade);
   const moves = levelCommands(f, levels, now.levels);
   if (moves.length > 0) commands.push(...moves);
   else if (again && light.arc > 0) commands.push(...levelCommands(f, levels));
   return {
     commands,
-    light,
+    light: kept,
     levels,
     ...(lowered
       ? { note: 'The mix is scaled down so that its outputs together stay under the ceiling.' }
       : {}),
   };
+}
+
+/** A row of a plan, sent from what the light is at now. A row with no colour keeps the one it has. */
+export function rowFive(
+  f: Fitting,
+  now: Now,
+  row: Pick<PlanRow, 'arc' | 'colour' | 'fade' | 'setFade'>,
+  ceiling: number,
+): Built {
+  const ask = {
+    arc: row.arc,
+    colour: row.colour,
+    ...(row.setFade ? { fade: row.fade } : {}),
+  };
+  return buildFive(f, now, ask, ceiling, true);
 }
 
 /** Commands whose meaning for a light is worked out here. Any other goes to each output as it is. */
@@ -117,6 +136,71 @@ function askedBy(c: Command, now: Now, ceiling: number): Ask | undefined {
 }
 
 /**
+ * The light that five levels make, given what was last asked for. Levels are on a log scale, so
+ * outputs that have all moved by as many levels hold the same mix, brighter or dimmer. That keeps the
+ * exact colour through a held dim, where working it out from whole levels each time would let it drift.
+ */
+export function lightNow(
+  order: Fitting['order'],
+  asked: { readonly light: LightState; readonly levels: readonly number[] } | undefined,
+  levels: readonly number[],
+): LightState {
+  if (asked !== undefined && asked.light.arc > 0) {
+    const lit = levels.flatMap((v, i) => (v > 0 ? [v - (asked.levels[i] ?? 0)] : []));
+    const by = lit[0];
+    const sameOnes = levels.every((v, i) => v > 0 === (asked.levels[i] ?? 0) > 0);
+    if (by !== undefined && sameOnes && lit.every((d) => d === by) && asked.light.arc + by > 0)
+      return { arc: Math.min(254, asked.light.arc + by), colour: asked.light.colour };
+  }
+  return lightFrom(order, levels);
+}
+
+/** Commands that move the level a little: by how far, given what UP and DOWN move it in 200 ms. */
+function stepOf(id: string, arc: number, dim: number): number | undefined {
+  switch (id) {
+    case 'UP':
+      return dim;
+    case 'DOWN':
+      return -dim;
+    case 'STEP_UP':
+      return 1;
+    case 'STEP_DOWN':
+      return -1;
+    case 'STEP_DOWN_AND_OFF':
+      return arc <= 1 ? -arc : -1;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * A step up or down on a light that is on. The outputs move together by as many levels, which keeps the
+ * colour, so one command to the group does it. Near the bottom and the ceiling that is not so: an
+ * output would stop while the others go on. There the levels are worked out from the light instead, and
+ * the colour comes back on the way up.
+ */
+function stepFive(
+  f: Fitting,
+  now: Now,
+  id: string,
+  ceiling: number,
+  dim: number,
+): { commands: Command[] | undefined; light: LightState; levels: readonly number[] } | undefined {
+  const by = stepOf(id, now.light.arc, dim);
+  if (by === undefined || now.light.arc <= 0) return undefined;
+  const least = id === 'STEP_DOWN_AND_OFF' ? 0 : 1;
+  const arc = clamp(now.light.arc + by, least, ceiling);
+  const light = { arc, colour: now.light.colour };
+  const { levels } = levelsFor(f.order, light, ceiling);
+  const was = now.levels;
+  const together =
+    was !== undefined &&
+    arc === now.light.arc + by &&
+    levels.every((v, i) => (v === 0 && was[i] === 0) || v - (was[i] ?? 0) === by);
+  return { commands: together ? undefined : levelCommands(f, levels, was), light, levels };
+}
+
+/**
  * Commands that name lights, as commands that name outputs. A command to tape B's address, or to a
  * group or to all with tape B in it, would mean something else to five outputs: "on at full" would
  * light white and colour together. `others` gives the other lights a group or broadcast reaches,
@@ -128,6 +212,7 @@ export function toOutputs(
   commands: readonly Command[],
   ceiling: number,
   reach: (a: Address) => { readonly mine: boolean; readonly others: readonly number[] },
+  dim = 9,
 ): { commands: Command[]; light?: LightState; levels?: readonly number[] } {
   const out: Command[] = [];
   let state: Now = now;
@@ -153,6 +238,17 @@ export function toOutputs(
       state = { light: b.light, levels: b.levels, last: b.light.arc > 0 ? b.light : state.last };
       changed = true;
       continue;
+    }
+    const step = stepFive(f, state, c.id, ceiling, dim);
+    if (step !== undefined) {
+      state = { ...state, light: step.light, levels: step.levels };
+      if (step.light.arc > 0) state = { ...state, last: step.light };
+      changed = true;
+      if (step.commands !== undefined) {
+        if (!own) for (const n of reach(a).others) out.push({ ...c, address: short(n) });
+        out.push(...step.commands);
+        continue;
+      }
     }
     // Outputs that are off stay off for UP, DOWN and OFF, and every other command is a setting.
     if (!own) out.push(c);

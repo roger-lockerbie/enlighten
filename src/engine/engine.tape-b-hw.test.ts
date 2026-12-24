@@ -5,6 +5,7 @@ import { decode } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { DEFAULT_SETUP, unitProfile, type TapeBType } from '../sim/settings.ts';
 import { Da5l } from '../sim/gear.ts';
+import type { RunDef } from './engine.ts';
 import { driverUnits, Simulator } from '../sim/simulator.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
 import { FakeHardware } from '../../tests/harness/hardware.ts';
@@ -197,6 +198,104 @@ describe('a change of the setting with hardware connected', () => {
     await b.clock.advance(1000);
     await b.settle();
     expect(b.tapeB()).toMatchObject({ type: '5C', state: 'differs', held: true });
+    expect(b.lit()).toEqual([0]);
+    b.engine.dispose();
+  });
+});
+
+describe('light a person has set around a check (app review)', () => {
+  /** Run until something is so, a little at a time. */
+  const until = async (b: Awaited<ReturnType<typeof bench>>, so: () => boolean) => {
+    for (let i = 0; i < 5000 && !so(); i++) await b.clock.advance(20);
+    expect(so()).toBe(true);
+  };
+
+  /** Set a light as soon as the app allows it, which in 5C is before the scan is over. */
+  const setWhenRead = async (b: Awaited<ReturnType<typeof bench>>) => {
+    let ok = false;
+    for (let i = 0; i < 400 && !ok; i++) {
+      ok = (await b.level(120)).ok;
+      if (!ok) await b.clock.advance(100);
+    }
+    expect(ok).toBe(true);
+  };
+
+  it.each(['C5', '5C'] as const)(
+    'stays on through the scan that follows a match in %s',
+    async (to) => {
+      const b = await bench(to === 'C5' ? '5C' : 'C5', to);
+      await b.connect();
+      const set = b.engine.setTapeB(to, DEFAULT_OUTPUTS_5C, 'ui');
+      await until(b, () => b.tapeB().state === 'matches');
+      expect(b.engine.snapshot().jobs.length).toBeGreaterThan(0);
+      await setWhenRead(b);
+      await b.drive(set);
+      await b.settle();
+      expect(b.engine.snapshot().jobs).toEqual([]);
+      expect(Math.max(...b.lit())).toBe(120);
+      b.engine.dispose();
+    },
+  );
+
+  it('stays on when it is set while a new connection is still reading the drivers', async () => {
+    const b = await bench('5C', '5C');
+    const up = b.engine.setTarget('hardware', 'ui');
+    await until(b, () => b.tapeB().state === 'matches' && b.engine.snapshot().jobs.length > 0);
+    await setWhenRead(b);
+    await b.drive(up);
+    await b.settle();
+    expect(b.lit()).toEqual([0, 0, 0, 120, 0]);
+    b.engine.dispose();
+  });
+
+  it('is off after a change of light type, with a slider still being dragged', async () => {
+    const b = await bench('5C', '5C');
+    await b.connect();
+    await b.level(150);
+    for (const arc of [160, 170, 180]) {
+      void b.engine.request({ kind: 'level', address: 1, arc, live: true }, 'ui');
+      await b.clock.advance(30);
+    }
+    await b.drive(b.engine.setTapeB('C5', DEFAULT_OUTPUTS_5C, 'ui'));
+    await b.clock.advance(3000);
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ state: 'differs', held: true });
+    expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
+    b.engine.dispose();
+  });
+
+  it('is refused with the reason while the driver is being checked', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    const check = b.engine.recheckTapeB('ui');
+    await b.clock.advance(100);
+    expect(b.tapeB().state).toBe('checking');
+    expect(await b.level(120)).toMatchObject({
+      ok: false,
+      reason: 'Tape B’s driver is being checked. Try again in a few seconds.',
+    });
+    await b.drive(check);
+    b.engine.dispose();
+  });
+
+  it('is said to be left alone in how a sequence went', async () => {
+    const b = await bench('5C', 'C5');
+    await b.connect();
+    const step = (n: number) => ({
+      target: short(n),
+      arc: 90,
+      colour: { kind: 'tc' as const, mirek: 300 },
+      durationMs: 500,
+    });
+    const def = {
+      kind: 'sequence',
+      sequence: { name: 'Both', steps: [step(0), step(1)] },
+    } as unknown as RunDef;
+    const r = await b.drive(b.engine.runDesign(def, 'ui'));
+    await b.clock.advance(5000);
+    await b.settle();
+    if (r.ok) expect(b.engine.snapshot().lastRun?.text).toContain('Tape B was left alone.');
+    else expect(r.reason).toContain('Tape B is left alone');
     expect(b.lit()).toEqual([0]);
     b.engine.dispose();
   });
