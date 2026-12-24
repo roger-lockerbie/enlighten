@@ -1039,9 +1039,10 @@ export class Engine {
   ): Promise<void> {
     for (const n of found) {
       if (job.aborted) return;
-      // While tape B's driver is in the other light type it is left alone, but not left lit.
+      // While tape B's driver is in the other light type it is left alone, but not left lit, by a
+      // scan asked for later too. When the check could not tell, a later scan changes nothing.
       if (conn.tapeB.held && TAPE_B_ADDRESSES.includes(n)) {
-        if (offFirst) await this.offIfLit(conn, n, submit);
+        if (offFirst || conn.tapeB.state !== 'unsure') await this.offIfLit(conn, n, submit);
         continue;
       }
       conn.profiles.set(n, await applySafetyProfile(n, conn.governor, submit));
@@ -1072,49 +1073,67 @@ export class Engine {
     this.emit();
   }
 
-  /** Look at what is at tape B's address, and hold it unless it is what the app is set to. */
+  /**
+   * Look at what is at tape B's address, and hold it unless it is what the app is set to. Whatever has
+   * to go off goes off before the answer is shown: tape B is still held then, so nothing a person sets
+   * can come before it, and Check again can be pressed as soon as there is something to read.
+   */
   private async checkTapeB(
     conn: Conn,
     submit: Submit,
-    onMatch?: () => Promise<void>,
+    andThen?: (found: Found, held: boolean) => Promise<void>,
   ): Promise<Found> {
-    const was = conn.tapeB.held;
+    // On a new connection nothing is known yet, so a check without an answer holds there too.
+    const was = conn.tapeB.held || conn.tapeB.state === 'unknown';
     this.holdTapeB(conn, 'Looking at tape B’s driver.');
     let found: Found = { kind: 'unsure', what: 'the check did not finish' };
     try {
       found = await findTapeB(submit);
-      // Still held, so nothing a person sets can come before it.
-      if (!judgeTapeB(this.tapeB, found).held) await onMatch?.();
+      // A driver whose light type was changed comes on at full with no address. OFF reaches it.
+      if (found.kind === 'no-address')
+        await send(
+          submit,
+          [{ id: 'OFF', address: { kind: 'unaddressed' } }],
+          'profile',
+          'off: no address',
+        );
+      await andThen?.(
+        found,
+        judgeTapeB(this.tapeB, found).held || (found.kind === 'unsure' && was),
+      );
     } finally {
       const judged = judgeTapeB(this.tapeB, found);
       // A check that was stopped, or lost a reply, says nothing new: what was held stays held.
-      const unsure = found.kind === 'unsure';
-      const j = unsure && was ? { ...judged, held: true } : judged;
-      conn.tapeB = j;
-      conn.governor.releaseAddresses(TAPE_B_ANYWHERE);
-      const five = this.tapeB === '5C' || found.kind === '5C';
-      if (j.held)
-        conn.governor.holdAddresses(
-          unsure || found.kind === 'no-address'
-            ? TAPE_B_ANYWHERE
-            : five
-              ? TAPE_B_ADDRESSES
-              : [TAPE_B],
-          unsure
-            ? 'tape B’s light type is not known yet'
-            : `tape B is set to ${this.tapeB} in the app and its driver does not match`,
-        );
+      if (found.kind === 'unsure' && was) this.holdUnsure(conn, found);
+      else {
+        conn.tapeB = judged;
+        conn.governor.releaseAddresses(TAPE_B_ANYWHERE);
+        if (judged.held)
+          conn.governor.holdAddresses(
+            found.kind === 'unsure' || found.kind === 'no-address'
+              ? TAPE_B_ANYWHERE
+              : this.addressesWith(found),
+            found.kind === 'unsure'
+              ? 'tape B’s light type is not known yet'
+              : `tape B is set to ${this.tapeB} in the app and its driver does not match`,
+          );
+      }
       this.emit();
     }
-    // A driver whose light type was changed comes on at full with no address. OFF reaches it.
-    if (found.kind === 'no-address')
-      await send(
-        submit,
-        [{ id: 'OFF', address: { kind: 'unaddressed' } }],
-        'profile',
-        'off: no address',
-      );
     return found;
+  }
+
+  /** The addresses tape B has, in the light type the app is set to or the one its driver is in. */
+  private addressesWith(found: Found): readonly number[] {
+    return this.tapeB === '5C' || found.kind === '5C' ? TAPE_B_ADDRESSES : [TAPE_B];
+  }
+
+  /** Hold tape B because the check did not get to an answer. Resume and Check again look once more. */
+  private holdUnsure(conn: Conn, found: Extract<Found, { kind: 'unsure' }>): void {
+    conn.tapeB = { ...judgeTapeB(this.tapeB, found), held: true };
+    conn.governor.releaseAddresses(TAPE_B_ANYWHERE);
+    conn.governor.holdAddresses(TAPE_B_ANYWHERE, 'tape B’s light type is not known yet');
+    this.emit();
   }
 
   /** Look again at tape B's driver, and set it up when it now matches. */
@@ -1125,10 +1144,17 @@ export class Engine {
     if (this.inventoryRunning(conn)) return no('A scan is running. Try again when it is done.');
     this.stopRunsFor('Tape B’s driver is being checked.');
     this.stopConsoleFor('Tape B’s driver is being checked.');
+    let finished = false;
     const r = await this.runJob(conn, 'align', 'Tape B’s light type', async (job, submit) => {
       // Its buttons may have been used since, so what this app lit before does not count.
       for (const n of TAPE_B_ADDRESSES) conn.lit.delete(n);
-      const found = await this.checkTapeB(conn, submit, async () => {
+      await this.checkTapeB(conn, submit, async (found, held) => {
+        if (held) {
+          // It is left alone, but not left lit: a driver changed at its buttons comes on at full.
+          if (found.kind === 'absent' || found.kind === 'no-address') return;
+          for (const n of this.addressesWith(found)) await this.offIfLit(conn, n, submit);
+          return;
+        }
         // The check asks for gear with no address only when address 1 is silent. The answer decides
         // what a group or a broadcast may do, so it is asked here, as a scan does.
         await answers(
@@ -1147,12 +1173,7 @@ export class Engine {
         delete conn.asked;
       });
       if (job.aborted) return;
-      if (conn.tapeB.held) {
-        // It is left alone, but not left lit: a driver changed at its buttons comes on at full.
-        if (found.kind === 'absent' || found.kind === 'no-address') return;
-        for (const n of this.heldTapeB(conn)) await this.offIfLit(conn, n, submit);
-        return;
-      }
+      if (conn.tapeB.held) return;
       // In C5 only the plain dimmers at 2 to 5 are read again: they were its outputs, and have gone.
       const again = TAPE_B_ADDRESSES.filter((n) => {
         if (this.tapeB === '5C' || n === TAPE_B) return true;
@@ -1170,7 +1191,12 @@ export class Engine {
       conn.found = [...conn.found.filter((n) => !again.includes(n)), ...here].sort((a, b) => a - b);
       this.emit();
       await this.settleIn(conn, job, submit, here, true);
+      finished = !job.aborted;
     });
+    // It matched, and was stopped before its safety profile was written. A driver changed at its
+    // buttons has no MAX LEVEL of ours, so it is held until a check gets to the end.
+    if (!finished && !conn.tapeB.held && this.hwConn === conn)
+      this.holdUnsure(conn, { kind: 'unsure', what: 'the check did not finish' });
     return r.ok ? OK : no(r.reason);
   }
 
@@ -1424,8 +1450,8 @@ export class Engine {
    * for later never does this.
    */
   private async offIfLit(conn: Conn, n: number, submit: Submit): Promise<void> {
-    // What a person has lit since then is theirs.
-    if (conn.lit.has(n)) return;
+    // What a person has lit since then is theirs. Nothing they send lights a driver that is held.
+    if (conn.lit.has(n) && !conn.governor.isHeld(n)) return;
     const a = short(n);
     try {
       const level = await ask(
@@ -3007,10 +3033,16 @@ export class Engine {
       cmd !== undefined &&
       a !== undefined &&
       !OWN_SOURCES.includes(r.source) &&
-      LIGHT_CHANGING.has(cmd.id)
+      LIGHT_CHANGING.has(cmd.id) &&
+      r.result.kind === 'sent'
     ) {
       if (a.kind === 'short') conn.lit.add(a.n);
-      else for (let n = 0; n < 64; n++) conn.lit.add(n);
+      else
+        for (let n = 0; n < 64; n++) {
+          const groups = a.kind === 'group' ? conn.governor.addressInfo(n)?.groups : undefined;
+          if (a.kind !== 'group' || groups === undefined || (groups & (1 << a.n)) !== 0)
+            conn.lit.add(n);
+        }
     }
     this.monitor.push({
       seq: ++this.monitorSeq,

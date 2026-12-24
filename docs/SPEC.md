@@ -99,7 +99,7 @@ Terms: **arc level** is DALI's 0 to 254 level. **Output** is light output as a f
 - S3.8 Panic is never delayed or refused. Its OFF is counted like any other change.
 - S3.9 The limit does not slow ordinary light. With no fade running, a change that comes 170 ms or more after the one before is never held, and small moves that add up to less than 10% are never counted.
 - S3.10 An unlocked RESET is limited to one in any 10 seconds.
-- S3.11 Addresses can be held while the app is rebuilding or checking what is at them, and tape B's while its driver is not in the light type the app is set to (R14.6). A held address takes OFF and nothing else that changes light. Only the addresses in question are held. A driver with no address can be held too, and then a command to all is refused unless it is OFF.
+- S3.11 Addresses can be held while the app is rebuilding or checking what is at them, and tape B's while its driver is not in the light type the app is set to (R14.6). A held address takes OFF and nothing else that changes light. Only the addresses in question are held. A driver with no address can be held too, and then a command to a group or to all is refused unless it is OFF.
 
 **S4. Panic.**
 

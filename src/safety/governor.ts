@@ -1209,7 +1209,8 @@ export class Governor {
         if (isOff(cmd) || cmd.address === undefined) continue;
         const kind = cmd.address.kind;
         const reached: HeldAt[] = this.members(cmd.address);
-        if (kind === 'unaddressed' || kind === 'broadcast') reached.push('unaddressed');
+        // Gear with no address can still be in a group.
+        if (kind !== 'short') reached.push('unaddressed');
         const n = reached.find((x) => this.held.has(x));
         const h = n === undefined ? undefined : this.held.get(n);
         if (n !== undefined && h !== undefined)

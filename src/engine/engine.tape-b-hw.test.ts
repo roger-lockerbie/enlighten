@@ -1,11 +1,11 @@
 /** Tape B's light type on a real driver: what the app finds, and what it leaves alone (ADR 0029). */
 import { describe, expect, it } from 'vitest';
-import { broadcast, short, type Address } from '../dali/address.ts';
+import { broadcast, group, short, type Address } from '../dali/address.ts';
 import { decode } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { DEFAULT_SETUP, unitProfile, type TapeBType } from '../sim/settings.ts';
 import { Da5l } from '../sim/gear.ts';
-import type { RunDef } from './engine.ts';
+import type { Intent, RunDef } from './engine.ts';
 import { driverUnits, Simulator } from '../sim/simulator.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
 import { FakeHardware } from '../../tests/harness/hardware.ts';
@@ -334,6 +334,36 @@ describe('a check that was stopped', () => {
     b.engine.dispose();
   });
 
+  it('holds a driver whose profile was not written, and finishes the work after Resume', async () => {
+    const b = await bench('5C', '5C');
+    await b.connect();
+    b.buttons('5C', 1);
+    const max = () => b.hwSim.unitsOf('B').map((u) => u.gear.snapshot().maxLevel);
+    expect(max()).toEqual([254, 254, 254, 254, 254]);
+    const check = b.engine.recheckTapeB('ui');
+    for (let i = 0; i < 2000 && b.tapeB().state !== 'matches'; i++) await b.clock.advance(20);
+    await b.clock.advance(100);
+    void b.engine.panic();
+    await b.drive(check);
+    expect(max()).toContain(254);
+    expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+    b.engine.resume('ui');
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+    expect(max()).toEqual([220, 220, 220, 220, 220]);
+    b.engine.dispose();
+  });
+
+  it('holds tape B on a new connection that could not tell what it is, in either setting', async () => {
+    const b = await bench('C5', '5C');
+    b.hw.loses = (f) => decode(f.frame)?.id === 'QUERY_DEVICE_TYPE';
+    await b.connect();
+    expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+    expect(await b.level(120)).toMatchObject({ ok: false });
+    expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
+    b.engine.dispose();
+  });
+
   it('keeps what was held when the replies are lost', async () => {
     const b = await bench('C5', '5C');
     await b.connect();
@@ -346,6 +376,54 @@ describe('a check that was stopped', () => {
 });
 
 describe('a driver that does not match', () => {
+  const off = (n: number): Intent => ({
+    kind: 'commands',
+    commands: [{ id: 'OFF', address: group(n) }],
+  });
+
+  it('can be looked at again as soon as the app has said what it found', async () => {
+    const b = await bench('5C', 'C5');
+    await b.connect();
+    for (const u of b.hwSim.unitsOf('B')) u.gear.receive({ a: 0xfe, b: 100 }, b.clock.now());
+    const first = b.engine.recheckTapeB('ui');
+    for (let i = 0; i < 4000 && b.tapeB().state !== 'differs'; i++) await b.clock.advance(5);
+    expect(b.tapeB().state).toBe('differs');
+    expect(b.lit()).toEqual([0]);
+    expect(await b.recheck()).toEqual({ ok: true });
+    await first;
+    b.engine.dispose();
+  });
+
+  it('is switched off though a group it may not be in was used during the check', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    b.buttons('5C', 1);
+    const check = b.engine.recheckTapeB('ui');
+    await b.clock.advance(100);
+    void b.engine.request(off(3), 'ui');
+    await b.drive(check);
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ state: 'differs', held: true });
+    expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
+    b.engine.dispose();
+  });
+
+  it('is switched off by a scan asked for later, and a driver that matches is left lit by one', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    await b.level(100);
+    await b.drive(b.engine.rescan('ui'));
+    await b.settle();
+    expect(b.lit()).toEqual([100]);
+    b.buttons('5C', 1);
+    expect(b.lit()).toEqual([254, 254, 254, 254, 254]);
+    await b.drive(b.engine.rescan('ui'));
+    await b.settle();
+    expect(b.tapeB()).toMatchObject({ state: 'differs', held: true });
+    expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
+    b.engine.dispose();
+  });
+
   it('goes off when it was changed at its buttons and is looked at again', async () => {
     const b = await bench('C5', 'C5');
     await b.connect();
@@ -388,11 +466,12 @@ describe('a driver that does not match', () => {
           'console',
         ),
       );
-    for (const to of [{ kind: 'unaddressed' }, broadcast] as const) {
+    // A driver with no address can still be in a group, and the scan did not ask it which.
+    for (const to of [{ kind: 'unaddressed' }, broadcast, group(3)] as const) {
       expect(await send(to, 'DAPC', 120)).toMatchObject({
         ok: false,
         reason: expect.stringContaining(
-          to.kind === 'broadcast' ? 'A1 is held' : 'A driver with no address is held',
+          to.kind === 'broadcast' ? 'A1 is held' : 'is held',
         ) as string,
       });
       expect(await send(to, 'OFF')).toMatchObject({ ok: true });
