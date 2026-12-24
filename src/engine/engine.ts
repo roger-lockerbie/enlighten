@@ -1621,6 +1621,8 @@ export class Engine {
     if (hw === undefined || this.latched || this.backgroundBusy) return;
     const busy = [...this.jobs].some((j) => !PERSON_JOBS.includes(j.kind));
     if (hw.scheduler.queued > 0 || busy || this.coalescer.waiting() > 0) return;
+    // What is on its way can be the first of a pair a person sends one by one.
+    if (hw.scheduler.sending) return;
     const now = this.clock.now();
     const lit = this.toRead(hw, now);
     if (lit !== undefined) {

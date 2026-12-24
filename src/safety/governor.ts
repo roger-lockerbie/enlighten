@@ -120,6 +120,11 @@ function forgetReadBacks(i: AddressInfo): void {
 
 export interface AddressInfo {
   present?: boolean | undefined;
+  /**
+   * The colour facts from before the scan under way. The ceiling goes by them until the scan has asked
+   * again: with none, a level sent during a scan would be cut to what the brightest colour allows.
+   */
+  colourBefore?: ColourFacts | undefined;
   verified: boolean;
   physicalMinimum?: number | undefined;
   /** The highest physical minimum read at this address this session. A scan does not forget it. */
@@ -867,7 +872,7 @@ export class Governor {
     if (i?.deviceTypes !== undefined && i.deviceTypes.length > 0 && !i.deviceTypes.includes(8)) {
       return { tc: false, channels: 0 };
     }
-    return WORST_FACTS;
+    return i?.colourBefore ?? WORST_FACTS;
   }
 
   private colourOf(u: SimUnit, t: number, info: Facts): readonly number[] {
@@ -1072,6 +1077,7 @@ export class Governor {
     if (i?.present !== false) return;
     i.empty = true;
     i.verified = false;
+    i.colourBefore = undefined;
     if (this.target !== 'hardware') return;
     i.modelled = false;
     this.shadow.remove((u) => u.gear.shortAddress === n);
@@ -1084,7 +1090,9 @@ export class Governor {
     i.fading = undefined;
     // What an earlier scan read may be other gear's by now, and a reply lost in this scan must not
     // leave that answer standing (Stage 11 review N1). The device types have their own handling.
-    if (this.target === 'hardware') forgetReadBacks(i);
+    if (this.target !== 'hardware') return;
+    i.colourBefore = i.colour ?? i.colourBefore;
+    forgetReadBacks(i);
   }
 
   /**
@@ -1096,6 +1104,7 @@ export class Governor {
     if (this.target !== 'hardware') return OK;
     const i = this.addr(n);
     i.modelled = false;
+    i.colourBefore = undefined;
     // A scan that fails leaves gear the shadow does not model, and its colour is not known either
     // (S8b-R2-D3).
     const side = i.sideRead;
@@ -1327,6 +1336,7 @@ export class Governor {
         i.groups = undefined;
         i.groupsLow = undefined;
         i.groupsHigh = undefined;
+        i.colourBefore = undefined;
         // An address a scan called empty may hold gear now, so it is gear nothing is known of.
         i.empty = false;
         if (this.target !== 'hardware') continue;
@@ -1490,6 +1500,7 @@ export class Governor {
       case 'DT8_QUERY_COLOUR_TYPE_FEATURES':
         // A lost reply leaves nothing read: an older answer may be other gear's (review N1).
         i.colour = v === undefined ? undefined : { tc: (v & 2) !== 0, channels: (v >> 5) & 7 };
+        i.colourBefore = undefined;
         break;
       case 'DT8_QUERY_COLOUR_STATUS':
         // Which side is lit, for gear with whites and colours: bit 5 is Tc and bit 7 is RGBWAF.

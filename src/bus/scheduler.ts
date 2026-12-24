@@ -151,6 +151,11 @@ export class Scheduler {
     return this.interactive.length + this.background.length;
   }
 
+  /** Whether a transaction is on its way. It is not in the queue then. */
+  get sending(): boolean {
+    return this.busy;
+  }
+
   /** Queue a transaction. It is judged when it reaches the head of the queue. */
   submit(tx: Transaction, priority: Priority = 'interactive'): Promise<TxResult> {
     if (this.closed)

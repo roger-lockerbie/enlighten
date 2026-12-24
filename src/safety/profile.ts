@@ -106,6 +106,28 @@ export const ANSWER_TRIES = 3;
 /** Why a profile was not written: a value it needs was not answered. */
 export const NO_ANSWER = 'The gear did not answer.';
 
+/**
+ * The device types of one address. Gear with more than one answers 255, and then gives its list one by
+ * one until 254. Any other frame ends the list, so it is asked for in one transaction: first as long
+ * as a driver with two types needs, and then once more, longer, if the end did not come.
+ */
+async function readTypes(submit: Submit, a: Address, source: Source): Promise<number[]> {
+  const one = await askAgain(submit, [q('QUERY_DEVICE_TYPE', a)], source, 'device type');
+  if (one !== 255) return one === undefined || one === 254 ? [] : [one];
+  let types: number[] = [];
+  for (const more of [3, 8]) {
+    const list = [q('QUERY_DEVICE_TYPE', a)];
+    for (let i = 0; i < more; i++) list.push(q('QUERY_NEXT_DEVICE_TYPE', a));
+    const r = await submit(tx(list, source, 'device types'));
+    if (r.kind !== 'done') throw new ProfileError(`device types: ${r.reason}`);
+    const bytes = r.results.slice(1).map((x) => (x.kind === 'reply' ? x.byte : undefined));
+    const end = bytes.findIndex((b) => b === undefined || b === 254);
+    types = bytes.slice(0, end < 0 ? bytes.length : end).filter((b) => b !== undefined);
+    if (bytes[end] === 254) break;
+  }
+  return types;
+}
+
 /** Read what the governor needs about one address. Returns false when nothing answers. */
 export async function scanAddress(
   n: number,
@@ -129,15 +151,7 @@ export async function scanAddress(
     governor.markEmpty(n);
     return false;
   }
-  let dt = await ask(submit, [q('QUERY_DEVICE_TYPE', a)], source, 'device type');
-  const types: number[] = [];
-  if (dt === 255) {
-    for (let i = 0; i < 8; i++) {
-      dt = await ask(submit, [q('QUERY_NEXT_DEVICE_TYPE', a)], source, 'next device type');
-      if (dt === undefined || dt === 254) break;
-      types.push(dt);
-    }
-  } else if (dt !== undefined && dt !== 254) types.push(dt);
+  const types = await readTypes(submit, a, source);
   const reads = [
     'QUERY_PHYSICAL_MINIMUM',
     'QUERY_MIN_LEVEL',
@@ -237,8 +251,16 @@ export async function applySafetyProfile(
     );
     const min = await askAgain(submit, [q('QUERY_MIN_LEVEL', a)], src, 'min level');
     if (physMin === undefined || min === undefined) return fail(NO_ANSWER);
+    // A scan that was stopped part way leaves these unread. Taken as gear with no colour, a driver
+    // would lose its stored colours and still read as verified.
+    if (governor.addressInfo(n)?.typesRead !== true) await readTypes(submit, a, src);
+    const isColour = governor.addressInfo(n)?.deviceTypes?.includes(8) === true;
+    if (isColour && governor.addressInfo(n)?.colour === undefined)
+      await askAgain(submit, [q('DT8_QUERY_COLOUR_TYPE_FEATURES', a)], src, 'colour type features');
     const info = governor.addressInfo(n);
     const types = info?.deviceTypes ?? [];
+    if (info?.typesRead !== true || (types.includes(8) && info.colour === undefined))
+      return fail('What kind of driver it is was not read.');
     const ceiling = governor.ceilingArc;
     if (ceiling < physMin)
       return fail(
@@ -252,7 +274,7 @@ export async function applySafetyProfile(
         'lower MIN LEVEL',
       );
     await send(submit, [{ id: 'DTR0', value: ceiling }, q('SET_MAX_LEVEL', a)], src, 'MAX LEVEL');
-    const colour = info?.colour;
+    const colour = info.colour;
     // Gear with whites and colours (the DA5-L in C5) is asked which side is lit before any colour is
     // loaded: once one is, the status names the loaded side (da5-l.md, second bench session).
     const both = types.includes(8) && colour?.tc === true && colour.channels > 0;

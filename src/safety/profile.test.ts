@@ -167,9 +167,7 @@ describe('scanning an address', () => {
     expect(bus.log.map((l) => l.label)).toEqual([
       'scan A0',
       'device type',
-      'next device type',
-      'next device type',
-      'next device type',
+      'device types',
       'QUERY_PHYSICAL_MINIMUM',
       'QUERY_MIN_LEVEL',
       'QUERY_MAX_LEVEL',
@@ -187,7 +185,29 @@ describe('scanning an address', () => {
     expect(g.addressInfo(0)?.deviceTypes).toEqual([6, 8]);
     expect(g.addressInfo(0)?.modelled).toBe(true);
   });
-  it('reads at most eight further device types, and stops at the first that does not answer', async () => {
+  it('asks for the list of device types in one transaction, which nothing can end part way', async () => {
+    const g = gov('hardware');
+    const list = [reply(6), reply(8), reply(254)];
+    const bus = fakeBus(g, {
+      ...DT6,
+      QUERY_DEVICE_TYPE: reply(255),
+      // The second reply is lost the first time, so the list is asked for once more.
+      QUERY_NEXT_DEVICE_TYPE: [reply(6), { kind: 'no-reply' }, reply(254), ...list],
+      DT8_QUERY_COLOUR_TYPE_FEATURES: reply(0x62),
+    });
+    expect(await scanAddress(0, g, bus.submit)).toBe(true);
+    const asked = bus.log.filter((l) => l.label === 'device types').map((l) => l.cmds);
+    expect(asked.map((cmds) => cmds.map((x) => x.id))).toEqual(
+      [3, 8].map((n) => ['QUERY_DEVICE_TYPE', ...Array<string>(n).fill('QUERY_NEXT_DEVICE_TYPE')]),
+    );
+    expect(g.addressInfo(0)).toMatchObject({
+      deviceTypes: [6, 8],
+      typesRead: true,
+      colour: { tc: true, channels: 3 },
+      modelled: true,
+    });
+  });
+  it('reads at most eight further device types, and none when the list does not answer', async () => {
     let g = gov();
     let bus = fakeBus(g, {
       ...DT6,
@@ -195,7 +215,8 @@ describe('scanning an address', () => {
       QUERY_NEXT_DEVICE_TYPE: reply(6),
     });
     await scanAddress(0, g, bus.submit);
-    expect(count(bus.log, 'QUERY_NEXT_DEVICE_TYPE')).toBe(8);
+    expect(g.addressInfo(0)?.deviceTypes).toHaveLength(8);
+    expect(g.addressInfo(0)?.typesRead).toBe(false);
     g = gov();
     bus = fakeBus(g, {
       ...DT6,
@@ -203,7 +224,7 @@ describe('scanning an address', () => {
       QUERY_NEXT_DEVICE_TYPE: { kind: 'no-reply' },
     });
     await scanAddress(0, g, bus.submit);
-    expect(count(bus.log, 'QUERY_NEXT_DEVICE_TYPE')).toBe(1);
+    expect(g.addressInfo(0)?.typesRead).toBe(false);
     expect(count(bus.log, 'DT6_QUERY_DIMMING_CURVE')).toBe(0);
   });
   it('asks DT6 and DT8 questions only of gear that reported them', async () => {
@@ -243,19 +264,21 @@ describe('scanning an address', () => {
     const empty: Submit = () => Promise.resolve({ kind: 'done', results: [] });
     expect(await scanAddress(0, g, empty)).toBe(false);
   });
-  it('a missing reply to device type means no device types', async () => {
-    const g = gov();
-    let first = true;
-    const bus = fakeBus(g, DT6);
-    const submit: Submit = (t, p) => {
-      if (t.label === 'device type' && first) {
-        first = false;
-        return Promise.resolve({ kind: 'done', results: [] });
-      }
-      return bus.submit(t, p);
-    };
-    expect(await scanAddress(0, g, submit)).toBe(true);
-    expect(count(bus.log, 'DT6_QUERY_DIMMING_CURVE')).toBe(0);
+  it('asks again for a device type that was not answered, and then takes there to be none', async () => {
+    for (const [lost, curves] of [
+      [2, 1],
+      [3, 0],
+    ] as const) {
+      const g = gov();
+      let asked = 0;
+      const bus = fakeBus(g, DT6);
+      const submit: Submit = (t, p) =>
+        t.label === 'device type' && ++asked <= lost
+          ? Promise.resolve({ kind: 'done', results: [] })
+          : bus.submit(t, p);
+      expect(await scanAddress(0, g, submit)).toBe(true);
+      expect(count(bus.log, 'DT6_QUERY_DIMMING_CURVE')).toBe(curves);
+    }
   });
   it('a refusal stops the scan with the label and the reason', async () => {
     const g = gov();
@@ -425,6 +448,7 @@ describe('the safety profile', () => {
   });
   it('is not verified when the governor saw something else on the bus', async () => {
     const g = gov();
+    see(g, { id: 'QUERY_DEVICE_TYPE', address: short(0) }, reply(6));
     const r = await applySafetyProfile(0, g, fakeBus(g, DT6, false).submit);
     expect(r).toEqual({
       address: 0,
@@ -469,10 +493,36 @@ describe('the safety profile', () => {
       ['DT8_SET_TEMPORARY_WAF', 254, 0, 0],
     ]);
     expect((await writes(8, 0xa0)).writes[1]).toEqual(['DT8_SET_TEMPORARY_WAF', 254, 0, 0]);
-    // No colour features, none to store, or no DT8: nothing.
+    // No colours in the features, or no DT8: nothing.
     expect(await writes(8, 0x00)).toEqual({ writes: [], labelled: false });
-    expect(await writes(8, undefined)).toEqual({ writes: [], labelled: false });
     expect(await writes(6, 0x02)).toEqual({ writes: [], labelled: false });
+  });
+});
+
+describe('the safety profile after a scan that stopped part way', () => {
+  const colour = {
+    ...DT6,
+    QUERY_DEVICE_TYPE: reply(255),
+    QUERY_NEXT_DEVICE_TYPE: [reply(6), reply(8), reply(254)],
+  };
+  it('reads what kind of driver it is, and stores its colours', async () => {
+    const g = gov();
+    const bus = fakeBus(g, { ...colour, DT8_QUERY_COLOUR_TYPE_FEATURES: reply(0x62) });
+    expect(await applySafetyProfile(0, g, bus.submit)).toMatchObject({ verified: true });
+    expect(bus.log.map((l) => l.label)).toContain('warm power-on colour');
+  });
+  it('is not verified, and writes nothing, when that is not answered', async () => {
+    for (const table of [colour, { ...DT6, QUERY_DEVICE_TYPE: { kind: 'no-reply' } as const }]) {
+      const g = gov();
+      const bus = fakeBus(g, table);
+      expect(await applySafetyProfile(0, g, bus.submit)).toMatchObject({
+        verified: false,
+        reason: 'What kind of driver it is was not read.',
+      });
+      // Only questions went out. ENABLE DEVICE TYPE comes before each question to a colour driver.
+      const sent = bus.log.flatMap((l) => l.cmds).map((x) => x.id);
+      expect(sent.filter((id) => !id.includes('QUERY') && id !== 'ENABLE_DEVICE_TYPE')).toEqual([]);
+    }
   });
 });
 

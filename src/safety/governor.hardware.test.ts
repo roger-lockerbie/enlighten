@@ -642,6 +642,49 @@ describe('gear that changed since it was read', () => {
   });
 });
 
+describe('the ceiling during a scan', () => {
+  const COLOUR = { types: [6, 8], colour: 0x62, level: 100 };
+  const sent = (g: Governor): unknown => {
+    const v = g.judge(tx([c('DAPC', A, 220)]), 50_000);
+    // Allowed as it was sent, or lowered to what the ceiling lets through.
+    if (v.kind === 'refuse') return v.reason;
+    return v.kind === 'clamp' ? v.tx.frames[0]?.frame.b : 220;
+  };
+  it('goes by the colours read before until they are asked for again', () => {
+    const g = hw();
+    expect(scanInto(g, 0, COLOUR).ok).toBe(true);
+    const before = sent(g);
+    g.beginScan(0);
+    expect(g.addressInfo(0)?.colour).toBeUndefined();
+    expect(sent(g)).toBe(before);
+    // A second scan before the first got that far does not lose them.
+    g.beginScan(0);
+    expect(sent(g)).toBe(before);
+    // Asked, and not answered: what it can do is not known, and the brightest is taken.
+    tell(g, c('DT8_QUERY_COLOUR_TYPE_FEATURES', A), NONE, 9000);
+    expect(sent(g)).not.toBe(before);
+  });
+  it('does not keep them past the end of a scan, or for other gear', () => {
+    for (const end of [
+      (g: Governor) => g.modelAddress(0),
+      (g: Governor) => {
+        tell(g, c('QUERY_CONTROL_GEAR_PRESENT', A), NONE, 9000);
+        g.markEmpty(0);
+      },
+      (g: Governor) => {
+        tell(g, c('SET_SHORT_ADDRESS', broadcast), undefined, 9000);
+      },
+    ]) {
+      const g = hw();
+      expect(scanInto(g, 0, COLOUR).ok).toBe(true);
+      g.beginScan(0);
+      expect(g.addressInfo(0)?.colourBefore).toEqual({ tc: true, channels: 3 });
+      end(g);
+      expect(g.addressInfo(0)?.colourBefore).toBeUndefined();
+    }
+  });
+});
+
 describe('an address a scan finds empty', () => {
   const bench = () => {
     const g = hw();
