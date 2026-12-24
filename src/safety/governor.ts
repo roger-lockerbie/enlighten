@@ -641,6 +641,12 @@ export class Governor {
       notes.push(fitted.note);
     }
 
+    const off = this.offAtOnce(candidate, now);
+    if (off !== undefined) {
+      candidate = off;
+      notes.push('It is below its lowest level, so it goes off at once.');
+    }
+
     const late = this.limits(candidate, now);
     if (late !== undefined) return { kind: 'refuse', ...late };
     // The approval holds a frozen copy, and the scheduler sends from it (security review M1).
@@ -1237,6 +1243,34 @@ export class Governor {
       unsure.push({ id, light: id });
     }
     return { units: units.filter((u) => sure(u.gear.shortAddress)), unsure, hidden };
+  }
+
+  /**
+   * The transaction with OFF for a level 0 that would take a light up first, or undefined when none
+   * would. A fade to off ends at the lowest level, and a light that is below it, where that was raised
+   * during a fade, goes up to it. Switching off is never held, so it must only ever go down.
+   */
+  private offAtOnce(tx: Transaction, now: number): Transaction | undefined {
+    const zero = (c: Command | undefined): c is Command & { address: Address } =>
+      c?.id === 'DAPC' && c.value === 0 && c.address !== undefined;
+    const planned = this.schedule(tx, now);
+    if (!planned.some((p) => zero(p.cmd))) return undefined;
+    const fork = this.shadow.fork();
+    const rises = planned.map(({ frame, cmd, deliverAt }) => {
+      fork.send(frame, deliverAt, this.twiceGap());
+      return (
+        zero(cmd) &&
+        fork.reached(cmd.address).some(({ gear }) => {
+          const { start, end } = gear.fadesAt(deliverAt).level;
+          return end > start && gear.levelAt(end - 0.001) > gear.levelAt(start);
+        })
+      );
+    });
+    if (!rises.includes(true)) return undefined;
+    const frames = tx.frames.map((f, i) =>
+      rises[i] === true ? { ...f, frame: { a: f.frame.a | 1, b: 0 } } : f,
+    );
+    return { ...tx, frames };
   }
 
   /**

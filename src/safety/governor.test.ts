@@ -73,6 +73,31 @@ describe('levels', () => {
     expect(judge(b, [c('DAPC', A, 255)]).kind).toBe('allow');
     expect(judge(b, [c('DAPC', A, 150)]).kind).toBe('allow');
   });
+  it('DAPC 0 goes as OFF when a fade would take the light up to its lowest level first', async () => {
+    const send = (...cmds: Command[]) => b.run(tx(cmds));
+    const fade = (value: number) =>
+      send(dtr0(0), c('SET_FADE_TIME', A), dtr0(value), c('SET_EXTENDED_FADE_TIME', A));
+    await fade(0x23);
+    await send(c('DAPC', A, 180));
+    await b.clock.advance(5000);
+    // Above the lowest level it is a fade to off, as it was asked for.
+    expect(judge(b, [c('DAPC', A, 0)]).kind).toBe('allow');
+    await send(c('DAPC', A, 0));
+    await b.clock.advance(3000);
+    await send(dtr0(170), c('SET_MIN_LEVEL', A));
+    await b.clock.advance(300);
+    const gear = b.sim.unit('A')?.gear;
+    const level = gear?.levelAt(b.clock.now()) ?? 0;
+    expect(level).toBeGreaterThan(0);
+    expect(level).toBeLessThan(170);
+    expect(b.governor.judge(tx([c('DAPC', A, 0)]), b.clock.now())).toMatchObject({
+      kind: 'clamp',
+      note: 'It is below its lowest level, so it goes off at once.',
+      tx: { frames: [{ frame: { a: 1, b: 0 } }] },
+    });
+    await send(c('DAPC', A, 0));
+    expect(gear?.levelAt(b.clock.now())).toBe(0);
+  });
   it('DAPC on RGBWAF gear is clamped further so the mix stays under the ceiling (R6.6)', async () => {
     await b.run(tx(rgbwafCommands(B, [254, 254, 254, 254, 254, 255])));
     const v = judge(b, [c('DAPC', B, 220)]);

@@ -574,6 +574,62 @@ describe('P-rate: a lowest level raised during a fade to off', () => {
       },
       timeout(RUNS),
     );
+
+  it(
+    'never lets a level 0, which is never held, light an output that is below it',
+    async () => {
+      let atOnce = 0;
+      const wait = fc.integer({ min: 0, max: 60 });
+      await fc.assert(
+        fc.asyncProperty(
+          fc.constantFrom<Target>('simulator', 'hardware'),
+          fc.integer({ min: 0x10, max: 0x1a }),
+          fc.integer({ min: 0x10, max: 0x12 }),
+          fc.integer({ min: 60, max: 200 }),
+          fc.integer({ min: 40, max: 215 }),
+          fc.tuple(wait, fc.integer({ min: 0, max: 700 }), wait),
+          async (target, long, short0, least, high, [w0, w1, w2]) => {
+            const sim = Simulator.bench({ tapeB: '5C' });
+            const start = setUpFive(sim);
+            const b = makeBench({ sim, target, start });
+            b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+            await b.ready();
+            const all = group(15);
+            const step = (dt: number, ...cmds: Command[]): Step => ({
+              kind: 'tx',
+              dt,
+              source: 'script',
+              cmds,
+            });
+            const lowest = (v: number) => step(0, c('DTR0', undefined, v), c('SET_MIN_LEVEL', all));
+            const fade = (value: number) =>
+              step(0, ...fadeCommands(all, { kind: 'extended', value }));
+            const { rec } = await play(
+              b,
+              Array.from({ length: 6 }, () => [
+                lowest(1),
+                fade(long),
+                step(w0, c('DAPC', all, high)),
+                step(0, c('DAPC', all, 0)),
+                lowest(least),
+                fade(short0),
+                ...FIVE.map((n, i) => step(i === 0 ? w1 : w2, c('DAPC', short(n), 0))),
+              ]).flat(),
+            );
+            expect(rateProblems(rec)).toEqual([]);
+            expect(b.sink.unapproved).toBe(false);
+            // Sent as OFF, which has the low bit of its address set.
+            atOnce += b.sink.log.filter(
+              (l) => (l.frame.frame.a & 1) === 1 && l.frame.frame.b === 0,
+            ).length;
+          },
+        ),
+        { numRuns: RUNS },
+      );
+      if (RUNS >= 25) expect(atOnce).toBeGreaterThan(RUNS / 2);
+    },
+    timeout(RUNS),
+  );
 });
 
 /**

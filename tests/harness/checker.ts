@@ -211,7 +211,13 @@ export class TraceRecorder {
       this.from = from;
     }
     for (const k of keys) this.set.add(k);
-    this.sent.off &&= cmd.id === 'OFF' || (cmd.id === 'DAPC' && cmd.value === 0);
+    // Off by a fade ends at the lowest level first, and a light below it goes up to it.
+    const sinks = (u: SimUnit): boolean => {
+      const { start, end } = u.gear.fadesAt(at).level;
+      return end <= start || u.gear.levelAt(end - 0.001) <= u.gear.levelAt(start);
+    };
+    this.sent.off &&=
+      cmd.id === 'OFF' || (cmd.id === 'DAPC' && cmd.value === 0 && units.every(sinks));
     const limit = cmd.id === 'SET_MIN_LEVEL' || cmd.id === 'SET_MAX_LEVEL';
     const goesOn = (driver: string, began: number): void => {
       const mine = this.sim.all.filter((u) => driverOf(u) === driver);
