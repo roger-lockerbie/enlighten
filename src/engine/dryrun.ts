@@ -10,6 +10,7 @@
 import { VirtualClock, flushMicrotasks, type Clock } from '../bus/clock.ts';
 import { Scheduler } from '../bus/scheduler.ts';
 import type { BusTiming } from '../bus/timing.ts';
+import type { Command } from '../dali/codec.ts';
 import { rowCommands, type Plan } from '../design/plan.ts';
 import { Governor } from '../safety/governor.ts';
 import { applySafetyProfile, patient, scan, type Submit } from '../safety/profile.ts';
@@ -18,7 +19,7 @@ import type { Simulator } from '../sim/simulator.ts';
 import { Router } from './router.ts';
 import { runPlan, type RunResult } from './runner.ts';
 import type { OutputOrder } from '../sim/profile.ts';
-import { toSubmitted, txOf } from './submit.ts';
+import { eitherWay, toSubmitted, txOf } from './submit.ts';
 import type { Transport } from './transport.ts';
 
 export interface DryRunOptions {
@@ -89,7 +90,11 @@ export async function dryRun(o: DryRunOptions, plan: Plan): Promise<DryRunResult
         until,
         stopped: () => gaveUp,
         patienceMs: 0,
-        submitRow: (row) => raw(txOf(rowCommands(row, o.auto(row.address)), o.source, 'dry run')),
+        submitRow: (row) => {
+          const cmds = rowCommands(row, o.auto(row.address));
+          const go = (c: readonly Command[]) => raw(txOf(c, o.source, 'dry run'));
+          return row.five === undefined ? go(cmds) : eitherWay(cmds, go);
+        },
       },
       plan,
       start,

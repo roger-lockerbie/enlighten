@@ -98,9 +98,8 @@ import {
 } from './five.ts';
 import { channelsOf, oneSided, readFacts, takes, type DriverFacts } from './inventory.ts';
 import { Router } from './router.ts';
-import { answers, ask, send, StepError, toSubmitted, txOf } from './submit.ts';
+import { answers, ask, eitherWay, send, StepError, toSubmitted, txOf } from './submit.ts';
 import {
-  fallsFirst,
   fittingFade,
   levelsFor,
   NEAR_NOTE,
@@ -471,6 +470,8 @@ const REBUILD_RETRY_MS = 250;
 
 /** How much sooner than the gear's 200 ms the engine starts a new DAPC sequence. */
 const SEQUENCE_MARGIN_MS = 100;
+/** A colour that comes this soon after the one before is from a control that is moving. */
+const MOVING_MS = 400;
 
 /** A visible page sends a heartbeat every second. Three seconds without one stops runners (SPEC S4.6). */
 export const HEARTBEAT_LIMIT_MS = 3000;
@@ -588,6 +589,8 @@ export class Engine {
   private readonly feedback = new Map<string, ControlFeedback>();
   /** When each address last took a live DAPC, for the DAPC sequence. */
   private readonly lastLiveDapc = new Map<number, number>();
+  /** When a colour control last asked for a change of tape B in 5C. */
+  private lastColourFive = -Infinity;
   private monitorSeq = 0;
   private consoleSeq = 0;
   private readonly consoleOut: ConsoleOut[] = [];
@@ -1868,7 +1871,9 @@ export class Engine {
                 shown: 'The light is off. It keeps this colour for when it is on.',
               };
             }
-            return this.sendFive(conn, b, txOf(b.commands, source, 'apply'));
+            return this.sendFive(conn, b, () =>
+              eitherWay(b.commands, (c) => conn.scheduler.submit(txOf(c, source, 'apply'))),
+            );
           });
         const cmds = this.compileApply(conn, intent);
         if (typeof cmds === 'string') return { ok: false, reason: cmds };
@@ -1929,7 +1934,9 @@ export class Engine {
             const tx = txOf(o.commands, source, label);
             return o.light === undefined || o.levels === undefined
               ? fromTx(await conn.scheduler.submit(tx))
-              : this.sendFive(conn, { light: o.light, levels: o.levels }, tx);
+              : this.sendFive(conn, { light: o.light, levels: o.levels }, () =>
+                  conn.scheduler.submit(tx),
+                );
           });
         let tx: Transaction;
         try {
@@ -1946,9 +1953,9 @@ export class Engine {
   private async sendFive(
     conn: Conn,
     b: Pick<Built, 'light' | 'levels' | 'note'>,
-    tx: Transaction,
+    submit: () => Promise<TxResult>,
   ): Promise<RequestResult> {
-    const r = fromTx(await conn.scheduler.submit(tx));
+    const r = fromTx(await submit());
     if (!r.ok) return r;
     this.keepAsked(conn, b.light, b.levels);
     return b.note === undefined || r.note !== undefined ? r : { ...r, note: b.note };
@@ -2127,8 +2134,9 @@ export class Engine {
   }
 
   /**
-   * A live control on tape B in 5C: only the outputs that change are sent. A colour goes as a DAPC
-   * sequence where the bus is fast enough, so that one output fades up as another fades down.
+   * A live control on tape B in 5C: only the outputs that change are sent. While a colour control moves,
+   * its colours go as a DAPC sequence where the bus is fast enough, so that one output fades up as
+   * another fades down. A single choice goes as it is, and so does any with a fade that a person set.
    */
   private async sendLiveFive(
     conn: Conn,
@@ -2156,18 +2164,18 @@ export class Engine {
       );
       return { ok: true };
     }
-    const cmds =
-      v.kind === 'level'
-        ? v.live
-          ? this.smoothly(conn, f, b.commands)
-          : b.commands
-        : (this.inSequence(conn, f, b.commands) ?? b.commands);
-    let r = await conn.scheduler.submit(txOf(cmds, v.source, 'tape B'));
-    // With the outputs that rise first, a colour that moves fast is brighter for a moment at each step,
-    // and the flash limit counts those. The other way round, the light goes on down as the step before
-    // ended, which makes half as many flashes, so the control is not held up.
-    if (r.kind === 'refused' && r.retryAt !== undefined && v.kind !== 'level')
-      r = await conn.scheduler.submit(txOf(fallsFirst(cmds), v.source, 'tape B'));
+    const go = (c: readonly Command[]) => conn.scheduler.submit(txOf(c, v.source, 'tape B'));
+    let r: TxResult;
+    if (v.kind === 'level') r = await go(v.live ? this.smoothly(conn, f, b.commands) : b.commands);
+    else {
+      const now = this.clock.now();
+      const moving = now - this.lastColourFive < MOVING_MS && !this.fades(conn, f);
+      this.lastColourFive = now;
+      r = await eitherWay(
+        (moving ? this.inSequence(conn, f, b.commands) : undefined) ?? b.commands,
+        go,
+      );
+    }
     if (r.kind === 'done') this.keepAsked(conn, b.light, b.levels);
     return this.liveResult(key, v, r, b.note);
   }
@@ -2191,11 +2199,17 @@ export class Engine {
 
   /** Changes to tape B's outputs, with a fade that is set on any of them taken off first. */
   private unfaded(conn: Conn, f: Fitting, cmds: Command[]): Command[] {
-    const fades = f.outputs.some((n) => {
+    return this.fades(conn, f)
+      ? [...fittingFade(f, { kind: 'extended', value: 0 }), ...cmds]
+      : cmds;
+  }
+
+  /** True when any of tape B's outputs has a fade set. */
+  private fades(conn: Conn, f: Fitting): boolean {
+    return f.outputs.some((n) => {
       const g = conn.governor.shadow.byShortAddress(n)?.gear.snapshot();
       return g !== undefined && (g.fadeTime > 0 || g.extendedFade > 0);
     });
-    return fades ? [...fittingFade(f, { kind: 'extended', value: 0 }), ...cmds] : cmds;
   }
 
   private setFeedback(
@@ -2832,7 +2846,7 @@ export class Engine {
               const r =
                 b.commands.length === 0
                   ? ({ kind: 'done', results: [] } as const)
-                  : await submit(txOf(b.commands, source, label));
+                  : await eitherWay(b.commands, (c) => submit(txOf(c, source, label)));
               if (r.kind === 'done') this.keepAsked(conn, b.light, b.levels);
               return r;
             });

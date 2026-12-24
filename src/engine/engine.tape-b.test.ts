@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { flushMicrotasks } from '../bus/clock.ts';
 import { broadcast, group, short } from '../dali/address.ts';
 import { HASSEB_MEAN } from '../bus/timing.ts';
-import { decode, frameText } from '../dali/codec.ts';
+import { decode, frameText, type Command } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
 import type { SimLog } from '../transport/sim.ts';
@@ -296,6 +296,137 @@ describe('a colour slider moved fast on tape B in 5C', () => {
     expect(sim.unitsOf('B').map((u) => Math.round(u.gear.finalLevel()))).toEqual([0, 0, 0, 180, 0]);
     expect(inner.log.some((l) => decode(l.frame.frame)?.id === 'ENABLE_DAPC_SEQUENCE')).toBe(false);
     b.engine.dispose();
+  });
+});
+
+/** A person who sets a fade wants it, and a DAPC sequence takes 200 ms whatever is set. */
+describe('a colour chosen with a fade set on tape B in 5C', () => {
+  const fade = (b: Awaited<ReturnType<typeof bench>>, value: number) =>
+    b.ask({
+      kind: 'commands',
+      commands: [
+        { id: 'DTR0', value },
+        { id: 'SET_FADE_TIME', address: group(15) },
+      ],
+    });
+  const white = (mirek: number): Intent => ({ kind: 'tc', address: 1, mirek });
+  const lit = (b: Awaited<ReturnType<typeof bench>>) =>
+    b.sim.unitsOf('B').map((u) => Math.round(u.gear.levelAt(b.clock.now())));
+
+  it('takes the fade, for one choice and for those that follow it', async () => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 180, mirek: WHITE_LIMITS.coolest });
+    // 4 s.
+    await fade(b, 6);
+    const sent = await b.frames(async () => {
+      await b.ask(white(WHITE_LIMITS.warmest));
+      await b.idle();
+      await b.clock.advance(100);
+    });
+    expect(sent.filter((f) => f.endsWith(' 09'))).toEqual([]);
+    const [, , , warm = 0, cool = 0] = lit(b);
+    expect(warm).toBeLessThan(60);
+    expect(cool).toBeGreaterThan(120);
+    // Another colour straight after it, as from a slider that moves a little, does not end the fade.
+    await b.ask(white(WHITE_LIMITS.warmest - 5));
+    await b.clock.advance(300);
+    expect(lit(b)[4]).toBeGreaterThan(90);
+    b.engine.dispose();
+  });
+
+  it('gives a single choice at once when no fade is set', async () => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 180, mirek: WHITE_LIMITS.coolest });
+    await b.clock.advance(1000);
+    await b.ask(white(WHITE_LIMITS.warmest));
+    await b.idle();
+    expect(lit(b)).toEqual([0, 0, 0, 180, 0]);
+    b.engine.dispose();
+  });
+});
+
+/** The outputs that rise go first, and the other way round where the flash limit would hold that. */
+describe('fast changes of colour on tape B in 5C', () => {
+  /** Each change at once, and then the same again, which holds it for the time given. */
+  const steps = (ms: number, both: boolean) =>
+    Array.from({ length: 12 }, (_, i) => {
+      const colour = { kind: 'tc' as const, mirek: i % 2 === 0 ? 370 : 160 };
+      const b = { target: short(1), arc: 150, colour };
+      const a = { target: short(0), arc: i % 2 === 0 ? 60 : 200, colour: { kind: 'none' } };
+      return [
+        ...(both ? [{ ...a, durationMs: 0 }] : []),
+        { ...b, durationMs: 0, ...(both ? { together: true } : {}) },
+        { ...b, durationMs: ms },
+      ];
+    }).flat();
+
+  it.each([
+    ['on tape B', false, 400],
+    ['with tape A', true, 450],
+  ] as const)('runs a sequence that jumps %s to its end', async (_, both, ms) => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 150, mirek: 160 });
+    await b.clock.advance(2000);
+    const def = { kind: 'sequence', sequence: { name: 'Jumps', steps: steps(ms, both) } } as RunDef;
+    expect(await b.drive(b.engine.runDesign(def, 'ui'))).toEqual({ ok: true });
+    await b.settle();
+    await b.clock.advance(1000);
+    expect(b.engine.snapshot().lastRun?.outcome).toBe('finished');
+    b.engine.dispose();
+  });
+
+  it('applies two looks in turn, three times a second', async () => {
+    const b = await bench();
+    await b.ask({ kind: 'apply', address: 1, arc: 180, mirek: 160 });
+    await b.clock.advance(2000);
+    const start = b.clock.now();
+    for (let i = 0; i < 12; i++) {
+      await b.clock.advanceTo(Math.max(b.clock.now(), start + i * 360));
+      const r = await b.ask({
+        kind: 'apply',
+        address: 1,
+        arc: 180,
+        mirek: i % 2 === 0 ? 370 : 160,
+      });
+      expect(r, String(i)).toMatchObject({ ok: true });
+    }
+    b.engine.dispose();
+  });
+});
+
+describe('the flash limit on tape B after its light type is changed', () => {
+  it('counts the five outputs as one light, as in an app started in 5C', async () => {
+    const run = async (from: 'C5' | '5C') => {
+      const b = await bench({ tapeB: from });
+      // In C5 tape B is one output. Its light has been counted as that before the change.
+      await b.ask({ kind: 'level', address: 1, arc: 100 });
+      if (from === 'C5') {
+        await b.drive(Promise.resolve(setTapeB(b.engine, '5C')));
+        await b.settle();
+      }
+      const send = (...commands: Command[]) => b.ask({ kind: 'commands', commands });
+      const to = (n: number, value: number): Command => ({
+        id: 'DAPC',
+        address: short(n),
+        value,
+      });
+      await send(to(0, 215));
+      await send(to(4, 150), to(5, 95));
+      await send({ id: 'DTR0', value: 2 }, { id: 'SET_FADE_TIME', address: short(5) });
+      await b.clock.advance(2500);
+      await send(to(5, 210));
+      const kinds: boolean[] = [];
+      // One output fades up as another goes down in steps: each step is a flash.
+      for (const v of [144, 125, 100, 70, 0, 150, 100, 0]) {
+        await b.clock.advance(60);
+        kinds.push((await send(to(4, v))).ok);
+      }
+      b.engine.dispose();
+      return kinds;
+    };
+    const fresh = await run('5C');
+    expect(fresh).toContain(false);
+    expect(await run('C5')).toEqual(fresh);
   });
 });
 

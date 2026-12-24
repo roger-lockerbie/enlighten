@@ -107,7 +107,7 @@ describe.each(['C5', '5C'] as const)('bench session 3 with tape B in %s', (tapeB
         look.name,
       ).toEqual({ ok: true, answers: [], ...(near(look, tapeB) ? { shown: NEAR } : {}) });
       // As fast as a person can go from one to the next. In 5C, three colours a second is the limit.
-      await b.clock.advance(400);
+      if (tapeB === '5C') await b.clock.advance(400);
     }
     b.engine.dispose();
   });
