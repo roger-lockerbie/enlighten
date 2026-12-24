@@ -4,7 +4,7 @@ import { broadcast, short } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
 import { framesForAll } from '../dali/sequences.ts';
 import { makeBench } from '../../tests/harness/bench.ts';
-import type { Source, Transaction } from '../safety/types.ts';
+import type { Source, Transaction, Verdict } from '../safety/types.ts';
 import { Scheduler, type BusRecord } from './scheduler.ts';
 import { FLOOR_TIMING } from './timing.ts';
 
@@ -173,6 +173,73 @@ describe('scheduler queue', () => {
     expect(r.kind).toBe('refused');
     expect(log).toHaveLength(0);
   });
+  describe('with another order to fall back on', () => {
+    /** A gate that answers by the first frame's opcode, and notes what it was asked. */
+    const gated = (answers: Record<number, Verdict | undefined>) => {
+      const b = makeBench();
+      const asked: number[] = [];
+      const scheduler = new Scheduler({
+        clock: b.clock,
+        sink: b.sink,
+        gate: {
+          judge: (t, now) => {
+            const n = t.frames[0]?.frame.b ?? -1;
+            asked.push(n);
+            expect(t).not.toHaveProperty('orElse');
+            return answers[n] ?? b.governor.judge(t, now);
+          },
+          observe: (sent, result) => void b.governor.observe(sent, result),
+          latch: () => {
+            b.governor.latch();
+          },
+        },
+        timing: b.timing,
+      });
+      const level = (value: number) => tx([{ id: 'DAPC', address: A, value }]);
+      const either = { ...level(10), orElse: level(20).frames };
+      return { b, asked, scheduler, level, either };
+    };
+    const held = (retryAt?: number): Verdict => ({
+      kind: 'refuse',
+      reason: 'held',
+      ...(retryAt === undefined ? {} : { retryAt }),
+    });
+    const sent = (b: ReturnType<typeof makeBench>) => b.sink.log.map((l) => l.frame.frame.b);
+
+    it('sends the first order when it passes, and asks about no other', async () => {
+      const { b, asked, scheduler, either } = gated({});
+      expect((await b.drive(scheduler.submit(either))).kind).toBe('done');
+      expect(asked).toEqual([10]);
+      expect(sent(b)).toEqual([10]);
+    });
+
+    it('sends the other order when the first is held, before anything else that waits', async () => {
+      const { b, asked, scheduler, level, either } = gated({ 10: held(9000) });
+      const all = [
+        scheduler.submit(level(5)),
+        scheduler.submit(either),
+        scheduler.submit(level(7)),
+      ];
+      const kinds = (await b.drive(Promise.all(all))).map((r) => r.kind);
+      expect(kinds).toEqual(['done', 'done', 'done']);
+      expect(asked).toEqual([5, 10, 20, 7]);
+      expect(sent(b)).toEqual([5, 20, 7]);
+    });
+
+    it('gives the sooner of two times to try again, and does not try where waiting would not help', async () => {
+      const at = async (first: Verdict, other?: Verdict) => {
+        const { b, scheduler, either } = gated({ 10: first, 20: other });
+        const r = await b.drive(scheduler.submit(either));
+        expect(sent(b)).toEqual([]);
+        return r;
+      };
+      expect(await at(held(9), held(7))).toMatchObject({ kind: 'refused', retryAt: 7 });
+      expect(await at(held(7), held(9))).toMatchObject({ kind: 'refused', retryAt: 7 });
+      expect(await at(held(7), held())).toMatchObject({ kind: 'refused', retryAt: 7 });
+      expect(await at(held())).not.toHaveProperty('retryAt');
+    });
+  });
+
   it('reports a clamp with its note', async () => {
     const { b, run } = recordingBench();
     await b.ready();

@@ -216,9 +216,19 @@ export class Scheduler {
     });
   }
 
+  /** Judge a transaction, and its other order when it is held. With both held, the sooner one counts. */
+  private judge({ orElse, ...tx }: Transaction, start: number): Verdict {
+    const first = this.gate.judge(tx, start);
+    if (orElse === undefined || first.kind !== 'refuse' || first.retryAt === undefined)
+      return first;
+    const other = this.gate.judge({ ...tx, frames: orElse }, start);
+    const later = other.kind === 'refuse' && (other.retryAt ?? Infinity) >= first.retryAt;
+    return later ? first : other;
+  }
+
   private async run(q: Queued): Promise<void> {
     const start = Math.max(this.clock.now(), this.freeAt);
-    const verdict = this.gate.judge(q.tx, start);
+    const verdict = this.judge(q.tx, start);
     if (verdict.kind === 'refuse') {
       q.resolve({
         kind: 'refused',

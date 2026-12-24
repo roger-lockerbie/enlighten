@@ -26,6 +26,11 @@ export interface Transaction {
   readonly source: Source;
   /** What a person asked for, for the bus monitor. */
   readonly label?: string;
+  /**
+   * The same change in another order. When the governor holds `frames` for a time, the scheduler has
+   * these judged in their place at once, before anything else in the queue.
+   */
+  readonly orElse?: readonly TxFrame[];
 }
 
 declare const approvedBrand: unique symbol;
