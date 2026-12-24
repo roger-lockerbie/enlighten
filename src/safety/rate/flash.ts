@@ -75,6 +75,12 @@ interface Turns {
 const turnsFrom = (v: number): Turns => ({ dir: 0, lo: v, hi: v, at: [] });
 const copyTurns = (s: Turns): Turns => ({ ...s, at: [...s.at] });
 
+/** Start again from `v`, with the way the light last went not known. */
+function restart(s: Turns, v: number): void {
+  s.dir = 0;
+  s.lo = s.hi = v;
+}
+
 /** Take the light to `v` by a change made at `t`. */
 function move(s: Turns, v: number, t: number): void {
   s.lo = Math.min(s.lo, v);
@@ -127,12 +133,9 @@ export class Track {
   private settle(o: Open, end: Glow): void {
     if (o.unsure) {
       // What such gear shows is not known, so its change counts as a turn, whichever way it went.
-      for (const s of [this.lum, this.red]) {
-        s.dir = 0;
-        s.at.push(o.t);
-      }
-      this.lum.lo = this.lum.hi = end.lum;
-      this.red.lo = this.red.hi = strongRed(end);
+      for (const s of [this.lum, this.red]) s.at.push(o.t);
+      restart(this.lum, end.lum);
+      restart(this.red, strongRed(end));
       return;
     }
     if (this.room) {
@@ -163,6 +166,13 @@ export class Track {
     this.open = { t, now: before, to: before, unsure: false };
   }
 
+  /** Other gear makes up the light from here on, so it starts again from `v`. Call it after `begin`. */
+  rebase(v: Glow): void {
+    restart(this.lum, v.lum);
+    restart(this.red, strongRed(v));
+    if (this.open !== undefined) this.open = { ...this.open, now: v, to: v };
+  }
+
   /** What the change under way does, as its commands arrive. */
   reach(now: Glow, to: Glow, unsure: boolean): void {
     const o = this.open;
@@ -188,7 +198,11 @@ export interface Unsure {
 export interface Reached {
   readonly units: readonly SimUnit[];
   readonly unsure: readonly Unsure[];
+  /** All the gear whose light is not known, reached or not. The room is added up without it. */
+  readonly hidden?: ReadonlySet<string>;
 }
+
+const NONE: ReadonlySet<string> = new Set();
 
 /** The light just before a time, which is before a command delivered then has done anything. */
 const JUST_BEFORE_MS = 0.001;
@@ -205,6 +219,10 @@ export class FlashCount {
   private changeAt = 0;
   /** Gear that may have a colour loaded and not shown: its next level brings that in as well. */
   private readonly waiting = new Set<string>();
+  /** The gear each light was last added up from, and whether its light was known. */
+  private readonly madeOf = new Map<string, string>();
+  /** The gear whose light was not known at the last change. */
+  private hidden: ReadonlySet<string> = NONE;
 
   constructor(lightOf: (u: SimUnit) => string) {
     this.lightOf = lightOf;
@@ -219,6 +237,8 @@ export class FlashCount {
     for (const k of this.begun) c.begun.add(k);
     c.changeAt = this.changeAt;
     for (const k of this.waiting) c.waiting.add(k);
+    for (const [k, v] of this.madeOf) c.madeOf.set(k, v);
+    c.hidden = this.hidden;
     return c;
   }
 
@@ -252,10 +272,22 @@ export class FlashCount {
     // Every output of each light this reaches, and of the room.
     const lights = new Set(r.units.map((u) => this.lightOf(u)));
     const unsure = new Set(r.unsure.map((x) => x.light));
+    const isUnsure = (scope: string): boolean =>
+      scope === ROOM ? unsure.size > 0 : unsure.has(scope);
+    const hidden = r.hidden ?? NONE;
     for (const scope of new Set([...lights, ...unsure, ROOM])) {
-      const units = scope === ROOM ? sim.all : sim.all.filter((u) => this.lightOf(u) === scope);
-      const sum = (t?: number): Glow => units.reduce<Glow>((g, u) => add(g, glowOf(u, t)), DARK);
+      // The room is added up without gear whose light is not known. A light taken to be on, and not on,
+      // would hide what the others do.
+      const partsOf = (out: ReadonlySet<string>): readonly SimUnit[] =>
+        sim.all.filter((u) => (scope === ROOM ? !out.has(u.id) : this.lightOf(u) === scope));
+      const sumOf = (us: readonly SimUnit[], t?: number): Glow =>
+        us.reduce<Glow>((g, u) => add(g, glowOf(u, t)), DARK);
+      const units = partsOf(hidden);
+      const sum = (t?: number): Glow => sumOf(units, t);
       let track = this.tracks.get(scope);
+      const made = units.map((u) => `${u.id} ${String(hidden.has(u.id))}`).join();
+      const other = track !== undefined && this.madeOf.get(scope) !== made;
+      this.madeOf.set(scope, made);
       if (!this.begun.has(scope)) {
         this.begun.add(scope);
         const before = sum(at - JUST_BEFORE_MS);
@@ -263,10 +295,18 @@ export class FlashCount {
           track = new Track(before, scope === ROOM);
           this.tracks.set(scope, track);
         }
-        track.begin(before, this.changeAt);
+        track.begin(
+          other ? sumOf(partsOf(this.hidden), at - JUST_BEFORE_MS) : before,
+          this.changeAt,
+        );
+        if (other) track.rebase(before);
+        track.reach(sum(at), sum(), isUnsure(scope));
+        continue;
       }
-      track?.reach(sum(at), sum(), scope === ROOM ? unsure.size > 0 : unsure.has(scope));
+      // Gear that stopped being known part way through a change makes the whole of it unsure.
+      track?.reach(sum(at), sum(), other || isUnsure(scope));
     }
+    this.hidden = hidden;
   }
 
   /** Every light's turns, with the change under way at its end. */

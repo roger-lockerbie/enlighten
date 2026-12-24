@@ -52,7 +52,7 @@ It counts changes, not samples:
 - In the room, what a change does at once counts as well as its end, because another light may be fading the other way.
 - A transaction that only switches off is never refused.
 
-Gear the scan could not read counts one turn for each command that reaches it. So does gear the scan may have missed, for a group or a broadcast, until a scan settles it. When one of tape B's five outputs is unread, the five count as one unread light. A frame that fails on its way leaves the gear unread, and in every group if the frame could change its groups.
+Gear the scan could not read counts one turn for each command that reaches it. So does gear the scan may have missed, for a group or a broadcast, until a scan settles it. When one of tape B's five outputs is unread, the five count as one unread light. A frame that fails on its way leaves the gear unread, and in every group if the frame could change its groups. The room is added up without unread gear, because a light taken to be on, and not on, would hide what the others do. No query gives a driver's last active level, so going to it leaves the light not known until this session has set a level.
 
 `src/safety/rate/flash.ts` is the whole of it.
 
@@ -90,3 +90,11 @@ The same file holds the other half of the promise: with no fade running, a chang
 - SPEC S3, BRIEF S3 and the project rules in `CLAUDE.md` change with this.
 - `FADE_BEHAVIOUR_CONFIRMED`, the holding rules and the question about whether the operator can see the lights are gone.
 - S9-P1, the disagreement between the old guard and its checker, goes with them.
+
+## Open: a rare fourth flash, with a fade running
+
+A run of 32,000 random streams for each property on hardware found three ways a fourth flash gets through. Each needs a fade under way. Together they came up six times. They are not accepted. They wait for the owner, and the property tests still fail on them.
+
+- **A driver that is not known (S12b-P4).** After a frame that failed, and until the next scan, its driver counts one turn for each command, which is the rule the owner approved. As it fades it can make two in the room: down at once with one light, then up with the other. Counting two would close it. It would also hold group commands to three a second after a lost reply, or while a scan is in doubt, whatever they did.
+- **The hasseb's timing (S12b-P5).** A frame's time is known to about 0.15 s, so a dip just over 10% in the middle of a fade can be read as just under.
+- **Five outputs in 5C (S12b-P6).** Switching one output off as others fade adds a turn, and switching off is never refused. A fade that was rising when it was judged can then be cut short by the next change, and end lower.

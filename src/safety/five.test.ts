@@ -1,12 +1,13 @@
 /** U-safety: five outputs of one driver are one light to the ceiling and the flash limit (ADR 0029). */
 import { describe, expect, it } from 'vitest';
-import { group, short } from '../dali/address.ts';
+import { broadcast, group, short } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
 import { arcToFraction, STEP_RATIO } from '../dali/curve.ts';
 import { DEFAULT_OUTPUTS_5C, TERMINAL_ORDER, type OutputOrder } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
 import { framesForAll } from '../dali/sequences.ts';
-import { makeBench, type Bench } from '../../tests/harness/bench.ts';
+import { asSubmit, makeBench, type Bench } from '../../tests/harness/bench.ts';
+import { applySafetyProfile } from './profile.ts';
 
 const FIVE = [1, 2, 3, 4, 5];
 const dapc = (levels: readonly number[], from = 1): Command[] =>
@@ -50,6 +51,61 @@ describe('the ceiling over five outputs', () => {
     await b.send([{ id: 'DAPC', address: short(1), value: 0 }]);
     await b.send([{ id: 'DAPC', address: short(4), value: 220 }]);
     expect(levels(b)).toEqual([0, 0, 0, 220, 0]);
+  });
+
+  it('gives an output what the ones already lit leave, and no less', async () => {
+    const b = await bench();
+    await b.send(dapc([200, 0, 0, 0, 0]));
+    await b.send([{ id: 'DAPC', address: short(4), value: 220 }]);
+    const [red, , , warm = 0] = levels(b);
+    expect(red).toBe(200);
+    const left = arcToFraction(220) - arcToFraction(200);
+    expect(arcToFraction(warm)).toBeLessThanOrEqual(left);
+    expect(arcToFraction(warm + 1)).toBeGreaterThan(left);
+  });
+
+  it('lowers the five and not another light sent in the same transaction', async () => {
+    const b = await bench();
+    await b.send([{ id: 'DAPC', address: short(0), value: 220 }, ...dapc([220, 220, 0, 0, 0])]);
+    expect(Math.round(b.sim.byShortAddress(0)?.gear.finalLevel() ?? 0)).toBe(220);
+    const [red = 0, green] = levels(b);
+    expect(red).toBe(green);
+    expect(red).toBeLessThan(200);
+    // A level under what the five may have is left as it was asked for.
+    await b.send(dapc([0, 0, 0, 0, 0]));
+    await b.send(dapc([90, 0, 0, 40, 0]));
+    expect(levels(b)).toEqual([90, 0, 0, 40, 0]);
+  });
+
+  it('says when they are over, lets them come down, and refuses to take them further up', async () => {
+    const b = await bench();
+    for (const [slot, level] of [
+      [1, 190],
+      [2, 198],
+    ] as const)
+      await b.send([
+        { id: 'DTR0', value: level },
+        { id: 'SET_SCENE', address: short(4), value: slot },
+      ]);
+    await b.send(dapc([195, 0, 0, 195, 0]));
+    const now = () => b.clock.now();
+    expect([0, 1, 4].map((n) => b.governor.overCeiling(n, now()))).toEqual([false, false, false]);
+    b.governor.setCeiling(200, 'ui');
+    // Each is under the new ceiling by itself. Together they are over it, whichever is asked about.
+    expect([0, 1, 4].map((n) => b.governor.overCeiling(n, now()))).toEqual([false, true, true]);
+    // Its profile is written again, which it needs before a scene may go.
+    const again = await b.drive(applySafetyProfile(4, b.governor, asSubmit(b)));
+    expect(again.verified, again.reason).toBe(true);
+    const scene = (value: number) =>
+      b.governor.judge(
+        { frames: framesForAll([{ id: 'GO_TO_SCENE', address: short(4), value }]), source: 'ui' },
+        now(),
+      );
+    expect(scene(1)).toMatchObject({ kind: 'allow' });
+    expect(scene(2)).toEqual({
+      kind: 'refuse',
+      reason: 'This would take the light above the ceiling.',
+    });
   });
 
   it('takes them one by one when the app has not said they are one light', async () => {
@@ -102,6 +158,42 @@ describe('the flash limit with one output not read', () => {
       );
     expect(kinds.slice(0, 5)).toEqual(Array.from({ length: 5 }, () => 'done'));
     expect(kinds.slice(0, 7)).toContain('refused');
+  });
+});
+
+describe('a tape that is held', () => {
+  const judge = (b: Bench, commands: Command[]) =>
+    b.governor.judge({ frames: framesForAll(commands), source: 'ui' }, b.clock.now());
+
+  it('is refused by name, with a time to try again when there is one', async () => {
+    const b = await bench();
+    b.governor.holdAddresses(FIVE, 'it is in C5');
+    const up = (n: number): Command => ({ id: 'DAPC', address: short(n), value: 90 });
+    expect(judge(b, [up(2)])).toEqual({ kind: 'refuse', reason: 'A2 is held: it is in C5.' });
+    expect(judge(b, [up(0)]).kind).toBe('allow');
+    expect(judge(b, [{ id: 'OFF', address: short(2) }]).kind).toBe('allow');
+    // OFF to one and a level to another that is held is still refused.
+    expect(judge(b, [{ id: 'OFF', address: short(0) }, up(2)]).kind).toBe('refuse');
+    b.governor.holdAddresses([2], 'it is read again', 500);
+    expect(judge(b, [up(2)])).toEqual({
+      kind: 'refuse',
+      reason: 'A2 is held: it is read again.',
+      retryAt: Math.ceil(b.clock.now() + 500),
+    });
+    b.governor.releaseAddresses([2]);
+    expect(judge(b, [up(2)]).kind).toBe('allow');
+    expect(judge(b, [up(3)]).kind).toBe('refuse');
+    b.governor.releaseAddresses();
+    expect(judge(b, [up(3)]).kind).toBe('allow');
+  });
+
+  it('covers a driver with no address, for a group and for all', async () => {
+    const b = await bench();
+    b.governor.holdAddresses(['unaddressed'], 'it has not been read');
+    const reason = 'A driver with no address is held: it has not been read.';
+    for (const address of [group(9), broadcast])
+      expect(judge(b, [{ id: 'DAPC', address, value: 90 }])).toEqual({ kind: 'refuse', reason });
+    expect(judge(b, [{ id: 'DAPC', address: short(0), value: 90 }]).kind).toBe('allow');
   });
 });
 

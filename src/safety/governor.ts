@@ -1167,21 +1167,36 @@ export class Governor {
     return OK;
   }
 
-  /** What a command reaches: units in the shadow, and gear whose light is not known. */
-  private reach(cmd: Command, sim: Simulator): Reached {
+  /**
+   * What a command reaches: units in the shadow, and gear whose light is not known. A frame that
+   * failed may have reached its gear or not, so what that gear does is not known from then on.
+   */
+  private reach(cmd: Command, sim: Simulator, failed = false): Reached {
     const a = cmd.address;
     if (a === undefined) return { units: [], unsure: [] };
     const units = sim.reached(a);
     if (this.target !== 'hardware') return { units, unsure: [] };
-    const known = (n: number | null): boolean =>
-      n !== null && this.info.get(n)?.modelled === true && this.info.get(n)?.empty !== true;
+    const members = this.members(a);
+    const known = (n: number | null): boolean => {
+      const i = n === null ? undefined : this.info.get(n);
+      if (n === null || i?.modelled !== true || i.empty === true || !i.levelKnown) return false;
+      // No query gives the last active level, so it is not known until this session has set one.
+      const guess = cmd.id === 'GO_TO_LAST_ACTIVE_LEVEL' && i.lastActiveKnown !== true;
+      return !((failed || guess) && members.includes(n));
+    };
     // Five outputs are one light. With one of them not read, what the light shows is not known.
     const five = this.five?.addresses ?? [];
     const doubt = five.some((n) => !known(n));
     const sure = (n: number | null): boolean =>
       known(n) && !(doubt && n !== null && five.includes(n));
     const name = (n: number): string => `A${String(n)}`;
-    const unsure: Unsure[] = this.members(a)
+    // Named as its unit in the shadow is.
+    const hidden = new Set(
+      [...this.info]
+        .filter(([n, i]) => i.empty !== true && !sure(n))
+        .map(([n]) => `hw${String(n)}`),
+    );
+    const unsure: Unsure[] = members
       .filter((n) => !sure(n) && this.info.get(n)?.empty !== true)
       .map((n) => ({ id: name(n), light: name(five.includes(n) ? (five[0] ?? n) : n) }));
     // Gear the scan did not find can hear a group or a broadcast too (SPEC S3.6).
@@ -1192,7 +1207,7 @@ export class Governor {
       const id = 'gear without a known address';
       unsure.push({ id, light: id });
     }
-    return { units: units.filter((u) => sure(u.gear.shortAddress)), unsure };
+    return { units: units.filter((u) => sure(u.gear.shortAddress)), unsure, hidden };
   }
 
   /**
@@ -1284,7 +1299,7 @@ export class Governor {
     for (const r of sp.gearWrites) this.dtr[r] = undefined;
 
     // The shadow has the frame by now, whoever fed it.
-    this.flashes.note(this.shadow, cmd, sent.at, sent.tx, this.reach(cmd, this.shadow));
+    this.flashes.note(this.shadow, cmd, sent.at, sent.tx, this.reach(cmd, this.shadow, fault));
     const dtr0 = fault || heardAt < this.deafUntil ? undefined : this.dtr[0];
 
     if (cmd.id === 'RESET' || cmd.id === 'SAVE_PERSISTENT_VARIABLES')
@@ -1394,6 +1409,16 @@ export class Governor {
         case 'OFF':
           if (!fault) i.levelKnown = true;
           break;
+        case 'RECALL_MAX_LEVEL':
+        case 'RECALL_MIN_LEVEL':
+          if (!fault && i.modelled) i.levelKnown = true;
+          break;
+        case 'GO_TO_SCENE': {
+          // A scene that was read sets a level that is known. 255 leaves the level as it is.
+          const level = i.scenes?.[cmd.value ?? 0];
+          if (!fault && i.modelled && level !== undefined && level !== 255) i.levelKnown = true;
+          break;
+        }
         default:
           break;
       }

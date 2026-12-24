@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { broadcast, group, short, unaddressed, type Address } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
 import { framesFor, framesForAll, rgbwafCommands, tcCommands } from '../dali/sequences.ts';
+import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
 import { Governor } from './governor.ts';
 import { maxArcForMix } from './mix.ts';
@@ -922,6 +923,13 @@ describe('the flash limit on hardware (ADR 0028)', () => {
     }
     return g.judge(tx([cmds[0] ?? c('TERMINATE')]), from + 600);
   };
+  /** The brightness turns the limit has counted for a light or the room. */
+  const turnsIn = (g: Governor, scope: string): number[] =>
+    (
+      JSON.parse(g.fingerprint()) as {
+        flashes: { scope: string; what: string; times: number[] }[];
+      }
+    ).flashes.find((f) => f.scope === scope && f.what === 'brightness')?.times ?? [];
   const heard = (g: Governor, n: number) => {
     tell(g, c('QUERY_CONTROL_GEAR_PRESENT', short(n)), reply(255));
   };
@@ -965,14 +973,171 @@ describe('the flash limit on hardware (ADR 0028)', () => {
     // Two lights not known, changed once each in one transaction, are one turn of the room.
     for (let k = 0; k < 6; k++)
       for (const a of [A, B]) tell(g, c('DAPC', a, 100), undefined, 20_000 + 100 * k, 100 + k);
-    const times = (scope: string) =>
-      (
-        JSON.parse(g.fingerprint()) as {
-          flashes: { scope: string; what: string; times: number[] }[];
-        }
-      ).flashes.find((f) => f.scope === scope && f.what === 'brightness')?.times;
-    expect(times('room')).toEqual([0, 1, 2, 3, 4, 5].map((k) => 20_000 + 100 * k));
-    expect(times('A1')).toEqual(times('room'));
+    expect(turnsIn(g, 'room')).toEqual([0, 1, 2, 3, 4, 5].map((k) => 20_000 + 100 * k));
+    expect(turnsIn(g, 'A1')).toEqual(turnsIn(g, 'room'));
+  });
+
+  it('adds up the room without a light that is not known, so it cannot hide the others', () => {
+    const turns = (fault: boolean) => {
+      const g = hw();
+      expect(scanInto(g, 0, { level: 0 }).ok).toBe(true);
+      expect(scanInto(g, 1, { level: 254 }).ok).toBe(true);
+      g.markInventoryFresh(false);
+      // A1 is taken to be at full. When this frame fails, it may be, and it may be dark.
+      tell(g, c('DAPC', B, 254), fault ? FAULT : undefined, 9000, 1);
+      for (let k = 0; k < 4; k++)
+        tell(g, c('DAPC', A, k % 2 === 0 ? 90 : 0), undefined, 10_000 + 100 * k, 10 + k);
+      return turnsIn(g, 'room').filter((t) => t >= 10_000);
+    };
+    // Beside a light at full, a dim one coming and going is under 10% of the room.
+    expect(turns(false)).toEqual([]);
+    expect(turns(true)).toEqual([10_000, 10_100, 10_200, 10_300]);
+  });
+
+  it('takes all five outputs as not known while one of them is', () => {
+    const five = (fault: boolean) => {
+      const g = hw();
+      g.setFive([1, 2, 3, 4, 5], DEFAULT_OUTPUTS_5C);
+      expect(scanInto(g, 0, { level: 0 }).ok).toBe(true);
+      for (const n of [1, 2, 3, 4, 5])
+        expect(scanInto(g, n, { level: n === 2 || n === 4 ? 220 : 0 }).ok).toBe(true);
+      g.markInventoryFresh(false);
+      tell(g, c('DAPC', short(5), 0), fault ? FAULT : undefined, 5000, 1);
+      return g;
+    };
+    // The level output 2 is at already: nothing changes, unless another output is not known.
+    for (const [fault, turns] of [
+      [false, []],
+      [true, [10_000, 10_100, 10_200]],
+    ] as [boolean, number[]][]) {
+      const g = five(fault);
+      for (let k = 0; k < 3; k++)
+        tell(g, c('DAPC', short(2), 220), undefined, 10_000 + 100 * k, 10 + k);
+      expect(turnsIn(g, 'A1').filter((t) => t >= 10_000)).toEqual(turns);
+      expect(turnsIn(g, 'A2')).toEqual([]);
+      // The room is added up without any of the five, so a dim light beside them is seen.
+      tell(g, c('DAPC', A, 90), undefined, 12_000, 20);
+      tell(g, c('OFF', A), undefined, 12_100, 21);
+      expect(turnsIn(g, 'room').filter((t) => t >= 12_000)).toEqual(fault ? [12_000, 12_100] : []);
+    }
+  });
+
+  it('models an output of the five only when a plain dimmer answers there', () => {
+    const g = hw();
+    g.setFive([1, 2, 3, 4, 5], DEFAULT_OUTPUTS_5C);
+    expect(scanInto(g, 0).ok).toBe(true);
+    expect(scanInto(g, 1, { types: [6, 8], colour: 0x02 }).ok).toBe(true);
+    expect(scanInto(g, 2).ok).toBe(true);
+    expect(
+      [0, 1, 2].map((n) => g.shadow.all.find((u) => u.id === `hw${String(n)}`)?.output),
+    ).toEqual([undefined, undefined, 1]);
+    expect(g.fiveFound).toBe(false);
+    for (const n of [1, 3, 4]) expect(scanInto(g, n).ok).toBe(true);
+    expect(g.fiveFound).toBe(false);
+    expect(scanInto(g, 5, { types: [8], colour: 0x02 }).ok).toBe(true);
+    expect(g.fiveFound).toBe(false);
+    expect(scanInto(g, 5).ok).toBe(true);
+    expect(g.fiveFound).toBe(true);
+  });
+
+  it('says a group holds the five alone only when it has read that of each', () => {
+    const g = hw();
+    g.setFive([1, 2, 3, 4, 5], DEFAULT_OUTPUTS_5C);
+    const groups = (of: Record<number, number | undefined>) => {
+      for (const n of [0, 1, 2, 3, 4, 5])
+        expect(
+          scanInto(g, n, {
+            groups: of[n] ?? 0,
+            ...(n in of && of[n] === undefined ? { lost: ['QUERY_GROUPS_8_15'] } : {}),
+          }).ok,
+        ).toBe(!(n in of && of[n] === undefined));
+      g.markInventoryFresh(false);
+      return g.fiveAlone(15);
+    };
+    const in15 = 1 << 15;
+    const all = { 1: in15, 2: in15, 3: in15, 4: in15, 5: in15 };
+    expect(groups(all)).toBe(true);
+    expect(groups({ ...all, 0: in15 })).toBe(false);
+    // Five in the group, and one of them is another light.
+    expect(groups({ ...all, 0: in15, 3: 0 })).toBe(false);
+    // An output whose groups were not read may be in it, and may not.
+    expect(groups({ ...all, 4: undefined })).toBe(false);
+  });
+
+  it('starts a light again from what a scan reads, after it was not known', () => {
+    const g = hw();
+    expect(scanInto(g, 0, { level: 0 }).ok).toBe(true);
+    expect(scanInto(g, 1, { level: 0 }).ok).toBe(true);
+    g.markInventoryFresh(false);
+    tell(g, c('DAPC', B, 200), FAULT, 9000, 1);
+    // The frame was lost: the scan finds the light off, where the limit had it at 200.
+    expect(scanInto(g, 1, { level: 0 }, 9100).ok).toBe(true);
+    const before = [turnsIn(g, 'A1').length, turnsIn(g, 'room').length];
+    tell(g, c('DAPC', B, 200), undefined, 9200, 2);
+    expect(turnsIn(g, 'A1').length).toBe((before[0] ?? 0) + 1);
+    expect(turnsIn(g, 'room').length).toBe((before[1] ?? 0) + 1);
+    // It is known again, so going on up is the same way, and only coming down is another turn.
+    tell(g, c('DAPC', B, 215), undefined, 9300, 3);
+    expect(turnsIn(g, 'A1').length).toBe((before[0] ?? 0) + 1);
+    expect(turnsIn(g, 'room').length).toBe((before[1] ?? 0) + 1);
+    tell(g, c('OFF', B), undefined, 9400, 4);
+    expect(turnsIn(g, 'A1').length).toBe((before[0] ?? 0) + 2);
+    expect(turnsIn(g, 'room').length).toBe((before[1] ?? 0) + 2);
+  });
+
+  it('counts a change as a turn when a light stops being known part way through it', () => {
+    const turns = (fault: boolean) => {
+      const g = hw();
+      expect(scanInto(g, 0, { level: 100 }).ok).toBe(true);
+      expect(scanInto(g, 1, { level: 100, types: [6, 8], colour: 0x02 }).ok).toBe(true);
+      g.markInventoryFresh(false);
+      // One transaction, and neither command changes the light it is known to give.
+      tell(g, c('DAPC', B, 100), fault ? FAULT : undefined, 9000, 1);
+      tell(g, c('DAPC', A, 100), undefined, 9030, 1);
+      return turnsIn(g, 'room');
+    };
+    expect(turns(false)).toEqual([]);
+    expect(turns(true)).toEqual([9000]);
+  });
+
+  it('takes the last active level as not known until this session has set a level', () => {
+    const g = hw();
+    expect(scanInto(g, 0, { level: 0 }).ok).toBe(true);
+    expect(scanInto(g, 1, { level: 0 }).ok).toBe(true);
+    g.markInventoryFresh(false);
+    const at = [
+      c('GO_TO_LAST_ACTIVE_LEVEL', broadcast),
+      c('OFF', A),
+      // A1 may have come on dim, and then this is a rise.
+      c('RECALL_MAX_LEVEL', B),
+      c('GO_TO_LAST_ACTIVE_LEVEL', B),
+    ].map((cmd, k) => {
+      tell(g, cmd, undefined, 10_000 + 100 * k, k);
+      return turnsIn(g, 'room').length;
+    });
+    // Its last active level is now the one it is at, so the last of them changes nothing.
+    expect(at).toEqual([1, 2, 3, 3]);
+  });
+
+  it('knows the level again after one that is set, and not after a step or a scene without one', () => {
+    const scenes = Array.from({ length: 16 }, (_, k) => (k === 1 ? 150 : 255));
+    const heading = (cmd: Command, r?: SendResult) => {
+      const g = hw();
+      expect(scanInto(g, 0, { level: 0, scenes }).ok).toBe(true);
+      tell(g, c('GO_TO_LAST_ACTIVE_LEVEL', A), undefined, 5000);
+      expect(g.heading(0)).toBeUndefined();
+      tell(g, cmd, r, 9000);
+      return g.heading(0);
+    };
+    expect(heading(c('DAPC', A, 90))).toBe(90);
+    expect(heading(c('OFF', A))).toBe(0);
+    expect(heading(c('RECALL_MAX_LEVEL', A))).toBe(220);
+    expect(heading(c('RECALL_MIN_LEVEL', A))).toBe(85);
+    expect(heading(c('GO_TO_SCENE', A, 1))).toBe(150);
+    for (const cmd of [c('GO_TO_SCENE', A, 2), c('STEP_UP', A), c('DAPC', A, 255)])
+      expect(heading(cmd), cmd.id).toBeUndefined();
+    for (const cmd of [c('RECALL_MAX_LEVEL', A), c('GO_TO_SCENE', A, 1)])
+      expect(heading(cmd, FAULT), cmd.id).toBeUndefined();
   });
 
   it('counts gear no scan found for a group or a broadcast, while the inventory is in doubt', () => {
