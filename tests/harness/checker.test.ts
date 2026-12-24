@@ -5,7 +5,7 @@ import type { Command } from '../../src/dali/codec.ts';
 import { framesForAll, rgbwafCommands, tcCommands } from '../../src/dali/sequences.ts';
 import { Governor } from '../../src/safety/governor.ts';
 import { benchB, da5l } from '../../src/sim/profile.ts';
-import { Simulator } from '../../src/sim/simulator.ts';
+import { SEND_TWICE_GAP_MS, Simulator } from '../../src/sim/simulator.ts';
 import type { SimLog } from '../../src/transport/sim.ts';
 import { flashesOver, rateProblems, TraceRecorder, turnsOf } from './checker.ts';
 
@@ -26,7 +26,7 @@ function send(
   txs.forEach((cmds, tx) => {
     let at = 1000 + every * tx;
     for (const frame of framesForAll(cmds)) {
-      sim.send(frame, at, 0);
+      sim.send(frame, at, frame.sendTwice ? SEND_TWICE_GAP_MS : 0);
       log.push({ frame, at, panic: false });
       told.observe({ frame, at, source: 'ui', tx }, { kind: 'sent' });
       at += 1;
@@ -133,6 +133,36 @@ describe('the trace checker', () => {
     expect(
       new Set(rateProblems(send(five(), fast, 210)).map((p) => `${p.scope} ${p.what}`)),
     ).toEqual(new Set(['B brightness', 'room brightness']));
+  });
+
+  it('finds strong red that comes and goes as the outputs of a light all fade one way', () => {
+    const sim = Simulator.bench({ tapeB: '5C' });
+    const [r, g, b] = [short(1), short(2), short(3)];
+    const fades = [r, g, b].flatMap((a): Command[] => [
+      { id: 'DTR0', value: 0x10 },
+      { id: 'SET_EXTENDED_FADE_TIME', address: a },
+    ]);
+    const to = (x: number, y: number, z: number) => [level(r, x), level(g, y), level(b, z)];
+    // Neither end is strong red.
+    const both = [to(200, 160, 78), to(116, 1, 76)];
+    const txs = [fades, ...Array.from({ length: 12 }, (_, i) => both[i % 2] ?? [])];
+    const found = rateProblems(send(sim, txs, 200)).filter((p) => p.scope === 'B');
+    expect(new Set(found.map((p) => p.what))).toEqual(new Set(['red']));
+  });
+
+  it('takes a frame that goes twice at its second copy', () => {
+    const sim = Simulator.bench();
+    // A lower MAX LEVEL dims the light, once the second copy is in.
+    const rec = send(sim, [
+      [level(A, 200)],
+      [
+        { id: 'DTR0', value: 100 },
+        { id: 'SET_MAX_LEVEL', address: A },
+      ],
+    ]);
+    const points = rec.values().get('A') ?? [];
+    expect(points.at(-1)?.t).toBeCloseTo(1101 + SEND_TWICE_GAP_MS, 6);
+    expect(points.at(-1)?.v.lum).toBeLessThan((points.at(-2)?.v.lum ?? 0) / 2);
   });
 
   it('finds the dark moment in the room as one tape goes off before another comes on', () => {

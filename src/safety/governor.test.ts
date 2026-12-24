@@ -5,8 +5,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { broadcast, group, short, unaddressed, type Address } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
-import { framesFor, framesForAll, rgbwafCommands, tcCommands } from '../dali/sequences.ts';
+import {
+  fadeCommands,
+  framesFor,
+  framesForAll,
+  rgbwafCommands,
+  tcCommands,
+} from '../dali/sequences.ts';
 import { asSubmit, FLOOR_85, makeBench, type Bench } from '../../tests/harness/bench.ts';
+import { rateProblems, TraceRecorder } from '../../tests/harness/checker.ts';
 import { DEFAULT_CEILING_ARC, Governor, isApproved } from './governor.ts';
 import { RULES } from './rules.ts';
 import type { Source, Transaction, Verdict } from './types.ts';
@@ -276,6 +283,30 @@ describe('DT8 colour', () => {
     expect(reason(judge(b, cmds, 'script'))).toMatch(/person/);
     expect(allowed(judge(b, [dtr0(1), c('DT8_STORE_GEAR_FEATURES', A)], 'ui'))).toBe(true);
   });
+});
+
+describe('a MIN LEVEL raised during a fade to off', () => {
+  // Gear acts on the second copy of the frame. The light jumps up to the new minimum then, part way
+  // down, and goes on to off: a flash that neither copy shows on its own.
+  it.each(['simulator', 'hardware'] as const)(
+    'is counted when it happens, on %s',
+    async (target) => {
+      const bench = makeBench({ target });
+      await bench.ready();
+      const rec = new TraceRecorder(bench.sim, bench.sink.log);
+      const send = (cmds: Command[]) => bench.run(tx(cmds));
+      await send(fadeCommands(A, { kind: 'extended', value: 0x10 }));
+      const min = (v: number) => [dtr0(v), c('SET_MIN_LEVEL', A)];
+      const cycle = [[c('DAPC', A, 200)], min(1), [c('DAPC', A, 0)], min(200)];
+      const kinds: string[] = [];
+      for (let i = 0; i < 48; i++) {
+        kinds.push((await send(cycle[i % 4] ?? [])).kind);
+        rec.record();
+      }
+      expect(kinds).toContain('refused');
+      expect(rateProblems(rec)).toEqual([]);
+    },
+  );
 });
 
 describe('RESET, commissioning and the dimming curve', () => {

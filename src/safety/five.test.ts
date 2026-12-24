@@ -5,8 +5,9 @@ import type { Command } from '../dali/codec.ts';
 import { arcToFraction, STEP_RATIO } from '../dali/curve.ts';
 import { DEFAULT_OUTPUTS_5C, TERMINAL_ORDER, type OutputOrder } from '../sim/profile.ts';
 import { Simulator } from '../sim/simulator.ts';
-import { framesForAll } from '../dali/sequences.ts';
+import { fadeCommands, framesForAll } from '../dali/sequences.ts';
 import { asSubmit, makeBench, type Bench } from '../../tests/harness/bench.ts';
+import { rateProblems, TraceRecorder } from '../../tests/harness/checker.ts';
 import { applySafetyProfile } from './profile.ts';
 
 const FIVE = [1, 2, 3, 4, 5];
@@ -121,6 +122,9 @@ describe('the ceiling over five outputs', () => {
 });
 
 describe('the flash limit over five outputs', () => {
+  /** The five in one group, as the app has them. */
+  const join = FIVE.map((n): Command => ({ id: 'ADD_TO_GROUP', address: short(n), value: 15 }));
+
   /** One white on and the other off, as fast as the bus goes: twice as bright for a moment. */
   it('counts the bright moment inside a change of white, and allows three a second', async () => {
     const b = await bench();
@@ -191,6 +195,53 @@ describe('the flash limit over five outputs', () => {
     }
     expect(kinds.slice(0, 3)).toEqual(['done', 'done', 'done']);
     expect(kinds).toContain('refused');
+  });
+
+  it('counts strong red that comes and goes inside one fade', async () => {
+    const b = await bench();
+    const rec = new TraceRecorder(b.sim, b.sink.log);
+    const scene = (slot: number, levels: readonly number[]): Command[] =>
+      levels.flatMap((value, i): Command[] => [
+        { id: 'DTR0', value },
+        { id: 'SET_SCENE', address: short(1 + i), value: slot },
+      ]);
+    await b.send(join);
+    // Neither is strong red. Both outputs fall together, and red is nearly all of it on the way.
+    await b.send(scene(1, [200, 160, 78, 0, 0]));
+    await b.send(scene(2, [116, 1, 76, 0, 0]));
+    await b.send(fadeCommands(group(15), { kind: 'extended', value: 0x10 }));
+    await b.clock.advance(2000);
+    const kinds: string[] = [];
+    for (let i = 0; i < 24; i++) {
+      const from = b.clock.now();
+      const go: Command = { id: 'GO_TO_SCENE', address: group(15), value: 1 + (i % 2) };
+      kinds.push((await b.send([go])).kind);
+      await b.clock.advanceTo(from + 200);
+      rec.record();
+    }
+    expect(kinds).toContain('refused');
+    expect(rateProblems(rec)).toEqual([]);
+  });
+
+  it('gives a time to try again that works, though a fade goes on meanwhile', async () => {
+    const b = await bench();
+    await b.send(cool);
+    await b.send(join);
+    await b.send(fadeCommands(group(15), { kind: 'extended', value: 0x11 }));
+    await b.clock.advance(2000);
+    let held = 0;
+    for (let i = 0; i < 60; i++) {
+      const cmds = i % 2 === 0 ? warm : cool;
+      // Not evenly, so the changes come at every point of the fade before.
+      await b.clock.advance((i * 37) % 160);
+      const r = await b.send(cmds);
+      if (r.kind === 'done') continue;
+      if (r.kind !== 'refused' || r.retryAt === undefined) throw new Error('not held');
+      held += 1;
+      await b.clock.advanceTo(r.retryAt);
+      expect((await b.send(cmds)).kind, String(i)).toBe('done');
+    }
+    expect(held).toBeGreaterThan(10);
   });
 
   it('refuses the fourth flash of the light, by whichever outputs make it', async () => {

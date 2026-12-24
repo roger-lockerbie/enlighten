@@ -220,6 +220,8 @@ export function isApproved(a: unknown, tx: Transaction): boolean {
 /** Commands that change which groups gear is in. */
 const CHANGES_GROUPS: ReadonlySet<string> = new Set(['ADD_TO_GROUP', 'REMOVE_FROM_GROUP', 'RESET']);
 
+/** How often a time to try again is itself tried, and moved on, before it is given. */
+const RETRY_TRIES = 4;
 /** Marks the transaction being judged, which no transaction sent has as its number. */
 const JUDGED = -1;
 
@@ -936,7 +938,7 @@ export class Governor {
    */
   private simulate(planned: readonly Planned[]): { fork: Simulator; info: Facts } {
     const fork = this.shadow.fork();
-    const gap = this.timing.settleLaterMs + FORWARD_FRAME_MS;
+    const gap = this.twiceGap();
     if (this.target !== 'hardware') {
       for (const p of planned) fork.send(p.frame, p.deliverAt, gap);
       return { fork, info: this.info };
@@ -1269,26 +1271,57 @@ export class Governor {
         reason: 'Only one RESET in 10 s.',
         retryAt: Math.ceil(this.lastResetAt + RESET_INTERVAL_MS),
       };
+    const over = this.tooFast(planned, first, 0);
+    if (over === undefined) return undefined;
+    const reason = `Flash limit: more than three ${over.what === 'red' ? 'red ' : ''}flashes a second (${over.scope === ROOM_AS_MODELLED ? ROOM : over.scope}).`;
+    if (over.waitMs === undefined) return { reason };
+    // The fades under way go on meanwhile, and can make a turn that was not there yet. A time that
+    // would only be refused again is no use, so each is tried before it is given.
+    let retryAt = Math.ceil(now + over.waitMs + 1);
+    for (let i = 0; i < RETRY_TRIES; i++) {
+      const again = this.tooFast(planned, first, retryAt - now);
+      if (again?.waitMs === undefined) break;
+      retryAt = Math.ceil(retryAt + again.waitMs + 1);
+    }
+    return { reason, retryAt };
+  }
+
+  /**
+   * Whether a transaction would take a light or the room over the flash limit if it went `after` later
+   * than planned: which one, and how much longer it takes for the flashes so far to leave the second.
+   */
+  private tooFast(
+    planned: readonly Planned[],
+    first: number,
+    after: number,
+  ): { scope: string; what: string; waitMs?: number } | undefined {
     const fork = this.shadow.fork();
     const flashes = this.flashes.copy();
-    const gap = this.timing.settleLaterMs + FORWARD_FRAME_MS;
     for (const p of planned) {
-      fork.send(p.frame, p.deliverAt, gap);
-      flashes.note(fork, p.cmd, p.deliverAt, JUDGED, this.reach(p.cmd, fork));
+      const at = p.deliverAt + after;
+      fork.send(p.frame, at, this.twiceGap());
+      flashes.note(fork, p.cmd, this.actsAt(p.frame, at), JUDGED, this.reach(p.cmd, fork));
     }
-    let wait = 0;
-    let worst: { scope: string; what: string } | undefined;
+    let worst: { scope: string; what: string; wait: number } | undefined;
     for (const { scope, what, times } of flashes.turns(fork)) {
-      const b = breach(times, first);
+      const b = breach(times, first + after);
       if (b.ok) continue;
-      if (worst === undefined || (b.waitMs ?? Infinity) > wait) worst = { scope, what };
-      wait = Math.max(wait, b.waitMs ?? Infinity);
+      const wait = b.waitMs ?? Infinity;
+      if (worst === undefined || wait > worst.wait) worst = { scope, what, wait };
     }
     if (worst === undefined) return undefined;
-    return {
-      reason: `Flash limit: more than three ${worst.what === 'red' ? 'red ' : ''}flashes a second (${worst.scope === ROOM_AS_MODELLED ? ROOM : worst.scope}).`,
-      ...(Number.isFinite(wait) ? { retryAt: Math.ceil(now + wait + 1) } : {}),
-    };
+    const { scope, what, wait } = worst;
+    return { scope, what, ...(Number.isFinite(wait) ? { waitMs: wait } : {}) };
+  }
+
+  /** How long after the first copy of a frame that is sent twice the second one arrives. */
+  private twiceGap(): number {
+    return this.timing.settleLaterMs + FORWARD_FRAME_MS;
+  }
+
+  /** When gear acts on a frame that first arrives at `at`: on the second copy where it goes twice. */
+  private actsAt(f: TxFrame, at: number): number {
+    return f.sendTwice ? at + this.twiceGap() : at;
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -1311,7 +1344,7 @@ export class Governor {
     // The shadow's own answer, before anything is learned from the hardware's (SPEC R1.5).
     const shadowReply = this.shadowFedByTransport
       ? undefined
-      : this.shadow.send(f, sent.at, this.timing.settleLaterMs + FORWARD_FRAME_MS);
+      : this.shadow.send(f, sent.at, this.twiceGap());
     const cmd = decode(f.frame, prev);
     if (cmd === undefined) return shadowReply;
     const sp = spec(cmd.id);
@@ -1325,7 +1358,8 @@ export class Governor {
 
     // The shadow has the frame by now, whoever fed it.
     const reached = this.reach(cmd, this.shadow, fault);
-    this.flashes.note(this.shadow, cmd, sent.at, sent.tx, reached, sent.at - heardAt);
+    const actsAt = this.actsAt(f, sent.at);
+    this.flashes.note(this.shadow, cmd, actsAt, sent.tx, reached, sent.at - heardAt);
     const dtr0 = fault || heardAt < this.deafUntil ? undefined : this.dtr[0];
 
     if (cmd.id === 'RESET' || cmd.id === 'SAVE_PERSISTENT_VARIABLES')

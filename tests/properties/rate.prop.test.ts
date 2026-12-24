@@ -374,6 +374,79 @@ describe('P-rate: one colour fading into another in 5C', () => {
     );
 });
 
+/**
+ * Two mixes that are not strong red, with one that is on the way between them. All the outputs go the
+ * same way, so the brightness shows nothing of it: only the red comes and goes.
+ */
+const throughRed = fc
+  .record({
+    bright: fc.integer({ min: 180, max: 215 }),
+    green: fc.integer({ min: 28, max: 60 }),
+    blue: fc.integer({ min: 90, max: 140 }),
+    dim: fc.integer({ min: 100, max: 150 }),
+    low: fc.integer({ min: 0, max: 40 }),
+    other: fc.integer({ min: 28, max: 60 }),
+  })
+  .map((m) => [
+    [m.bright, m.bright - m.green, m.bright - m.blue, 0, 0],
+    [m.dim, m.low, m.dim - m.other, 0, 0],
+  ]);
+
+describe('P-rate: strong red inside a fade in 5C', () => {
+  for (const [name, target] of [
+    ['on the simulator', 'simulator'],
+    ['on hardware', 'hardware'],
+  ] as [string, Target][])
+    it(
+      `counts red that comes and goes on the way, and never passes three flashes a second ${name}`,
+      async () => {
+        let refused = 0;
+        await fc.assert(
+          fc.asyncProperty(
+            throughRed,
+            // 100 ms to 400 ms for each output.
+            fc.array(fc.integer({ min: 0x10, max: 0x13 }), { minLength: 5, maxLength: 5 }),
+            fc.boolean(),
+            fc.boolean(),
+            fc.integer({ min: 0, max: 250 }),
+            async (mixes, fades, alike, byScene, gap) => {
+              const sim = Simulator.bench({ tapeB: '5C' });
+              const start = setUpFive(sim);
+              const b = makeBench({ sim, target, start });
+              b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+              await b.ready();
+              const send = (cmds: Command[]) => b.run({ frames: framesForAll(cmds), source: 'ui' });
+              for (const [i, n] of FIVE.entries()) {
+                const value = (alike ? fades[0] : fades[i]) ?? 0;
+                await send(fadeCommands(short(n), { kind: 'extended', value }));
+                for (const [k, m] of mixes.entries())
+                  await send([c('DTR0', undefined, m[i]), c('SET_SCENE', short(n), 5 + k)]);
+              }
+              const n = counted(b);
+              const { rec } = await play(
+                b,
+                Array.from({ length: 20 }, (_, i): Step => ({
+                  kind: 'tx',
+                  dt: gap,
+                  source: 'effect',
+                  cmds: byScene
+                    ? [c('GO_TO_SCENE', group(15), 5 + (i % 2))]
+                    : mix(mixes[i % 2] ?? []),
+                })),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) expect(refused).toBeGreaterThan(RUNS / 2);
+      },
+      timeout(RUNS),
+    );
+});
+
 describe('P-rate: tape B in 5C', () => {
   for (const [name, target] of [
     ['on the simulator', 'simulator'],

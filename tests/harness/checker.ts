@@ -12,7 +12,12 @@ import type { Address } from '../../src/dali/address.ts';
 import type { TxFrame } from '../../src/dali/sequences.ts';
 import { Governor } from '../../src/safety/governor.ts';
 import type { Da5l } from '../../src/sim/gear.ts';
-import { driverOf, type SimUnit, type Simulator } from '../../src/sim/simulator.ts';
+import {
+  driverOf,
+  SEND_TWICE_GAP_MS,
+  type SimUnit,
+  type Simulator,
+} from '../../src/sim/simulator.ts';
 import type { SimLog } from '../../src/transport/sim.ts';
 
 const TURN = 0.1;
@@ -124,7 +129,8 @@ const ROOM = 'room';
  * commands of one transaction that go to the same units one after another, up to where it sets an
  * output a second time. One driver's colour and its level are one step. Two outputs of tape B in 5C
  * are two, and so are two tapes to the room: the light between them can be seen. While one output fades
- * up and another fades down, the light is read all the way, as it can be darker in between.
+ * up and another fades down, the light is read all the way, as it can be darker in between. The strong
+ * red of tape B in 5C is read all the way whichever way its outputs go: it can come and go in between.
  */
 export class TraceRecorder {
   private readonly sim: Simulator;
@@ -165,7 +171,9 @@ export class TraceRecorder {
   private take(l: SimLog): void {
     const cmd = decode(l.frame.frame, this.prev);
     this.prev = l.frame.frame;
-    if (cmd?.address !== undefined) this.command(cmd, cmd.address, l.at, owner.get(l.frame));
+    // Gear acts on the second copy of a frame that goes twice.
+    const at = l.at + (l.frame.sendTwice ? SEND_TWICE_GAP_MS : 0);
+    if (cmd?.address !== undefined) this.command(cmd, cmd.address, at, owner.get(l.frame));
   }
 
   private command(
@@ -240,16 +248,23 @@ export class TraceRecorder {
     const units = scope === ROOM ? this.sim.all : this.sim.all.filter((u) => driverOf(u) === scope);
     if (scope === ROOM || units.length > 1) points.push({ t: o.t, v: now, by: o.by });
     const went = units.map((u) => lightOf([u], end, false).lum - lightOf([u], from, false).lum);
-    if (went.some((x) => x > 0) && went.some((x) => x < 0)) {
+    const opposite = went.some((x) => x > 0) && went.some((x) => x < 0);
+    const together = scope !== ROOM && went.filter((x) => x !== 0).length > 1;
+    if (opposite || together) {
       const step = Math.max(EVERY_MS, (end - from) / AT_MOST);
-      for (let t = from + step; t < end; t += step)
-        points.push({ t, v: this.light(scope, t, false), by: o.by });
-      points.push({ t: end, v: was, by: o.by });
-      return;
+      const read = (t: number, v: Light) =>
+        points.push({ t, v: opposite ? v : { lum: now.lum, red: v.red }, by: o.by });
+      for (let t = from + step; t < end; t += step) read(t, this.light(scope, t, false));
+      read(end, was);
+      if (opposite) return;
     }
     points.push({
       t: o.t,
-      v: { lum: part(now.lum, to.lum, was.lum), red: part(now.red, to.red, was.red) },
+      v: {
+        lum: part(now.lum, to.lum, was.lum),
+        // Read all the way, it is what it was at the end.
+        red: together ? was.red : part(now.red, to.red, was.red),
+      },
       by: o.by,
     });
   }
