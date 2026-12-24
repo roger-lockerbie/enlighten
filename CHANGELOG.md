@@ -32,7 +32,8 @@ Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer sl
 - Writing a look to a slot, or the safety profile again, no longer stops a fade that is running. The slot write is refused until the fade ends.
 - The flash limit counts a waiting colour that a level brings in.
 - A driver changed at its buttons and scanned again is no longer taken as verified when its MAX LEVEL reads above the ceiling.
-- On Hardware the app reads a driver again by itself after a frame that was lost, and asks a light for its level after the first "On". Before, both waited for a scan. All of it goes behind what a person or an effect sends.
+- After "On" the app asks a light on Hardware for its level, once its fade is over. Before, dimming two tapes together could be held until a level was set.
+- The flash limit counts commands to an address that did not answer a scan, as its supply may be back.
 - The safety profile asks again for a reply that was lost, up to three times.
 
 ## Stage 12, not yet released

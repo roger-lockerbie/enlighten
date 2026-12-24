@@ -304,7 +304,7 @@ describe('P-rate: one light steps while another fades', () => {
                 const off = framesForAll([{ id: 'DTR0', value: 0 }, c('SET_FADE_TIME', B)]);
                 expect((await b.run({ frames: off, source: 'ui' })).kind).toBe('fault');
                 b.sink.fault = undefined;
-                // As the engine does once the bus is idle.
+                // As "Scan again" does.
                 expect(await b.drive(scanAddress(1, b.governor, asSubmit(b)))).toBe(true);
                 expect(b.governor.heading(1)).toBeDefined();
               }

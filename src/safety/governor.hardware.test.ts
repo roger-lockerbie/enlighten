@@ -1047,6 +1047,18 @@ describe('the flash limit on hardware (ADR 0028)', () => {
     for (const g of [known, not]) expect(reason(g.judge(next, 10_600))).toBe(FLASHES('room'));
   });
 
+  it('counts "On" at a level that is not known, though the light is taken to be there already', () => {
+    const g = hw();
+    expect(scanInto(g, 0, { max: 220, level: 220 }).ok).toBe(true);
+    g.markInventoryFresh(false);
+    tell(g, c('GO_TO_LAST_ACTIVE_LEVEL', A), undefined, 9000, 1);
+    // The level that makes it known again counts too, and the same level once more does not.
+    tell(g, c('DAPC', A, 220), undefined, 9500, 2);
+    tell(g, c('DAPC', A, 220), undefined, 10_000, 3);
+    for (const scope of ['A0', 'room'])
+      expect([scope, turnsIn(g, scope)]).toEqual([scope, [9000, 9500]]);
+  });
+
   it('counts a second level in one transaction as another change when the first made the light known', () => {
     const g = hw();
     expect(scanInto(g, 0, { level: 0 }).ok).toBe(true);
