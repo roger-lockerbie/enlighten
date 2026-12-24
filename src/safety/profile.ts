@@ -55,6 +55,23 @@ async function ask(
   return last?.kind === 'reply' ? last.byte : undefined;
 }
 
+/**
+ * As `ask`, of gear that is there and has to answer: a reply that is lost is asked for again. One lost
+ * reply would leave a driver not verified, and tape B held.
+ */
+async function askAgain(
+  submit: Submit,
+  cmds: readonly Command[],
+  source: Source,
+  label: string,
+): Promise<number | undefined> {
+  for (let i = 1; i < ANSWER_TRIES; i++) {
+    const v = await ask(submit, cmds, source, label);
+    if (v !== undefined) return v;
+  }
+  return ask(submit, cmds, source, label);
+}
+
 async function send(
   submit: Submit,
   cmds: readonly Command[],
@@ -84,6 +101,10 @@ const q = (id: string, a: Address): Command => ({ id, address: a });
 
 /** How often a scan asks an address whether gear is there before calling it empty. */
 export const PRESENT_TRIES = 3;
+/** How often the safety profile asks for a value before taking it as not answered. */
+export const ANSWER_TRIES = 3;
+/** Why a profile was not written: a value it needs was not answered. */
+export const NO_ANSWER = 'The gear did not answer.';
 
 /** Read what the governor needs about one address. Returns false when nothing answers. */
 export async function scanAddress(
@@ -208,9 +229,14 @@ export async function applySafetyProfile(
     unconfirmed,
   });
   try {
-    const physMin = await ask(submit, [q('QUERY_PHYSICAL_MINIMUM', a)], src, 'physical minimum');
-    const min = await ask(submit, [q('QUERY_MIN_LEVEL', a)], src, 'min level');
-    if (physMin === undefined || min === undefined) return fail('The gear did not answer.');
+    const physMin = await askAgain(
+      submit,
+      [q('QUERY_PHYSICAL_MINIMUM', a)],
+      src,
+      'physical minimum',
+    );
+    const min = await askAgain(submit, [q('QUERY_MIN_LEVEL', a)], src, 'min level');
+    if (physMin === undefined || min === undefined) return fail(NO_ANSWER);
     const info = governor.addressInfo(n);
     const types = info?.deviceTypes ?? [];
     const ceiling = governor.ceilingArc;
@@ -289,17 +315,17 @@ export async function applySafetyProfile(
       );
 
     const rb = {
-      min: await ask(submit, [q('QUERY_MIN_LEVEL', a)], src, 'read back MIN'),
-      max: await ask(submit, [q('QUERY_MAX_LEVEL', a)], src, 'read back MAX'),
-      powerOn: await ask(submit, [q('QUERY_POWER_ON_LEVEL', a)], src, 'read back POWER ON'),
-      systemFailure: await ask(
+      min: await askAgain(submit, [q('QUERY_MIN_LEVEL', a)], src, 'read back MIN'),
+      max: await askAgain(submit, [q('QUERY_MAX_LEVEL', a)], src, 'read back MAX'),
+      powerOn: await askAgain(submit, [q('QUERY_POWER_ON_LEVEL', a)], src, 'read back POWER ON'),
+      systemFailure: await askAgain(
         submit,
         [q('QUERY_SYSTEM_FAILURE_LEVEL', a)],
         src,
         'read back SYSTEM FAILURE',
       ),
       curve: types.includes(6)
-        ? await ask(submit, [q('DT6_QUERY_DIMMING_CURVE', a)], src, 'read back curve')
+        ? await askAgain(submit, [q('DT6_QUERY_DIMMING_CURVE', a)], src, 'read back curve')
         : 0,
     };
     const expectedMin = min > ceiling ? physMin : min;

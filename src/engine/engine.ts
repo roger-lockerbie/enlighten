@@ -38,6 +38,7 @@ import { lowerCeiling, raiseCeiling } from '../safety/ceiling.ts';
 import { DEFAULT_CEILING_ARC, Governor, type Outcome } from '../safety/governor.ts';
 import {
   applySafetyProfile,
+  NO_ANSWER,
   resetAndRestore,
   patient,
   ProfileError,
@@ -474,6 +475,8 @@ export const HEARTBEAT_LIMIT_MS = 3000;
 export const BACKGROUND_MS = 1000;
 /** A divergence asks for a rescan of the address, at most this often. */
 export const RESCAN_MIN_MS = 10_000;
+/** A rescan that keeps failing is given up after this many, until another frame fails. */
+export const RESCAN_TRIES = 3;
 
 const MONITOR_LINES = 300;
 const CONSOLE_LINES = 500;
@@ -602,6 +605,9 @@ export class Engine {
   private lastCommission: CommissionResult | undefined;
   private readonly pendingRescan = new Set<number>();
   private readonly lastRescan = new Map<number, number>();
+  private readonly failedRescans = new Map<number, number>();
+  /** A frame failed, so what it was sent to is not known until it is read again. */
+  private faulted = false;
   private backgroundBusy = false;
   private lastBeat: number;
   /** The watchdog starts with the page's first heartbeat that says it is visible. */
@@ -1001,12 +1007,25 @@ export class Engine {
 
   private inventoryRunning(conn: Conn): boolean {
     for (const j of this.jobs)
-      if (j.conn === conn && j.kind !== 'check' && !PERSON_JOBS.includes(j.kind)) return true;
+      if (
+        j.conn === conn &&
+        j.kind !== 'check' &&
+        !(j.kind === 'rescan' && j.aborted) &&
+        !PERSON_JOBS.includes(j.kind)
+      )
+        return true;
     return false;
+  }
+
+  /** What a person asked for reads the same things, so it does not wait for a rescan in the background. */
+  private stopRescan(conn: Conn): void {
+    for (const j of this.jobs)
+      if (j.conn === conn && j.kind === 'rescan') this.abort(j, 'A scan started.');
   }
 
   /** Scan, write the safety profile, and read everything each driver reports (SPEC D1, S1.1). */
   private async inventory(conn: Conn, connecting = false): Promise<Outcome> {
+    this.stopRescan(conn);
     const r = await this.runJob(conn, 'scan', 'Scan and safety profile', async (job, submit) => {
       await this.inventoryIn(conn, job, submit, connecting);
       return !job.aborted;
@@ -1023,6 +1042,10 @@ export class Engine {
   ): Promise<void> {
     if (conn.kind === 'hardware') await this.checkTapeB(conn, submit);
     const found = await scan(conn.governor, submit);
+    if (conn === this.hwConn) {
+      this.pendingRescan.clear();
+      this.faulted = false;
+    }
     conn.found = found;
     conn.scanned = true;
     conn.facts.clear();
@@ -1161,20 +1184,27 @@ export class Engine {
 
   /**
    * After a check or a scan, tape B is let go only when the work was not stopped and set it all up. If
-   * not, it is held, and then switched off: a job of its own, as a frame that fails stops the others.
+   * not, it is held and switched off: a job of its own, as a frame that fails stops the others. The
+   * answer is shown after that, so Check again can be pressed as soon as there is something to read.
    */
   private async holdUnlessSetUp(conn: Conn, ran: boolean): Promise<void> {
     if (this.hwConn !== conn || conn.tapeB.held) return;
     const missed = this.notSetUp(conn);
     if (ran && missed.length === 0) return;
-    this.holdUnsure(conn, {
-      kind: 'unsure',
-      what: ran
-        ? `${missed.map((n) => `A${String(n)}`).join(', ')} did not answer when it was set up`
-        : 'the check did not finish',
-    });
+    this.holdTapeB(conn, 'Switching tape B off.');
     await this.runJob(conn, 'align', 'Tape B off', async (job, submit) => {
       for (const n of this.tapeBAddresses()) if (!job.aborted) await this.offIfLit(conn, n, submit);
+    });
+    if (this.hwConn !== conn) return;
+    const names = missed.map((n) => `A${String(n)}`).join(', ');
+    const why = missed.map((n) => conn.profiles.get(n)?.reason).find((x) => x !== undefined);
+    this.holdUnsure(conn, {
+      kind: 'unsure',
+      what: !ran
+        ? 'the check did not finish'
+        : why === undefined || why === NO_ANSWER
+          ? `${names} did not answer when it was set up`
+          : `${names} could not be set up. ${why.replace(/\.$/, '')}`,
     });
   }
 
@@ -1183,6 +1213,7 @@ export class Engine {
     if (!isPerson(source)) return no('Only a person checks tape B’s driver.');
     const conn = this.hwConn;
     if (conn === undefined) return no('Hardware: disconnected.');
+    this.stopRescan(conn);
     if (this.inventoryRunning(conn)) return no('A scan is running. Try again when it is done.');
     this.stopRunsFor('Tape B’s driver is being checked.');
     this.stopConsoleFor('Tape B’s driver is being checked.');
@@ -1603,42 +1634,69 @@ export class Engine {
     this.emit();
   }
 
+  /**
+   * Once a second, when the bus is idle: read again what is no longer known of the hardware, and in
+   * Both compare a level. All of it goes behind anything a person or an effect sends.
+   */
   private background(): void {
     const hw = this.hwConn;
-    if (this.target !== 'both' || hw === undefined || this.latched || this.backgroundBusy) return;
+    if (hw === undefined || this.latched || this.backgroundBusy) return;
     const busy = [...this.jobs].some((j) => !PERSON_JOBS.includes(j.kind));
     if (hw.scheduler.queued > 0 || busy || this.coalescer.waiting() > 0) return;
     const now = this.clock.now();
-    const n = [...this.pendingRescan].find(
-      (a) => now - (this.lastRescan.get(a) ?? -Infinity) >= RESCAN_MIN_MS,
-    );
+    const modelled = hw.found.filter((a) => hw.governor.addressInfo(a)?.modelled === true);
+    if (this.faulted) {
+      this.faulted = false;
+      this.failedRescans.clear();
+      for (const a of hw.found) if (!modelled.includes(a)) this.pendingRescan.add(a);
+    }
+    // A rescan cannot take what it reads while something else drives the gear, so in Hardware it
+    // waits for a run to end.
+    const n =
+      this.target === 'both' || this.jobs.size === 0
+        ? [...this.pendingRescan].find(
+            (a) => now - (this.lastRescan.get(a) ?? -Infinity) >= RESCAN_MIN_MS,
+          )
+        : undefined;
     if (n !== undefined) {
       this.pendingRescan.delete(n);
       this.lastRescan.set(n, now);
       // The hardware's values correct the shadow by the safe path: a scan rebuilds its model (ADR 0012).
       // A rescan that cannot model the address (a fade was running) stays pending, and is tried
       // again no sooner than RESCAN_MIN_MS later.
-      void this.runJob(hw, 'rescan', `Rescan A${String(n)}`, async (_job, submit) => {
-        await scanAddress(n, hw.governor, submit);
-      }).then(() => {
-        if (this.hwConn === hw && hw.governor.addressInfo(n)?.modelled !== true)
-          this.pendingRescan.add(n);
+      void this.runJob(hw, 'rescan', `Rescan A${String(n)}`, async (job, submit) => {
+        try {
+          await scanAddress(n, hw.governor, (tx) => submit(tx, 'background'));
+        } catch (e) {
+          // Stopped by a scan, or by a frame that failed, which is reported where it failed.
+          if (!job.aborted) throw e;
+        }
+        return !job.aborted;
+      }).then((r) => {
+        if (this.hwConn !== hw || hw.governor.addressInfo(n)?.modelled === true) return;
+        const failed = r.ok && r.value ? 0 : (this.failedRescans.get(n) ?? 0) + 1;
+        this.failedRescans.set(n, failed);
+        if (failed < RESCAN_TRIES) this.pendingRescan.add(n);
       });
       return;
     }
-    const modelled = hw.found.filter((a) => hw.governor.addressInfo(a)?.modelled === true);
-    if (modelled.length === 0) return;
-    const a = modelled[hw.nextCheck++ % modelled.length];
-    if (a === undefined) return;
+    // A light goes to a level that is not known when it is switched on for the first time after a
+    // scan. Until it is read, the flash limit counts each step of it as a change.
+    const unread = modelled.filter((a) => hw.governor.heading(a) === undefined);
+    const next = this.target === 'both' ? modelled[hw.nextCheck++ % modelled.length] : undefined;
+    const ask = new Set([...unread, ...(next === undefined ? [] : [next])]);
+    if (ask.size === 0) return;
     this.backgroundBusy = true;
-    void hw.scheduler
-      .submit(
-        txOf([{ id: 'QUERY_ACTUAL_LEVEL', address: short(a) }], 'internal', 'background check'),
-        'background',
-      )
-      .finally(() => {
-        this.backgroundBusy = false;
-      });
+    void Promise.all(
+      [...ask].map((a) =>
+        hw.scheduler.submit(
+          txOf([{ id: 'QUERY_ACTUAL_LEVEL', address: short(a) }], 'internal', 'background check'),
+          'background',
+        ),
+      ),
+    ).finally(() => {
+      this.backgroundBusy = false;
+    });
   }
 
   /** Clear the divergence log. */
@@ -3115,6 +3173,9 @@ export class Engine {
     // SPEC R1.9: a transport fault stops running work, not only the job that saw it.
     if (r.result.kind === 'fault' && conn === this.active())
       this.stopRunners(`A frame faulted: ${r.result.reason}`);
+    // One that failed in a rescan is counted there, so a bus that is down is not asked for ever.
+    if (r.result.kind === 'fault' && conn === this.hwConn)
+      this.faulted ||= r.source !== 'internal' || ![...this.jobs].some((j) => j.kind === 'rescan');
     const cmd = decode(r.frame.frame, conn.prev);
     conn.prev = r.frame.frame;
     const a = cmd?.address;

@@ -9,13 +9,14 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { broadcast, group, short, type Address } from '../../src/dali/address.ts';
-import type { Command } from '../../src/dali/codec.ts';
+import { decode, type Command } from '../../src/dali/codec.ts';
 import { framesForAll, rgbwafCommands, tcCommands } from '../../src/dali/sequences.ts';
+import { scanAddress } from '../../src/safety/profile.ts';
 import type { Source, Target } from '../../src/safety/types.ts';
 import { benchB, da5l, DEFAULT_OUTPUTS_5C } from '../../src/sim/profile.ts';
 import { Rig } from '../../src/sim/rig.ts';
 import { Simulator } from '../../src/sim/simulator.ts';
-import { makeBench, type Bench } from '../harness/bench.ts';
+import { asSubmit, makeBench, type Bench } from '../harness/bench.ts';
 import { flashesOver, rateProblems, turnsOf } from '../harness/checker.ts';
 import { play, steps, timeout, type GenOptions, type Step } from '../harness/gen.ts';
 
@@ -269,9 +270,9 @@ const run = fc
   ]);
 
 describe('P-rate: one light steps while another fades', () => {
-  for (const known of [true, false])
+  for (const how of ['known', 'not known', 'read again after a lost frame'] as const)
     it(
-      `never passes three flashes a second on hardware, with the one that fades ${known ? 'known' : 'not known'}`,
+      `never passes three flashes a second on hardware, with the one that fades ${how}`,
       async () => {
         let refused = 0;
         await fc.assert(
@@ -286,7 +287,7 @@ describe('P-rate: one light steps while another fades', () => {
               r.to('DAPC', 0, 210);
               const b = makeBench({ sim, target: 'hardware', start: r.t + 100 });
               await b.ready();
-              if (!known) {
+              if (how === 'not known') {
                 let lost = false;
                 b.sink.fault = () => {
                   if (lost) return undefined;
@@ -295,6 +296,17 @@ describe('P-rate: one light steps while another fades', () => {
                 };
                 await b.run({ frames: framesForAll([c('QUERY_STATUS', B)]), source: 'internal' });
                 expect(b.governor.heading(1)).toBeUndefined();
+              }
+              if (how === 'read again after a lost frame') {
+                // The fade is still there: the frame that takes it away never got to its driver.
+                b.sink.fault = (f) =>
+                  decode(f.frame)?.id === 'SET_FADE_TIME' ? { reached: false } : undefined;
+                const off = framesForAll([{ id: 'DTR0', value: 0 }, c('SET_FADE_TIME', B)]);
+                expect((await b.run({ frames: off, source: 'ui' })).kind).toBe('fault');
+                b.sink.fault = undefined;
+                // As the engine does once the bus is idle.
+                expect(await b.drive(scanAddress(1, b.governor, asSubmit(b)))).toBe(true);
+                expect(b.governor.heading(1)).toBeDefined();
               }
               const n = counted(b);
               const { rec } = await play(

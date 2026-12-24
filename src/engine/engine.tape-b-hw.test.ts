@@ -399,12 +399,23 @@ describe('a check that was stopped', () => {
     b.engine.dispose();
   });
 
-  /** Lose one reply of the safety profile's own: the second time output `n` is asked `id`. */
-  const loseFromProfile = (b: Awaited<ReturnType<typeof bench>>, id: string, n: number) => {
+  /** Lose replies of the safety profile's own: output `n` is asked `id` once by the scan before it. */
+  const loseFromProfile = (
+    b: Awaited<ReturnType<typeof bench>>,
+    id: string,
+    n: number,
+    replies = Infinity,
+  ) => {
     let asked = 0;
     b.hw.loses = (f) => {
       const d = decode(f.frame);
-      return d?.id === id && d.address?.kind === 'short' && d.address.n === n && ++asked === 2;
+      return (
+        d?.id === id &&
+        d.address?.kind === 'short' &&
+        d.address.n === n &&
+        ++asked > 1 &&
+        asked <= 1 + replies
+      );
     };
   };
 
@@ -414,7 +425,7 @@ describe('a check that was stopped', () => {
     ['5C', 'Check again', 3],
     ['5C', 'Scan again', 3],
   ] as const)(
-    'holds %s tape B after %s when a lost reply left MAX LEVEL at 254, and does not leave it lit',
+    'holds %s tape B after %s when lost replies left MAX LEVEL at 254, and does not leave it lit',
     async (type, how, n) => {
       const b = await bench(type, type);
       await b.connect();
@@ -465,7 +476,65 @@ describe('a check that was stopped', () => {
     b.engine.dispose();
   });
 
-  it('does not hold tape B for a lost reply when its MAX LEVEL is in place', async () => {
+  it.each([
+    ['Check again', 'QUERY_PHYSICAL_MINIMUM'],
+    ['Check again', 'QUERY_MAX_LEVEL'],
+    ['Scan again', 'QUERY_PHYSICAL_MINIMUM'],
+    ['Scan again', 'QUERY_MAX_LEVEL'],
+  ])('asks again when %s loses one or two replies to %s', async (how, id) => {
+    for (const replies of [1, 2]) {
+      const b = await bench('C5', 'C5');
+      await b.connect();
+      expect(await b.level(120)).toMatchObject({ ok: true });
+      loseFromProfile(b, id, 1, replies);
+      await b.drive(how === 'Check again' ? b.engine.recheckTapeB('ui') : b.engine.rescan('ui'));
+      await b.settle();
+      expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+      const d = b.engine.snapshot().devices.find((x) => x.address === 1);
+      expect(d?.profile?.verified).toBe(true);
+      // A scan leaves lit what a person lit. Check again starts from dark.
+      expect(b.lit()).toEqual([how === 'Scan again' ? 120 : 0]);
+      b.engine.dispose();
+    }
+  });
+
+  it('says why when tape B’s driver cannot be set up at this ceiling', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    // The simulated bench cannot go under its own minimum, so the reply is made to.
+    const send = b.hw.inner.send.bind(b.hw.inner);
+    b.hw.inner.send = (f) =>
+      send(f).then((r) =>
+        r.kind === 'reply' && decode(f.frame)?.id === 'QUERY_PHYSICAL_MINIMUM'
+          ? { ...r, byte: 230 }
+          : r,
+      );
+    b.buttons('C5', 1);
+    await b.recheck();
+    expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+    expect(b.tapeB().text).toBe(
+      "Not known yet: A1 could not be set up. The ceiling is below this driver's physical minimum (arc level 230). Choose Check again.",
+    );
+    b.engine.dispose();
+  });
+
+  it('can be checked again as soon as the answer is shown', async () => {
+    const b = await bench('5C', '5C');
+    await b.connect();
+    b.buttons('5C', 1);
+    loseFromProfile(b, 'QUERY_PHYSICAL_MINIMUM', 3);
+    const first = b.engine.recheckTapeB('ui');
+    for (let i = 0; i < 12_000 && b.tapeB().state !== 'unsure'; i++) await b.clock.advance(5);
+    expect(b.tapeB().state).toBe('unsure');
+    expect(b.lit()).toEqual([0, 0, 0, 0, 0]);
+    b.hw.loses = undefined;
+    expect(await b.recheck()).toEqual({ ok: true });
+    await first;
+    expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+    b.engine.dispose();
+  });
+
+  it('does not hold tape B for lost replies when its MAX LEVEL is in place', async () => {
     const b = await bench('C5', 'C5');
     await b.connect();
     expect(await b.level(120)).toMatchObject({ ok: true });
