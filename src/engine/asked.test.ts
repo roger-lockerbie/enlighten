@@ -146,6 +146,35 @@ describe('what was asked for since', () => {
     expect(a.since(mine)).toBe('off');
   });
 
+  it('puts a control’s value out of date only by what sets the same thing, or a stop of everything', () => {
+    const a = new Asked();
+    const value = ask(a, [1], { sets: ['level'] });
+    const colour = ask(a, [1], { sets: ['colour'] });
+    // A step, a scene with a level for another light only, and a stop of a run.
+    a.note({ lights: [1], sets: ['level'], off: false }, false, { level: [], colour: [] });
+    a.note({ lights: [0, 1], sets: BOTH, off: false }, false, { level: [0], colour: [0, 1] });
+    expect(a.since(value)).toBe('newer');
+    a.stop(false);
+    expect([a.outdated(value), a.outdated(colour)]).toEqual([false, true]);
+    // Something that may yet be refused counts until it is.
+    const next = ask(a, 'all', { sets: ['level'] });
+    expect(a.outdated(value)).toBe(true);
+    a.undo(next.place);
+    expect(a.outdated(value)).toBe(false);
+    // A level of 0 is no exception.
+    const dark = { ...value, off: true };
+    expect(a.since(dark)).toBeUndefined();
+    ask(a, [1], { sets: ['level'] });
+    expect([a.outdated(value), a.outdated(dark)]).toEqual([true, true]);
+    const [again, blue] = [ask(a, [1], { sets: ['level'] }), ask(a, [1], { sets: ['colour'] })];
+    const gone = a.note({ lights: [1], sets: ['level'], off: true }, true);
+    expect([a.outdated(again), a.outdated(blue)]).toEqual([true, false]);
+    a.undo(gone);
+    expect(a.outdated(again)).toBe(false);
+    a.stop();
+    expect([a.outdated(again), a.outdated(blue)]).toEqual([true, true]);
+  });
+
   it('gives everything up at a stop', () => {
     const a = new Asked();
     const [mine, none] = [ask(a, [1]), ask(a, [])];

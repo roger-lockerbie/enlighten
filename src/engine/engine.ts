@@ -1308,6 +1308,7 @@ export class Engine {
     if (this.inventoryRunning(conn)) return no('A scan is running. Try again when it is done.');
     this.stopRunsFor('Tape B’s driver is being checked.');
     this.stopConsoleFor('Tape B’s driver is being checked.');
+    this.dropTapeB();
     const r = await this.runJob(conn, 'align', 'Tape B’s light type', async (job, submit) => {
       // Its buttons may have been used since, so what this app lit before does not count.
       for (const n of TAPE_B_ADDRESSES) conn.lit.delete(n);
@@ -1360,6 +1361,20 @@ export class Engine {
     return r.ok ? OK : no(r.reason);
   }
 
+  /**
+   * Give up what waits for tape B, before it is switched off to be looked at. A slider value or a look
+   * would light it again once the check has passed.
+   */
+  private dropTapeB(): void {
+    this.giveUp(
+      this.coalescer
+        .drop((key) => TAPE_B_ADDRESSES.some((n) => key.endsWith(`:${String(n)}`)))
+        .map(([key]) => key),
+      'stopped',
+    );
+    this.asked.note({ lights: [TAPE_B], sets: BOTH, off: true });
+  }
+
   /** The addresses of tape B that are left alone. */
   private heldTapeB(conn: Conn): number[] {
     return TAPE_B_ADDRESSES.filter((n) => conn.governor.isHeld(n));
@@ -1393,15 +1408,7 @@ export class Engine {
     if (hw !== undefined) {
       // From here to the end of the rebuild no other change to the bench may start.
       this.rebuilding = true;
-      // A slider value still on its way would light the tape again after the OFF.
-      this.giveUp(
-        this.coalescer
-          .drop((key) => TAPE_B_ADDRESSES.some((n) => key.endsWith(`:${String(n)}`)))
-          .map(([key]) => key),
-        'stopped',
-      );
-      // The OFF below ends what else was asked of tape B, or it would come back once the check has passed.
-      this.asked.note({ lights: [TAPE_B], sets: BOTH, off: true });
+      this.dropTapeB();
       this.holdTapeB(hw, 'Tape B’s light type is changing.');
       try {
         await this.tapeBOff(hw, source);
@@ -2019,6 +2026,16 @@ export class Engine {
   ): Promise<RequestResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false, reason: 'Hardware: disconnected.' };
+    // While tape B is being looked at its outputs are not one light, but OFF for the light is for them all.
+    if (intent.kind === 'commands' && intent.light === true && conn.tapeB.held) {
+      const all = [...new Set([TAPE_B, ...this.heldTapeB(conn)])];
+      const commands = intent.commands.flatMap((c) =>
+        c.id === 'OFF' && c.address?.kind === 'short' && c.address.n === TAPE_B
+          ? all.map((n) => ({ ...c, address: short(n) }))
+          : [c],
+      );
+      intent = { ...intent, commands };
+    }
     // Said here first, or a colour would be refused for what a driver in the other type lacks.
     if ('address' in intent && intent.address === TAPE_B && conn.tapeB.held) {
       // A level of 0 is a way to switch off, which always goes.
@@ -2355,9 +2372,17 @@ export class Engine {
       intent === undefined || !('address' in intent)
         ? undefined
         : `${intent.kind}:${String(intent.address)}`;
-    const place = this.asked.note(reach, true);
     // A step works from where the light is, so it does not take the place of a slider's last value.
-    if (intent !== undefined && isStep(intent)) return { ...reach, source, place };
+    const step = intent !== undefined && isStep(intent);
+    const { lights: each } = this.known({ ...reach, source, place: 0 });
+    const place = this.asked.note(
+      reach,
+      true,
+      step
+        ? { level: [], colour: [] }
+        : { level: each === 'all' ? each : each.filter((n) => !keeps(n)), colour: each },
+    );
+    if (step) return { ...reach, source, place };
     const starts = sets.flatMap((part) => CONTROLS[part]);
     const ended = this.coalescer.drop((key) => {
       const [kind = '', n] = key.split(':');
@@ -2396,9 +2421,7 @@ export class Engine {
     }
     this.asked.undo(c.place);
     for (const [key, v] of this.gaveWay) {
-      // Nothing takes the place of a level of 0 that is on its way, but this one is not.
-      const over = this.over({ ...v.change, off: false });
-      if (this.coalescer.has(key) || over !== undefined) continue;
+      if (this.coalescer.has(key) || this.asked.outdated(v.change)) continue;
       this.gaveWay.delete(key);
       this.givenUp.delete(key);
       this.coalescer.set(key, v);

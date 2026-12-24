@@ -55,6 +55,9 @@ interface Spots {
 }
 type Places = Map<number | 'all', Spots>;
 
+const eachOf = (lights: Lights): readonly (number | 'all')[] =>
+  lights === 'all' ? ['all'] : lights;
+
 const lastOf = (s: Spots | undefined): number => s?.open.at(-1) ?? s?.stands ?? 0;
 
 export class Asked {
@@ -62,6 +65,11 @@ export class Asked {
   private last = 0;
   private readonly changed: Record<Part, Places> = { level: new Map(), colour: new Map() };
   private readonly dark: Places = new Map();
+  /**
+   * As `changed`, for what sets the light itself. A step goes on from where the light is, and a scene can
+   * leave it as it is. Neither takes the place of a control's last value.
+   */
+  private readonly replaced: Record<Part, Places> = { level: new Map(), colour: new Map() };
   /** The last stop, and the last that ended scripts too. */
   private stopped = 0;
   private halted = 0;
@@ -71,17 +79,25 @@ export class Asked {
     return this.last;
   }
 
-  /** Note a change. Gives its place. `open` is for one that can be refused, until `settle` or `undo`. */
-  note({ lights, sets, off }: Reach, open = false): number {
+  /**
+   * Note a change. Gives its place. `open` is for one that can be refused, until `settle` or `undo`.
+   * `replaces` says which lights it sets by itself, for each part, when that is not all that it reaches.
+   */
+  note(
+    { lights, sets, off }: Reach,
+    open = false,
+    replaces: Readonly<Record<Part, Lights>> = { level: lights, colour: lights },
+  ): number {
     const n = ++this.last;
     const add = (m: Places, x: number | 'all'): void => {
       const s = m.get(x) ?? { stands: 0, open: [] };
       m.set(x, open ? { ...s, open: [...s.open, n] } : { stands: n, open: [] });
     };
-    for (const x of lights === 'all' ? (['all'] as const) : lights) {
+    for (const x of eachOf(lights)) {
       for (const part of sets) add(this.changed[part], x);
       if (off) add(this.dark, x);
     }
+    for (const part of sets) for (const x of eachOf(replaces[part])) add(this.replaced[part], x);
     return n;
   }
 
@@ -96,7 +112,8 @@ export class Asked {
   }
 
   private close(place: number, stays: boolean): void {
-    for (const m of [this.changed.level, this.changed.colour, this.dark])
+    const { changed, replaced, dark } = this;
+    for (const m of [changed.level, changed.colour, replaced.level, replaced.colour, dark])
       for (const [x, s] of m) {
         if (!s.open.includes(place)) continue;
         const stands = stays ? place : s.stands;
@@ -125,6 +142,21 @@ export class Asked {
       : undefined;
   }
 
+  /**
+   * Whether the value of a control that had given way is out of date: something since has set what it
+   * sets, or everything was stopped. A level of 0 is no exception, as it is not on its way.
+   */
+  outdated(c: Change): boolean {
+    const after = (m: Places, x: number | 'all'): boolean => lastOf(m.get(x)) > c.place;
+    const since = (m: Places): boolean =>
+      eachOf(c.lights).some((x) => after(m, x) || after(m, 'all'));
+    return (
+      this.halted > c.place ||
+      (c.sets.includes('level') && since(this.dark)) ||
+      c.sets.some((part) => since(this.replaced[part]))
+    );
+  }
+
   /** The lights, of some, that a change still stands for. */
   left(c: Change, lights: readonly number[]): number[] {
     return lights.filter((x) => this.one(c, x) === undefined);
@@ -136,8 +168,7 @@ export class Asked {
    */
   since(c: Change): Over | undefined {
     if (c.off) return undefined;
-    const each = c.lights === 'all' ? (['all'] as const) : c.lights;
-    const why = each.map((x) => this.one(c, x));
+    const why = eachOf(c.lights).map((x) => this.one(c, x));
     const none = why.length > 0 && !why.includes(undefined);
     const dark = [...this.dark.values()].some((n) => lastOf(n) > c.place);
     if (none && why.includes('off')) return 'off';

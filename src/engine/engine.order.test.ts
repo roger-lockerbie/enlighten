@@ -855,9 +855,10 @@ const max = (n: number): Intent => ({
   commands: [{ id: 'RECALL_MAX_LEVEL', address: short(n) }],
 });
 
-describe('a change that did not happen', () => {
-  const yellow: Intent = { kind: 'apply', address: 1, arc: 180, channels: [254, 254, 0, 0, 0, 0] };
+/** At its ceiling in C5: both colours together go over it at full. */
+const yellow: Intent = { kind: 'apply', address: 1, arc: 180, channels: [254, 254, 0, 0, 0, 0] };
 
+describe('a change that did not happen', () => {
   it('refused, leaves the slider where it was let go, and dark when that was off', async () => {
     for (const hasseb of [false, true])
       for (const to of [0, 60])
@@ -1048,6 +1049,111 @@ describe('a change that leaves the level as it is', () => {
           b.engine.dispose();
         }
   });
+});
+
+describe('a slider let go at off or lower, whose value has given way', () => {
+  const none = { kind: 'none' } as const;
+  /** Tape A is busy with a look, and the slider's last value for tape B waits behind it. */
+  async function letGo(b: Bench, first: Intent, to: number): Promise<void> {
+    await b.drive(b.engine.sceneWrite(0, 4, { name: 'A', arc: 77, colour: none }, 'ui'));
+    for (const n of [0, 1])
+      await b.drive(b.engine.sceneWrite(n, 3, { name: 'Both', arc: 120, colour: none }, 'ui'));
+    await b.ask({ kind: 'apply', address: 0, arc: 180, mirek: 160 });
+    await b.ask(first);
+    await b.clock.advance(3000);
+    b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+    await b.slide(1, 165, to);
+  }
+
+  it('still shows when the scene it gave way to is left for one with no level for the tape', async () => {
+    for (const type of ['C5', '5C'] as const)
+      for (const to of [0, 60])
+        for (const [gap, gap2] of [
+          [0, 100],
+          [100, 600],
+          [300, 30],
+        ] as const) {
+          const b = await bench(type, true);
+          await letGo(b, white(1), to);
+          await b.clock.advance(gap);
+          b.start(b.engine.sceneRecall(broadcast, 3, FADE, 'ui'));
+          await b.clock.advance(gap2);
+          b.start(b.engine.sceneRecall(broadcast, 4, FADE, 'ui'));
+          await b.clock.advance(9000);
+          const name = `${type} ${String(to)} ${String(gap)}+${String(gap2)}`;
+          expect(b.lit('A'), name).toEqual([77]);
+          expect(Math.max(...b.lit('B')), name).toBe(to);
+          b.engine.dispose();
+        }
+  });
+
+  it('still shows after a refused request and then a step, a scene without the tape, or Stop', async () => {
+    const step: Intent = {
+      kind: 'commands',
+      light: true,
+      commands: [{ id: 'STEP_UP', address: short(1) }],
+    };
+    const then: Record<string, (b: Bench) => void> = {
+      step: (b) => b.start(b.engine.request(step, 'ui')),
+      scene: (b) => b.start(b.engine.sceneRecall(broadcast, 4, undefined, 'ui')),
+      line: (b) => b.start(b.say('scene all recall 4')),
+      stop: (b) => {
+        b.engine.stopRun();
+      },
+    };
+    for (const to of [0, 60])
+      for (const [what, go] of Object.entries(then))
+        for (const gap of [0, 100]) {
+          const b = await bench('C5', true);
+          await letGo(b, yellow, to);
+          const button = b.start(b.engine.request(max(1), 'ui'));
+          await b.clock.advance(gap);
+          go(b);
+          await b.clock.advance(9000);
+          const name = `${what} ${String(to)} ${String(gap)}`;
+          expect(button.r, name).toMatchObject({ ok: false, kind: 'refused' });
+          // The step can go first, on a bus with one frame in 160 ms.
+          expect([to, what === 'step' && to > 0 ? to + 1 : to], name).toContain(b.lit('B')[0]);
+          b.engine.dispose();
+        }
+  });
+
+  it('does not light the tape again once its driver has been checked', async () => {
+    for (const type of ['C5', '5C'] as const)
+      for (const refused of [0, 2])
+        for (const gap of [0, 500]) {
+          const b = await bench(type, true);
+          await letGo(b, type === 'C5' ? yellow : white(1), 100);
+          for (let i = 0; i < refused; i++) b.start(b.engine.request(max(1), 'ui'));
+          await b.clock.advance(gap);
+          const check = b.start(b.engine.recheckTapeB('ui'));
+          await b.clock.advance(60_000);
+          const name = `${type} ${String(refused)} ${String(gap)}`;
+          expect(check.r, name).toEqual({ ok: true });
+          expect(b.lit('B').map(Boolean), name).not.toContain(true);
+          b.engine.dispose();
+        }
+  });
+});
+
+it('OFF for tape B in 5C reaches all five outputs while its driver is looked at', async () => {
+  for (const how of ['page', 'line'] as const)
+    for (const wait of [50, 1000, 3000]) {
+      const b = await bench('5C', true);
+      await b.ask(white(1));
+      await b.clock.advance(3000);
+      b.start(b.engine.rescan('ui'));
+      await b.clock.advance(wait);
+      expect(b.engine.snapshot().tapeB.held, `${how} ${String(wait)}`).toBe(true);
+      const o =
+        how === 'page'
+          ? b.start(b.engine.request(off(short(1), true), 'ui'))
+          : b.start(b.say('off 1'));
+      await b.clock.advance(40_000);
+      expect(b.lit('B'), `${how} ${String(wait)}`).toEqual(DARK);
+      expect(o.r, `${how} ${String(wait)}`).toMatchObject({ ok: true });
+      b.engine.dispose();
+    }
 });
 
 it('tape B stays dark when its output order changes while a look waits over a slider value', async () => {
