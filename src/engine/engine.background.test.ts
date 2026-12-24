@@ -7,15 +7,19 @@ import { Simulator } from '../sim/simulator.ts';
 import { simEngine } from '../../tests/harness/engine.ts';
 import { FakeHardware } from '../../tests/harness/hardware.ts';
 import { LEVEL_TRIES } from './engine.ts';
+import { HASSEB_MEAN } from '../bus/timing.ts';
 import type { VirtualClock } from '../bus/clock.ts';
 import type { Command } from '../dali/codec.ts';
 
-async function bench() {
+async function bench(
+  target: 'hardware' | 'both' = 'hardware',
+  pace: ConstructorParameters<typeof FakeHardware>[2] = {},
+) {
   const hwSim = Simulator.bench({ a: da5l('C1'), b: da5l('C1'), at: 0 });
   let hw: FakeHardware | undefined;
   const b = simEngine({
     make: (clock: VirtualClock) => {
-      hw = new FakeHardware(hwSim, clock);
+      hw = new FakeHardware(hwSim, clock, pace);
       return hw;
     },
   });
@@ -23,7 +27,7 @@ async function bench() {
   const fake = hw;
   fake.engine = b.engine;
   await b.settle();
-  await b.drive(b.engine.setTarget('hardware', 'ui'));
+  await b.drive(b.engine.setTarget(target, 'ui'));
   await b.settle();
   const send = (id: string, n: number, value?: number) => {
     const cmd: Command = { id, address: short(n), ...(value === undefined ? {} : { value }) };
@@ -105,6 +109,41 @@ describe('a light switched on at a level that is not known', () => {
       await b.clock.advance(200);
     }
     for (const r of all) expect(await b.drive(r)).toMatchObject({ ok: true });
+    b.engine.dispose();
+  });
+
+  it('dims without a wait when every step goes as soon as the one before is out', async () => {
+    for (const target of ['hardware', 'both'] as const)
+      for (const lights of [[1], [0, 1]]) {
+        const b = await bench(target, HASSEB_MEAN);
+        for (const n of lights) await b.drive(b.send('GO_TO_LAST_ACTIVE_LEVEL', n));
+        let refused = 0;
+        // About 10 s of steps, one after another.
+        for (let k = 0; k < 60; k++) {
+          const r = await b.drive(b.send('STEP_DOWN', lights[k % lights.length] ?? 0));
+          if (!r.ok) refused++;
+        }
+        expect([target, lights, refused]).toEqual([target, lights, 0]);
+        b.engine.dispose();
+      }
+  });
+});
+
+describe('Both, while a person keeps sending to one light', () => {
+  it('goes on comparing the levels, and reads a light again that differs', async () => {
+    const b = await bench('both', HASSEB_MEAN);
+    await b.drive(b.send('DAPC', 1, 120));
+    await b.clock.advance(1000);
+    const gear = b.hw.sim.byShortAddress(1)?.gear;
+    // Someone else on the bus changed it.
+    gear?.applyFacts({ level: 90 }, b.clock.now());
+    const mark = b.hw.inner.log.length;
+    // About 30 s of levels, one after another.
+    for (let k = 0; k < 190; k++) await b.drive(b.send('DAPC', 0, 100 + (k % 40)));
+    const asked = b.since(mark, 1);
+    expect(asked).toContain('QUERY_ACTUAL_LEVEL');
+    expect(asked).toContain('QUERY_CONTROL_GEAR_PRESENT');
+    expect(b.engine.snapshot().devices.find((d) => d.address === 1)?.level).toBe(90);
     b.engine.dispose();
   });
 });

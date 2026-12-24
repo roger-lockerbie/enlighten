@@ -122,6 +122,7 @@ export class Scheduler {
   private readonly interactive: Queued[] = [];
   private readonly background: Queued[] = [];
   private busy = false;
+  private onWay: Transaction | undefined;
   private freeAt = -Infinity;
   private wake: Cancel | undefined;
   private current: { abort: () => void } | undefined;
@@ -151,9 +152,9 @@ export class Scheduler {
     return this.interactive.length + this.background.length;
   }
 
-  /** Whether a transaction is on its way. It is not in the queue then. */
-  get sending(): boolean {
-    return this.busy;
+  /** The transaction on its way, if any. It is not in the queue then. */
+  get sending(): Transaction | undefined {
+    return this.onWay;
   }
 
   /** Queue a transaction. It is judged when it reaches the head of the queue. */
@@ -187,8 +188,10 @@ export class Scheduler {
     const next = this.interactive.shift() ?? this.background.shift();
     if (next === undefined) return;
     this.busy = true;
+    this.onWay = next.tx;
     void this.run(next).finally(() => {
       this.busy = false;
+      this.onWay = undefined;
       this.pump();
     });
   }

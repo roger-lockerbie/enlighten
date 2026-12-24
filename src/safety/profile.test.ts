@@ -207,6 +207,17 @@ describe('scanning an address', () => {
       modelled: true,
     });
   });
+  it('asks for the list again when the first reply of it was lost', async () => {
+    const g = gov('hardware');
+    const bus = fakeBus(g, {
+      ...DT6,
+      QUERY_DEVICE_TYPE: [reply(255), { kind: 'no-reply' }, reply(255)],
+      QUERY_NEXT_DEVICE_TYPE: [6, 8, 254, 6, 8, 254].map(reply),
+      DT8_QUERY_COLOUR_TYPE_FEATURES: reply(0x62),
+    });
+    expect(await scanAddress(0, g, bus.submit)).toBe(true);
+    expect(g.addressInfo(0)).toMatchObject({ deviceTypes: [6, 8], modelled: true });
+  });
   it('reads at most eight further device types, and none when the list does not answer', async () => {
     let g = gov();
     let bus = fakeBus(g, {
@@ -511,7 +522,7 @@ describe('the safety profile after a scan that stopped part way', () => {
     expect(await applySafetyProfile(0, g, bus.submit)).toMatchObject({ verified: true });
     expect(bus.log.map((l) => l.label)).toContain('warm power-on colour');
   });
-  it('is not verified, and writes nothing, when that is not answered', async () => {
+  it('is not verified, and has its MAX LEVEL and nothing else, when that is not answered', async () => {
     for (const table of [colour, { ...DT6, QUERY_DEVICE_TYPE: { kind: 'no-reply' } as const }]) {
       const g = gov();
       const bus = fakeBus(g, table);
@@ -519,9 +530,12 @@ describe('the safety profile after a scan that stopped part way', () => {
         verified: false,
         reason: 'What kind of driver it is was not read.',
       });
-      // Only questions went out. ENABLE DEVICE TYPE comes before each question to a colour driver.
-      const sent = bus.log.flatMap((l) => l.cmds).map((x) => x.id);
-      expect(sent.filter((id) => !id.includes('QUERY') && id !== 'ENABLE_DEVICE_TYPE')).toEqual([]);
+      // ENABLE DEVICE TYPE comes before each question to a colour driver.
+      const sent = bus.log.flatMap((l) => l.cmds).filter((x) => !x.id.includes('QUERY'));
+      expect(sent.filter((x) => x.id !== 'ENABLE_DEVICE_TYPE')).toEqual([
+        { id: 'DTR0', value: 220 },
+        { id: 'SET_MAX_LEVEL', address: short(0) },
+      ]);
     }
   });
 });

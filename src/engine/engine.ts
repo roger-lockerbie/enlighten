@@ -475,6 +475,11 @@ const SEQUENCE_MARGIN_MS = 100;
 export const HEARTBEAT_LIMIT_MS = 3000;
 /** The background check in Both: at most one query a second, when the bus is idle (SPEC R1.5). */
 export const BACKGROUND_MS = 1000;
+/** True for the two queries that read a list of device types, which any other frame ends. */
+function asksForType(f: Frame): boolean {
+  const id = decode(f)?.id;
+  return id === 'QUERY_DEVICE_TYPE' || id === 'QUERY_NEXT_DEVICE_TYPE';
+}
 /** A divergence asks for a rescan of the address, at most this often. */
 export const RESCAN_MIN_MS = 10_000;
 /** How often a light is asked for its level after "On", when it does not answer. */
@@ -1621,8 +1626,10 @@ export class Engine {
     if (hw === undefined || this.latched || this.backgroundBusy) return;
     const busy = [...this.jobs].some((j) => !PERSON_JOBS.includes(j.kind));
     if (hw.scheduler.queued > 0 || busy || this.coalescer.waiting() > 0) return;
-    // What is on its way can be the first of a pair a person sends one by one.
-    if (hw.scheduler.sending) return;
+    // Nothing may come between two device type queries, and the first can be on its way. Other
+    // frames are no reason to wait: under a steady run there is nearly always one.
+    const onWay = hw.scheduler.sending?.frames.at(-1);
+    if (onWay !== undefined && asksForType(onWay.frame)) return;
     const now = this.clock.now();
     const lit = this.toRead(hw, now);
     if (lit !== undefined) {
@@ -1660,8 +1667,7 @@ export class Engine {
    * few times at most, and not between two device type queries, which would end their list.
    */
   private toRead(hw: Conn, now: number): number | undefined {
-    const last = hw.prev === undefined ? undefined : decode(hw.prev)?.id;
-    if (last === 'QUERY_DEVICE_TYPE' || last === 'QUERY_NEXT_DEVICE_TYPE') return undefined;
+    if (hw.prev !== undefined && asksForType(hw.prev)) return undefined;
     for (const [n, tries] of hw.switchedOn) {
       const u = hw.governor.shadow.byShortAddress(n);
       const known = hw.governor.heading(n) !== undefined;

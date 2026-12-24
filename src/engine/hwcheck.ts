@@ -10,7 +10,7 @@ import { short } from '../dali/address.ts';
 import { framesForAll, rgbwafCommands, tcCommands, type TxFrame } from '../dali/sequences.ts';
 import type { Command } from '../dali/codec.ts';
 import type { Governor } from '../safety/governor.ts';
-import { WARM_MIREK, type ProfileResult, type Submit } from '../safety/profile.ts';
+import { typeLists, WARM_MIREK, type ProfileResult, type Submit } from '../safety/profile.ts';
 import type { Source } from '../safety/types.ts';
 import { colourValue } from './inventory.ts';
 import { answers, ask, send } from './submit.ts';
@@ -127,11 +127,15 @@ const RUNS: Readonly<Record<string, NonNullable<CheckStep['run']>>> = {
       const first = await one(ctx, 'QUERY_DEVICE_TYPE', n);
       const all: Value[] = [v(first)];
       if (first === 255) {
-        for (let i = 0; i < 8; i++) {
-          const t = await one(ctx, 'QUERY_NEXT_DEVICE_TYPE', n);
-          all.push(v(t));
-          if (t === undefined || t === 254) break;
+        let list: (number | undefined)[] = [];
+        for (const cmds of typeLists(short(n))) {
+          const heard = await answers(ctx.submit, cmds, ctx.source, 'QUERY_NEXT_DEVICE_TYPE');
+          list = heard.slice(1).map((x) => (typeof x === 'number' ? x : undefined));
+          const end = list.findIndex((x) => x === undefined || x === 254);
+          if (end >= 0) list = list.slice(0, end + 1);
+          if (list.at(-1) === 254) break;
         }
+        all.push(...list.map(v));
       }
       return all;
     }),

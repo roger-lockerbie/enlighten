@@ -1,7 +1,7 @@
 /** Tape B's light type on a real driver: what the app finds, and what it leaves alone (ADR 0029). */
 import { describe, expect, it } from 'vitest';
 import { broadcast, group, short, type Address } from '../dali/address.ts';
-import { decode } from '../dali/codec.ts';
+import { decode, type Command } from '../dali/codec.ts';
 import { DEFAULT_OUTPUTS_5C } from '../sim/profile.ts';
 import { DEFAULT_SETUP, unitProfile, type TapeBType } from '../sim/settings.ts';
 import { Da5l } from '../sim/gear.ts';
@@ -67,6 +67,27 @@ describe('connecting with tape B in a light type', () => {
     expect(b.tapeB()).toMatchObject({ type: 'C5', state: 'matches', held: false, steps: [] });
     expect(b.engine.snapshot().devices.map((d) => d.address)).toEqual([0, 1]);
     b.engine.dispose();
+  });
+
+  it('finds the light type while tape A is moved', async () => {
+    for (const every of [100, 150, 400]) {
+      const b = await bench('C5', 'C5');
+      const connected = b.engine.setTarget('hardware', 'ui');
+      let moved = 0;
+      const checking = () => b.engine.snapshot().jobs.length > 0;
+      for (let k = 0; k < 300 && (k < 10 || checking()); k++) {
+        const level: Command = { id: 'DAPC', address: short(0), value: 100 + (k % 40) };
+        void b.engine.request({ kind: 'commands', commands: [level] }, 'ui').then((r) => {
+          if (r.ok) moved++;
+        });
+        await b.clock.advance(every);
+      }
+      await b.drive(connected);
+      await b.settle();
+      expect(moved).toBeGreaterThan(10);
+      expect([every, b.tapeB().state, b.tapeB().held]).toEqual([every, 'matches', false]);
+      b.engine.dispose();
+    }
   });
 
   it('finds 5C where the app is set to 5C, and drives it as one light', async () => {

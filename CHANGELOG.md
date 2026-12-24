@@ -38,6 +38,8 @@ Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer sl
 - A level sent while the drivers are being scanned is no longer cut to about 5% on a colour driver.
 - A colour driver no longer loses its stored colours when the safety profile is written after a scan that was stopped, or during one.
 - A list of device types asked for by hand is no longer ended by the app's own background question.
+- Tape B's light type is found while tape A is being moved.
+- A colour sent while a driver is being scanned is no longer refused as one it does not have.
 
 ## Stage 12, not yet released
 

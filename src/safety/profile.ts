@@ -107,19 +107,28 @@ export const ANSWER_TRIES = 3;
 export const NO_ANSWER = 'The gear did not answer.';
 
 /**
- * The device types of one address. Gear with more than one answers 255, and then gives its list one by
- * one until 254. Any other frame ends the list, so it is asked for in one transaction: first as long
- * as a driver with two types needs, and then once more, longer, if the end did not come.
+ * What asks for the list of device types. Gear with more than one answers QUERY DEVICE TYPE with 255,
+ * and then gives its list one by one until 254. Any other frame ends the list, so it goes in one
+ * transaction: first as long as a driver with two types needs, and then once more, longer, for when the
+ * first reply or the end was not heard.
  */
+export function typeLists(a: Address): readonly (readonly Command[])[] {
+  return [3, 8].map((more) => [
+    q('QUERY_DEVICE_TYPE', a),
+    ...Array<Command>(more).fill(q('QUERY_NEXT_DEVICE_TYPE', a)),
+  ]);
+}
+
+/** The device types of one address, as far as they were heard. */
 async function readTypes(submit: Submit, a: Address, source: Source): Promise<number[]> {
   const one = await askAgain(submit, [q('QUERY_DEVICE_TYPE', a)], source, 'device type');
   if (one !== 255) return one === undefined || one === 254 ? [] : [one];
   let types: number[] = [];
-  for (const more of [3, 8]) {
-    const list = [q('QUERY_DEVICE_TYPE', a)];
-    for (let i = 0; i < more; i++) list.push(q('QUERY_NEXT_DEVICE_TYPE', a));
+  for (const list of typeLists(a)) {
     const r = await submit(tx(list, source, 'device types'));
     if (r.kind !== 'done') throw new ProfileError(`device types: ${r.reason}`);
+    // With the first reply lost, the governor does not take the list as read.
+    if (r.results[0]?.kind !== 'reply') continue;
     const bytes = r.results.slice(1).map((x) => (x.kind === 'reply' ? x.byte : undefined));
     const end = bytes.findIndex((b) => b === undefined || b === 254);
     types = bytes.slice(0, end < 0 ? bytes.length : end).filter((b) => b !== undefined);
@@ -251,16 +260,6 @@ export async function applySafetyProfile(
     );
     const min = await askAgain(submit, [q('QUERY_MIN_LEVEL', a)], src, 'min level');
     if (physMin === undefined || min === undefined) return fail(NO_ANSWER);
-    // A scan that was stopped part way leaves these unread. Taken as gear with no colour, a driver
-    // would lose its stored colours and still read as verified.
-    if (governor.addressInfo(n)?.typesRead !== true) await readTypes(submit, a, src);
-    const isColour = governor.addressInfo(n)?.deviceTypes?.includes(8) === true;
-    if (isColour && governor.addressInfo(n)?.colour === undefined)
-      await askAgain(submit, [q('DT8_QUERY_COLOUR_TYPE_FEATURES', a)], src, 'colour type features');
-    const info = governor.addressInfo(n);
-    const types = info?.deviceTypes ?? [];
-    if (info?.typesRead !== true || (types.includes(8) && info.colour === undefined))
-      return fail('What kind of driver it is was not read.');
     const ceiling = governor.ceilingArc;
     if (ceiling < physMin)
       return fail(
@@ -274,6 +273,16 @@ export async function applySafetyProfile(
         'lower MIN LEVEL',
       );
     await send(submit, [{ id: 'DTR0', value: ceiling }, q('SET_MAX_LEVEL', a)], src, 'MAX LEVEL');
+    // A scan that was stopped part way leaves these unread. Taken as gear with no colour, a driver
+    // would lose its stored colours and still read as verified.
+    if (governor.addressInfo(n)?.typesRead !== true) await readTypes(submit, a, src);
+    const isColour = governor.addressInfo(n)?.deviceTypes?.includes(8) === true;
+    if (isColour && governor.addressInfo(n)?.colour === undefined)
+      await askAgain(submit, [q('DT8_QUERY_COLOUR_TYPE_FEATURES', a)], src, 'colour type features');
+    const info = governor.addressInfo(n);
+    const types = info?.deviceTypes ?? [];
+    if (info?.typesRead !== true || (types.includes(8) && info.colour === undefined))
+      return fail('What kind of driver it is was not read.');
     const colour = info.colour;
     // Gear with whites and colours (the DA5-L in C5) is asked which side is lit before any colour is
     // loaded: once one is, the status names the loaded side (da5-l.md, second bench session).

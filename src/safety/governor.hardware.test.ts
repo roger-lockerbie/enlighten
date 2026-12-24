@@ -664,6 +664,16 @@ describe('the ceiling during a scan', () => {
     tell(g, c('DT8_QUERY_COLOUR_TYPE_FEATURES', A), NONE, 9000);
     expect(sent(g)).not.toBe(before);
   });
+  it('lets a colour through that the driver said it has', () => {
+    const g = hw();
+    expect(scanInto(g, 0, COLOUR).ok).toBe(true);
+    expect(verify(g).ok).toBe(true);
+    const white = tx(tcCommands(A, 370, true));
+    g.beginScan(0);
+    expect(g.judge(white, 50_000)).toMatchObject({ kind: 'allow' });
+    tell(g, c('DT8_QUERY_COLOUR_TYPE_FEATURES', A), NONE, 9000);
+    expect(reason(g.judge(white, 50_000))).toContain('does not report Tc');
+  });
   it('does not keep them past the end of a scan, or for other gear', () => {
     for (const end of [
       (g: Governor) => g.modelAddress(0),

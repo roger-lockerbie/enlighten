@@ -10,7 +10,7 @@
  */
 import { broadcast, short } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
-import type { Submit } from '../safety/profile.ts';
+import { typeLists, type Submit } from '../safety/profile.ts';
 import type { OutputOrder } from '../sim/profile.ts';
 import { tapeBAddresses, type TapeBType } from '../sim/settings.ts';
 import type { HeldAt } from '../safety/governor.ts';
@@ -91,13 +91,13 @@ async function typesAt(submit: Submit, n: number): Promise<number[] | 'shared' |
   if (first === 'collision') return 'shared';
   if (first === 'none') return undefined;
   if (first !== 255) return first === 254 ? [] : [first];
-  const out: number[] = [];
-  for (let i = 0; i < 8; i++) {
-    const next = await ask(submit, { id: 'QUERY_NEXT_DEVICE_TYPE', address });
-    if (next === 'collision') return 'shared';
-    if (next === 'none') return undefined;
-    if (next === 254) return out;
-    out.push(next);
+  for (const list of typeLists(address)) {
+    const heard = await answers(submit, list, 'internal', LABEL);
+    if (heard.includes('collision')) return 'shared';
+    const end = heard.indexOf(254);
+    const types = heard.slice(1, Math.max(end, 1)).filter((x) => typeof x === 'number');
+    // One lost on the way makes the list short of what came before its end.
+    if (heard[0] === 255 && end > 0 && types.length === end - 1) return types;
   }
   return undefined;
 }

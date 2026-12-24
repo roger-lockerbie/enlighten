@@ -121,8 +121,9 @@ function forgetReadBacks(i: AddressInfo): void {
 export interface AddressInfo {
   present?: boolean | undefined;
   /**
-   * The colour facts from before the scan under way. The ceiling goes by them until the scan has asked
-   * again: with none, a level sent during a scan would be cut to what the brightest colour allows.
+   * The colour facts from before the scan under way. The ceiling and the rules for colours go by them
+   * until the scan has asked again: with none, a level sent during a scan would be cut to what the
+   * brightest colour allows, and a colour would be refused.
    */
   colourBefore?: ColourFacts | undefined;
   verified: boolean;
@@ -776,7 +777,11 @@ export class Governor {
       if (!isPerson(source)) return no(`accepted only from a person at the console or the UI.`);
       return OK;
     };
-    const facts = (n: number): ColourFacts | undefined => this.info.get(n)?.colour;
+    // While a scan has not asked yet, what the driver said before.
+    const facts = (n: number): ColourFacts | undefined => {
+      const i = this.info.get(n);
+      return i?.colour ?? i?.colourBefore;
+    };
     switch (rule) {
       case 'allow':
       case 'dapc':
