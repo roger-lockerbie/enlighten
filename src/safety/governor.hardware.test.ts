@@ -1047,9 +1047,18 @@ describe('the flash limit on hardware (ADR 0028)', () => {
     for (const g of [known, not]) expect(reason(g.judge(next, 10_600))).toBe(FLASHES('room'));
   });
 
+  it('does not take scene 0 for switching off', () => {
+    const g = hw();
+    expect(scanInto(g, 0, { level: 0, scenes: [220] }).ok).toBe(true);
+    expect(verify(g).ok).toBe(true);
+    g.markInventoryFresh(false);
+    const recall: Command = { id: 'GO_TO_SCENE', address: A, value: 0 };
+    expect(reason(seventh(g, [recall, c('OFF', A)]))).toBe(FLASHES('A0'));
+  });
+
   it('counts "On" at a level that is not known, though the light is taken to be there already', () => {
     const g = hw();
-    expect(scanInto(g, 0, { max: 220, level: 220 }).ok).toBe(true);
+    expect(scanInto(g, 0, { level: 220 }).ok).toBe(true);
     g.markInventoryFresh(false);
     tell(g, c('GO_TO_LAST_ACTIVE_LEVEL', A), undefined, 9000, 1);
     // The level that makes it known again counts too, and the same level once more does not.

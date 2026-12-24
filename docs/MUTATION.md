@@ -2,7 +2,53 @@
 
 `pnpm mutate` runs Stryker with the Vitest runner on `src/safety` and on the codec in `src/dali` (TEST_PLAN M-safety). The target is a score of 85% or more, with every surviving mutant in `src/safety` listed here with the reason it survives.
 
-**What still holds.** ADR 0028 (2026-12-24) replaced the rate guard with one flash limit. `src/safety/rate/guard.ts`, `legs.ts` and `trace.ts` are deleted, and the governor's rules for colour, waits and fades on hardware went with them. The two results below are history: every line about those three files, and every governor line about those rules, describes code that is gone, and the line numbers no longer match. `src/safety/rate/flash.ts` and the governor as it is now have had no mutation run. One is owed before the stage that made the change closes.
+**What still holds.** ADR 0028 (2026-12-24) replaced the rate guard with one flash limit. `src/safety/rate/guard.ts`, `legs.ts` and `trace.ts` are deleted, and the governor's rules for colour, waits and fades on hardware went with them. The two results below are history: every line about those three files, and every governor line about those rules, describes code that is gone, and the line numbers no longer match. The run for the code as it is now is the next section.
+
+## Stage 12b: the flash limit
+
+Run on 2026-12-24 on `src/safety/rate/flash.ts` in full, and on the 517 mutants of the governor's lines that Stage 12b wrote or changed. Line numbers are those of commit `e7f9299`. The unit and property tests ran for each mutant, the properties at 3 streams, so a mutant that only a long random run would catch counts as a survivor here. The rest of the governor was not run again.
+
+| Files                                   | Score  | Killed | Timed out | Survived | No coverage |
+| --------------------------------------- | ------ | ------ | --------- | -------- | ----------- |
+| `src/safety/rate/flash.ts`              | 92.18% | 342    | 0         | 28       | 1           |
+| `src/safety/governor.ts`, the lines run | 78.19% | 404    | 1         | 112      | 1           |
+
+The flash limit is over the 85% target. The governor's lines are under it. Most of what survives there belongs to the ceiling, which is best effort (ADR 0028), or is a check the type checker asks for.
+
+### What the survivors showed
+
+Six survivors in the two files were gaps in the tests, not faults in the code. Each has a test now, and each test was seen to fail with the mutant in place:
+
+- `flash.ts` 142, 143 and 177: where a light's history starts again after a change that is not known, and when the room is made up of other gear.
+- `governor.ts` 1194, two of them: "On" at a level that is not known counts as a change even when the model has the light there already.
+- `governor.ts` 1231: a recall of scene 0 was not told apart from switching off by any test. Switching off is never refused, so that one mattered.
+
+### Survivors in `src/safety/rate/flash.ts`
+
+| Lines                   | Why it survives                                                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 50, 60, 61              | The same result. Without red there is no strong red, and an unused output carries no drive                                                                |
+| 93, 94, 170, 349 (`>=`) | An exact boundary: a change of just 10%, or a turn just 1 s old, which arithmetic on real levels does not give                                            |
+| 134                     | A copy takes its room flag from the original                                                                                                              |
+| 178                     | The line is always followed by `reach`, which writes the same fields                                                                                      |
+| 268, 272                | A label only: any text does, as long as it is the same one. RESET goes only with commands that change no light, and gear is deaf after it                 |
+| 288                     | On the simulator all gear is known, so the second sum of the room equals the first                                                                        |
+| 300                     | With no history yet there is nothing to start again                                                                                                       |
+| 310                     | The light just after a change in place of just before it, for a room made up of other gear. 300 streams a property did not tell them apart                |
+| 318                     | A light that stops being known within a transaction is already reached as not known by the command that does it. This is a second check of the same thing |
+| 349 (`x - d`), 355, 356 | How long a refusal says to wait. A wait of 0 or none gives the same answer                                                                                |
+
+### Survivors in the governor's lines
+
+| Lines                                                                                                          | Why it survives                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 226, 244, 369, 395, 396, 408, 421, 886, 1128, 1137, 1141, 1142, 1153, 1186, 1191, 1198, 1241, 1242, 1541, 1586 | A check or a default for a value that is always there when the line runs, or a label no code reads                                           |
+| 461, 1002, 1004, 1012, 1013, 1047, 1251, 1312, 1540, 1555, 1559                                                | An exact boundary, or a rounding margin of one in a thousand million                                                                         |
+| 260, 263, 266, 273, 875, 940, 992, 1009, 1019, 1026, 1031, 1033, 1046                                          | The ceiling: which scenes hold a colour, and how far a mix is lowered. Best effort, and not analysed one by one                              |
+| 389, 392, 416, 422, 448, 1134                                                                                  | Tape B's five outputs, for gear the tests do not build: another driver in the group, or an output without its place. Not analysed one by one |
+| 218, 929, 1258, 1184, 1230, 1233, 1235, 1268                                                                   | The same verdict by another way, or which of two reasons the refusal names                                                                   |
+| 1192, 1201, 1206, 1219                                                                                         | Gear that is not known is left out twice: by its unit and by its name. Either alone is enough                                                |
+| 1087, 1351, 1359, 1393, 1424, 1429, 1469, 1495                                                                 | What is remembered of gear: a value that a scan writes again, or a stricter reading than the rule asks for. Not analysed one by one          |
 
 ## Stage 8b: the rate guard (history)
 

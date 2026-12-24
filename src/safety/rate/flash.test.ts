@@ -116,6 +116,25 @@ describe('turns', () => {
     expect(t.turns()).toEqual({ lum: [0, 100, 200], red: [0, 100, 200] });
   });
 
+  it('goes on from where such a change is taken to end, in brightness and in red', () => {
+    const t = new Track(glow(1, 1));
+    t.begin(glow(1, 1), 100);
+    t.reach(DARK, DARK, true);
+    // From dark, coming back to where it was is a turn.
+    t.begin(DARK, 200);
+    t.reach(glow(1, 1), glow(1, 1), false);
+    expect(t.turns()).toEqual({ lum: [100, 200], red: [100, 200] });
+  });
+
+  it('starts again from the light of the gear that is left when other gear makes it up', () => {
+    const t = new Track(glow(1, 1), true);
+    t.begin(glow(1, 1), 100);
+    t.rebase(DARK);
+    // It was as bright before, but with gear that no longer counts.
+    t.reach(glow(1, 1), glow(1, 1), false);
+    expect(t.turns()).toEqual({ lum: [100], red: [100] });
+  });
+
   it('forgets turns that no limit can use, and nothing is under way before the first change', () => {
     const t = through([0, 1]);
     t.begin(glow(1), 5000);

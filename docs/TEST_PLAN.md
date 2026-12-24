@@ -363,7 +363,7 @@ What follows from the answers:
 - Dropped (ADR 0028): an ADR for each read-back that holds. ADR 0028 stands in place of them.
 - [ ] Each item in `docs/SECURITY_FINDINGS.md` that is open "for hardware day" is closed or kept, with what was seen.
 - Dropped (ADR 0028): property generators with gear that ignores a frame, loses a reply or misses a scan, as a condition for relaxing a rule. The gap itself is still open as S8b-R4-7.
-- Dropped (ADR 0028): a mutation run on the governor's colour rule. The rule is gone. `src/safety/rate/flash.ts` and the governor as it is now have had no run (`docs/MUTATION.md`).
+- Dropped (ADR 0028): a mutation run on the governor's colour rule. The rule is gone. `src/safety/rate/flash.ts` and the governor's changed lines had a run of their own in Stage 12b (`docs/MUTATION.md`).
 - [x] The ceiling no longer counts DT8 gear on hardware as every channel full once the app has set its colour (ADR 0028). Reading the colour back would let it do so straight after a scan.
 
 Done when the divergence log is clear or explained, the safety profile is verified on both drivers, and every item in part 8 that is not marked "Dropped" has an answer recorded.
