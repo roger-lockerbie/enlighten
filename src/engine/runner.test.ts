@@ -79,10 +79,39 @@ describe('the run loop', () => {
   it('gives what the governor changed, once for each row', async () => {
     const send = (r: PlanRow): Submitted => (r.arc === 1 ? DONE : { ...DONE, note: 'Lowered.' });
     const once = await runPlan(env({ send }).e, plan([row(0, 1), row(1000, 2)], 2000), 0);
-    expect(once.kind === 'done' && once.notes).toEqual(new Map([[1, 'Lowered.']]));
+    expect(once.notes).toEqual(new Map([[1, 'Lowered.']]));
     const again = plan([row(0, 2), row(500, 1)], 1000, 1000);
     const twice = await runPlan(env({ send }).e, again, 0, 3500);
-    expect(twice.kind === 'done' && twice.notes).toEqual(new Map([[0, 'Lowered.']]));
+    expect(twice.notes).toEqual(new Map([[0, 'Lowered.']]));
+    // The first words for a row are the ones that are kept.
+    let n = 0;
+    const count = (): Submitted => ({ ...DONE, note: `Lowered ${String((n += 1))}.` });
+    const first = await runPlan(env({ send: count }).e, again, 0, 1500);
+    expect(first.notes).toEqual(
+      new Map([
+        [0, 'Lowered 1.'],
+        [1, 'Lowered 2.'],
+      ]),
+    );
+  });
+
+  it('gives what the governor changed before a stop or a refusal too', async () => {
+    const send = (r: PlanRow): Submitted =>
+      r.arc === 2 ? { kind: 'refused', reason: 'No.' } : { ...DONE, note: 'Lowered.' };
+    const notes = new Map([[0, 'Lowered.']]);
+    const two = plan([row(0, 1), row(1000, 2)], 2000);
+    expect(await runPlan(env({ send }).e, two, 0)).toEqual({
+      kind: 'refused',
+      row: 1,
+      cycle: 0,
+      reason: 'No.',
+      notes,
+    });
+    expect(await runPlan(env({ send, stopAt: 500 }).e, two, 0)).toEqual({
+      kind: 'stopped',
+      lateMs: 0,
+      notes,
+    });
   });
 
   it('sends a late row as soon as it wakes, and keeps later rows at their own times', async () => {

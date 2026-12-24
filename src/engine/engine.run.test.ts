@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { simEngine } from '../../tests/harness/engine.ts';
 import { broadcast, short } from '../dali/address.ts';
 import type { Sequence, Step } from '../design/sequence.ts';
+import type { TapeBType } from '../sim/settings.ts';
 import type { RunDef } from './engine.ts';
 
 const step = (s: Partial<Step>): Step => ({
@@ -22,8 +23,8 @@ const run = (name: string, ...steps: Step[]): RunDef => ({
 });
 const min = 60_000;
 
-async function ready() {
-  const b = simEngine();
+async function ready(tapeB: TapeBType = 'C5') {
+  const b = simEngine({ tapeB });
   await b.settle();
   await b.clock.advance(3000);
   return b;
@@ -130,9 +131,70 @@ describe('running a sequence', () => {
     const r = await b.drive(b.engine.planCheck(def, 'ui'));
     expect(r.ok).toBe(true);
     const text = 'text' in r ? r.text : '';
-    expect(text).toMatch(/nothing is refused\. At 0 s, A1: /);
-    expect(text.match(/ A1: /g)).toHaveLength(3);
-    expect(text).toMatch(/ \d more like these\.$/);
+    const kinds = text.match(/At \d+ s, A1: Level lowered to \d+ /g) ?? [];
+    expect(text).toContain(`nothing is refused. ${kinds[0] ?? ''}`);
+    expect(kinds.map((k) => k.slice(0, 9))).toEqual(['At 0 s, A', 'At 2 s, A', 'At 4 s, A']);
+    expect(text).toMatch(/\. 3 more kinds of change\.$/);
+  });
+
+  it('says in how many more changes the governor did the same', async () => {
+    const b = await ready();
+    const white = { kind: 'tc', mirek: 250 } as const;
+    const pink = { kind: 'rgbwaf', channels: [203, 8, 254, 255, 255, 255] } as const;
+    const def = run(
+      'Pink to dark, three times',
+      ...[1, 2, 3].flatMap(() => [
+        step({ target: short(1), arc: 200, colour: white, durationMs: 1000 }),
+        step({ target: short(1), arc: 0, colour: pink, durationMs: 3000 }),
+      ]),
+    );
+    const said =
+      ' At 1 s, A1, and 2 more like it: Its new colour would be above the ceiling on the way, so it goes off at once.';
+    const r = await b.drive(b.engine.planCheck(def, 'ui'));
+    expect('text' in r && r.text.endsWith(`nothing is refused.${said}`)).toBe(true);
+    await b.drive(b.engine.runDesign(def, 'ui'));
+    await b.clock.advance(9500);
+    // Stopped before its end, it says what was changed up to then.
+    b.engine.stopRun();
+    await b.settle();
+    expect(b.engine.snapshot().lastRun).toMatchObject({
+      outcome: 'stopped',
+      text: `Stopped: Stopped by a person.${said}`,
+    });
+  });
+
+  it('checks tape B in 5C with the frames the run sends, for two steps at once too', async () => {
+    const b = await ready('5C');
+    const start = {
+      kind: 'apply',
+      address: 1,
+      arc: 192,
+      channels: [254, 254, 0, 0, 0, 0],
+    } as const;
+    await b.drive(b.engine.request(start, 'ui'));
+    await b.clock.advance(3000);
+    const colour = { kind: 'rgbwaf', channels: [0, 254, 0, 0, 0, 0] } as const;
+    const def = run(
+      'Two at once',
+      step({
+        target: short(1),
+        arc: 254,
+        colour: { kind: 'tc', mirek: 204 },
+        durationMs: 2300,
+      }),
+      step({ target: short(1), arc: 254, colour, durationMs: 700, together: true }),
+    );
+    const checked = await b.drive(b.engine.planCheck(def, 'ui'));
+    await b.drive(b.engine.runDesign(def, 'ui'));
+    await b.settle();
+    const { lastRun } = b.engine.snapshot();
+    expect(lastRun?.outcome).toBe('finished');
+    // Neither says that a level was lowered, as none was.
+    expect(checked).toEqual({
+      ok: true,
+      text: 'Checked against the governor on a copy of the bench: nothing is refused.',
+    });
+    expect(lastRun?.text).not.toContain('Level lowered');
   });
 
   it('refuses a plan the flash limit would refuse, with its reason, and sends none of it', async () => {

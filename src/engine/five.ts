@@ -36,6 +36,39 @@ export interface Now {
   readonly last: LightState | undefined;
 }
 
+/** The light last asked for with the levels it gave, and the last light that was not off. */
+export interface Asked5C {
+  readonly asked?: { readonly light: LightState; readonly levels: readonly number[] } | undefined;
+  readonly last?: LightState | undefined;
+}
+
+/**
+ * What the light shows, from the levels its outputs are at or go to. Many lights give the same five
+ * levels, so the one asked for is kept, and holds while the levels are still the ones it gave.
+ */
+export function nowOf(
+  f: Fitting,
+  heading: (address: number) => number | undefined,
+  { asked, last }: Asked5C,
+  ceiling: number,
+): Now {
+  const at = f.outputs.map(heading);
+  const known = at.filter((v): v is number => v !== undefined);
+  const levels = known.length === at.length ? known : undefined;
+  if (
+    asked !== undefined &&
+    (levels === undefined || levels.every((v, i) => v === asked.levels[i]))
+  )
+    return { light: asked.light, levels, last };
+  const seen =
+    levels === undefined
+      ? { arc: 0, colour: { kind: 'none' as const } }
+      : lightNow(f.order, asked, levels, ceiling);
+  // A light that went dark keeps the colour it had.
+  const light = seen.arc > 0 ? seen : { arc: 0, colour: asked?.light.colour ?? seen.colour };
+  return { light, levels, last: light.arc > 0 ? light : last };
+}
+
 export interface Ask {
   readonly arc?: number | undefined;
   readonly colour?: LookColour | undefined;

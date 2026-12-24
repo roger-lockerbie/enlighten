@@ -35,21 +35,19 @@ export interface RunEnv {
   progress?(row: number, cycle: number, lateMs: number): void;
 }
 
-export type RunResult =
-  | {
-      readonly kind: 'done';
-      readonly lateMs: number;
-      readonly endedAt: number;
-      /** What the governor changed in the rows, by row. Left out when it changed nothing. */
-      readonly notes?: ReadonlyMap<number, string>;
-    }
+export type RunResult = {
+  /** What the governor changed in the rows, by row. Left out when it changed nothing. */
+  readonly notes?: ReadonlyMap<number, string>;
+} & (
+  | { readonly kind: 'done'; readonly lateMs: number; readonly endedAt: number }
   | { readonly kind: 'stopped'; readonly lateMs: number }
   | {
       readonly kind: 'refused';
       readonly row: number;
       readonly cycle: number;
       readonly reason: string;
-    };
+    }
+);
 
 /**
  * Run a plan from `start`. A plan with a period starts again each period until `until` (for a dry
@@ -63,12 +61,9 @@ export async function runPlan(
 ): Promise<RunResult> {
   let late = 0;
   const notes = new Map<number, string>();
-  const done = (): RunResult => ({
-    kind: 'done',
-    lateMs: late,
-    endedAt: env.now(),
-    ...(notes.size === 0 ? {} : { notes }),
-  });
+  const told = () => (notes.size === 0 ? {} : { notes });
+  const done = (): RunResult => ({ kind: 'done', lateMs: late, endedAt: env.now(), ...told() });
+  const stopped = (): RunResult => ({ kind: 'stopped', lateMs: late, ...told() });
   for (let cycle = 0; ; cycle++) {
     // A repeating plan that is a whole pass or more behind skips the passes it missed.
     if (plan.periodMs !== undefined && plan.periodMs > 0)
@@ -78,7 +73,7 @@ export async function runPlan(
       const due = base + row.atMs;
       if (due >= until) return done();
       await env.until(due);
-      if (env.stopped()) return { kind: 'stopped', lateMs: late };
+      if (env.stopped()) return stopped();
       let began = env.now();
       const giveUpAt = Math.max(due, began) + env.patienceMs;
       for (;;) {
@@ -88,13 +83,13 @@ export async function runPlan(
           if (r.note !== undefined && !notes.has(i)) notes.set(i, r.note);
           break;
         }
-        if (env.stopped() || r.kind === 'dropped') return { kind: 'stopped', lateMs: late };
+        if (env.stopped() || r.kind === 'dropped') return stopped();
         const retryAt = r.kind === 'refused' ? r.retryAt : undefined;
         // A retry time that has passed still costs a moment, so the waits always add up.
         const wake = retryAt === undefined ? Infinity : Math.max(retryAt, env.now() + 10);
-        if (wake > giveUpAt) return { kind: 'refused', row: i, cycle, reason: r.reason };
+        if (wake > giveUpAt) return { kind: 'refused', row: i, cycle, reason: r.reason, ...told() };
         await env.until(wake);
-        if (env.stopped()) return { kind: 'stopped', lateMs: late };
+        if (env.stopped()) return stopped();
       }
       // How long after its time the row started on its way.
       const lateMs = Math.max(0, began - due);
@@ -103,7 +98,7 @@ export async function runPlan(
     }
     const end = plan.periodMs === undefined ? base + plan.endMs : base + plan.periodMs;
     await env.until(Math.min(end, until));
-    if (env.stopped()) return { kind: 'stopped', lateMs: late };
+    if (env.stopped()) return stopped();
     if (plan.periodMs === undefined || end >= until) return done();
   }
 }

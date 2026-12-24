@@ -100,6 +100,7 @@ import { ConsoleExec, type Compiled, type ConsoleHost, type ConsoleLine } from '
 import {
   buildFive,
   lightNow,
+  nowOf,
   mergeDevices,
   mergeLight,
   presentArc,
@@ -204,16 +205,26 @@ export type Intent =
 /** How many of the governor's changes to a plan are told in full. */
 const TOLD = 3;
 
-/** What the governor changed in a plan's rows, in words: where each kind of change came first. */
+/**
+ * What the governor changed in a plan's rows, in words: where each kind of change came first, and in how
+ * many more changes of the plan it came again.
+ */
 function changesText(plan: Plan, notes: ReadonlyMap<number, string> | undefined): string {
-  const first = new Map<string, number>();
-  for (const [i, note] of notes ?? []) if (!first.has(note)) first.set(note, i);
-  const told = [...first].slice(0, TOLD).flatMap(([note, i]) => {
-    const row = plan.rows[i];
-    return row === undefined ? [] : [` At ${timeText(row.atMs)}, A${String(row.address)}: ${note}`];
+  const kinds = new Map<string, { readonly first: number; again: number }>();
+  for (const [i, note] of notes ?? []) {
+    const kind = kinds.get(note);
+    if (kind === undefined) kinds.set(note, { first: i, again: 0 });
+    else kind.again += 1;
+  }
+  const told = [...kinds].slice(0, TOLD).flatMap(([note, { first, again }]) => {
+    const row = plan.rows[first];
+    const too = again === 0 ? '' : `, and ${String(again)} more like it`;
+    return row === undefined
+      ? []
+      : [` At ${timeText(row.atMs)}, A${String(row.address)}${too}: ${note}`];
   });
-  const more = first.size - told.length;
-  return `${told.join('')}${more > 0 ? ` ${String(more)} more like these.` : ''}`;
+  const more = kinds.size - told.length;
+  return `${told.join('')}${more > 0 ? ` ${String(more)} more ${more === 1 ? 'kind' : 'kinds'} of change.` : ''}`;
 }
 
 /** A white and colour mix sent to a driver that lights one or the other (ADR 0029). */
@@ -1488,27 +1499,9 @@ export class Engine {
     return address === TAPE_B ? this.fitting(conn) : undefined;
   }
 
-  /**
-   * What tape B shows in 5C. Many lights give the same five levels, so the one asked for is kept, and
-   * holds while the levels are still the ones it gave.
-   */
+  /** What tape B shows in 5C. */
   private fiveNow(conn: Conn, f: Fitting): Now {
-    const heading = f.outputs.map((n) => conn.governor.heading(n));
-    const known = heading.filter((v): v is number => v !== undefined);
-    const levels = known.length === heading.length ? known : undefined;
-    const { asked } = conn;
-    if (
-      asked !== undefined &&
-      (levels === undefined || levels.every((v, i) => v === asked.levels[i]))
-    )
-      return { light: asked.light, levels, last: conn.last };
-    const seen =
-      levels === undefined
-        ? { arc: 0, colour: { kind: 'none' as const } }
-        : lightNow(f.order, asked, levels, this.ceiling);
-    // A light that went dark keeps the colour it had.
-    const light = seen.arc > 0 ? seen : { arc: 0, colour: asked?.light.colour ?? seen.colour };
-    return { light, levels, last: light.arc > 0 ? light : conn.last };
+    return nowOf(f, (n) => conn.governor.heading(n), conn, this.ceiling);
   }
 
   private keepAsked(conn: Conn, light: LightState, levels: readonly number[]): void {
@@ -3220,7 +3213,7 @@ export class Engine {
         source,
         auto: this.autoOf(conn),
         ...(this.tapeB === '5C'
-          ? { five: { addresses: TAPE_B_ADDRESSES, order: this.order } }
+          ? { five: { addresses: TAPE_B_ADDRESSES, order: this.order, asked: conn.asked } }
           : {}),
         forMs: Math.max(DRY_EFFECT_MS, 2 * (plan.periodMs ?? 0)),
         breathe: () => {
@@ -3402,8 +3395,18 @@ export class Engine {
               text: `Finished after ${timeText(took)}, ${timeText(Math.max(0, took - plan.endMs))} after its planned end. Every change was sent. The latest went out ${timeText(late)} after its time.${changesText(plan, r.notes)}${conn.tapeB.held ? ' Tape B was left alone.' : ''}${wall}`,
             }
           : r.kind === 'refused'
-            ? { kind, name, outcome: 'refused', text: `Stopped at a refusal: ${r.reason}` }
-            : { kind, name, outcome: 'stopped', text: `Stopped: ${job.why ?? 'stopped'}${wall}` };
+            ? {
+                kind,
+                name,
+                outcome: 'refused',
+                text: `Stopped at a refusal: ${r.reason}${changesText(plan, r.notes)}`,
+              }
+            : {
+                kind,
+                name,
+                outcome: 'stopped',
+                text: `Stopped: ${job.why ?? 'stopped'}${changesText(plan, r.notes)}${wall}`,
+              };
       if (r.kind === 'refused') this.notice(`${name}: ${r.reason}`);
     }).then(ended, (e: unknown) => {
       ended();

@@ -12,9 +12,16 @@ import { Scheduler } from '../bus/scheduler.ts';
 import type { BusTiming } from '../bus/timing.ts';
 import { rowCommands, type Plan } from '../design/plan.ts';
 import { Governor } from '../safety/governor.ts';
-import { applySafetyProfile, patient, scan, type Submit } from '../safety/profile.ts';
+import {
+  applySafetyProfile,
+  patient,
+  scan,
+  type Submit,
+  type Submitted,
+} from '../safety/profile.ts';
 import type { Source } from '../safety/types.ts';
 import type { Simulator } from '../sim/simulator.ts';
+import { nowOf, rowFive, type Asked5C } from './five.ts';
 import { Router } from './router.ts';
 import { runPlan, type RunResult } from './runner.ts';
 import type { OutputOrder } from '../sim/profile.ts';
@@ -33,7 +40,12 @@ export interface DryRunOptions {
   /** Whether each address brings a loaded colour in with a level. */
   readonly auto: (address: number) => boolean;
   /** Tape B's five addresses and what each lights, when it is in 5C (ADR 0029). */
-  readonly five?: { readonly addresses: readonly number[]; readonly order: OutputOrder };
+  readonly five?: {
+    readonly addresses: readonly number[];
+    readonly order: OutputOrder;
+    /** The light it was last asked for, when the plan starts. */
+    readonly asked?: Asked5C['asked'];
+  };
   /** For a repeating plan: how long to run it. */
   readonly forMs?: number;
   /**
@@ -83,15 +95,26 @@ export async function dryRun(o: DryRunOptions, plan: Plan): Promise<DryRunResult
     const found = await scan(governor, calm, addresses);
     for (const n of found) await applySafetyProfile(n, governor, calm);
     const start = clock.now();
+    let asked = o.five?.asked;
     return runPlan(
       {
         now: () => clock.now(),
         until,
         stopped: () => gaveUp,
         patienceMs: 0,
-        submitRow: (row) => {
-          const cmds = rowCommands(row, o.auto(row.address));
-          return raw((row.five === undefined ? txOf : eitherWay)(cmds, o.source, 'dry run'));
+        submitRow: async (row) => {
+          if (row.five === undefined)
+            return raw(txOf(rowCommands(row, o.auto(row.address)), o.source, 'dry run'));
+          // From what the five are at by then, as the run does. Steps that go on at once would differ.
+          const f = row.five.fitting;
+          const now = nowOf(f, (n) => governor.heading(n), { asked }, o.ceilingArc);
+          const b = rowFive(f, now, row, o.ceilingArc);
+          const r: Submitted =
+            b.commands.length === 0
+              ? { kind: 'done', results: [] }
+              : await raw(eitherWay(b.commands, o.source, 'dry run'));
+          if (r.kind === 'done') asked = { light: b.light, levels: b.levels };
+          return r;
         },
       },
       plan,
