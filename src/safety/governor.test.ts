@@ -95,6 +95,18 @@ describe('levels', () => {
       note: 'It is below its lowest level, so it goes off at once.',
       tx: { frames: [{ frame: { a: 1, b: 0 } }] },
     });
+    // It is enough that one of several lights would go up, and the rest is left as it is.
+    const all = { kind: 'broadcast' } as const;
+    await send(c('DAPC', B, 100));
+    const [dark, ...rest] = [c('DAPC', all, 0), c('DAPC', A, 0), c('DAPC', B, 120)];
+    expect(b.governor.judge(tx([dark]), b.clock.now())).toMatchObject({
+      kind: 'clamp',
+      tx: { frames: [{ frame: { a: 0xff, b: 0 } }] },
+    });
+    expect(b.governor.judge(tx(rest), b.clock.now())).toMatchObject({
+      kind: 'clamp',
+      tx: { frames: [{ frame: { a: 1, b: 0 } }, { frame: { a: 2, b: 120 } }] },
+    });
     await send(c('DAPC', A, 0));
     expect(gear?.levelAt(b.clock.now())).toBe(0);
   });
@@ -147,6 +159,35 @@ describe('levels', () => {
       expect(kinds).not.toContain('refuse');
       expect(b.sim.unit('B')?.gear.levelAt(b.clock.now())).toBe(0);
     });
+
+    it('counts when it is one light of several that has the colour', async () => {
+      await send(...rgbwafCommands(B, [0, 1, 254, 255, 255, 255]), c('DAPC', B, 215));
+      await fade(0x2f);
+      await send(dtr0(0), c('DTR1', undefined, 1), c('DTR2', undefined, 254));
+      const kinds: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        const side = i % 2 === 0 ? 'DT8_SET_TEMPORARY_TC' : 'DT8_SET_TEMPORARY_RGB';
+        const cmds = [c(side, B), c('DAPC', { kind: 'broadcast' }, 0)];
+        kinds.push(asked(...cmds).kind);
+        await send(...cmds);
+      }
+      expect(kinds).toContain('clamp');
+      expect(kinds).not.toContain('refuse');
+    });
+  });
+  it('DAPC 0 stays a fade to off at the flash limit, when no colour waits', async () => {
+    b = makeBench();
+    await b.ready();
+    const send = (...cmds: Command[]) => b.run(tx(cmds));
+    const asked = (...cmds: Command[]) => b.governor.judge(tx(cmds), b.clock.now()).kind;
+    await send(c('DAPC', B, 215));
+    await b.clock.advance(1000);
+    // On and off three times, and on at the end.
+    for (let i = 0; i < 3; i++) await send(c('OFF', B), c('RECALL_MAX_LEVEL', B));
+    await send(dtr0(0x11), c('SET_EXTENDED_FADE_TIME', B));
+    expect(asked(c('DAPC', B, 20))).toBe('refuse');
+    expect(asked(c('DAPC', B, 0))).toBe('allow');
+    expect(asked(dtr0(0), c('DAPC', B, 0))).toBe('allow');
   });
   it('DAPC on RGBWAF gear is clamped further so the mix stays under the ceiling (R6.6)', async () => {
     await b.run(tx(rgbwafCommands(B, [254, 254, 254, 254, 254, 255])));

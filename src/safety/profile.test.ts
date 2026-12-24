@@ -540,6 +540,37 @@ describe('the safety profile after a scan that stopped part way', () => {
   });
 });
 
+describe('the "no change" that the safety profile leaves waiting', () => {
+  const both = {
+    ...DT6,
+    QUERY_DEVICE_TYPE: reply(255),
+    QUERY_NEXT_DEVICE_TYPE: [reply(6), reply(8), reply(254)],
+    DT8_QUERY_COLOUR_TYPE_FEATURES: reply(0x62),
+  };
+  const labels = async (side: number, status: number): Promise<(string | undefined)[]> => {
+    const g = gov();
+    const bus = fakeBus(g, {
+      ...both,
+      DT8_QUERY_COLOUR_STATUS: reply(side),
+      QUERY_STATUS: reply(status),
+    });
+    expect(await applySafetyProfile(0, g, bus.submit)).toMatchObject({ verified: true });
+    return bus.log.map((l) => l.label);
+  };
+  it('is of the side that is lit', async () => {
+    expect(await labels(0x80, 0)).toContain('leave the colours as they are');
+    expect(await labels(0x20, 0)).not.toContain('leave the colours as they are');
+  });
+  it('is cleared, but not while a fade runs, as that would stop it', async () => {
+    for (const side of [0x20, 0x80]) {
+      expect((await labels(side, 0)).at(-1)).toBe('clear the waiting colour');
+      expect(await labels(side, 0x10)).not.toContain('clear the waiting colour');
+    }
+    // Which side is lit was not told.
+    expect(await labels(0, 0)).not.toContain('clear the waiting colour');
+  });
+});
+
 describe('RESET and restore', () => {
   const noWait = () => Promise.resolve();
   it('sends RESET, then OFF at the head of the queue, with labels', async () => {
