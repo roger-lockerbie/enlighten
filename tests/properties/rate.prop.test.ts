@@ -711,6 +711,128 @@ describe('P-rate: a light steps up while an earlier fade takes it down', () => {
 });
 
 /**
+ * A new highest or lowest level moves a light that is outside it at once, and a fade that is under way goes
+ * on from there. With a colour in the same transaction the light goes down to the limit and up again.
+ */
+describe('P-rate: a limit set as a light fades', () => {
+  for (const [name, target] of [
+    ['on the simulator', 'simulator'],
+    ['on hardware', 'hardware'],
+  ] as [string, Target][])
+    it(
+      `counts the way to the limit and back, ${name}`,
+      async () => {
+        let refused = 0;
+        // Each limit is a little lower, and each green a little brighter, until it starts again.
+        const change = fc.record({
+          id: fc.constantFrom('SET_MAX_LEVEL', 'SET_MAX_LEVEL', 'SET_MAX_LEVEL', 'SET_MIN_LEVEL'),
+          by: fc.integer({ min: 3, max: 14 }),
+          brighter: fc.integer({ min: 13, max: 20 }),
+          limitFirst: fc.constantFrom(true, true, true, false),
+          dt: fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 60 })),
+        });
+        await fc.assert(
+          fc.asyncProperty(
+            fc.integer({ min: 7, max: 11 }),
+            fc.constantFrom(0, 150),
+            fc.array(change, { minLength: 12, maxLength: 24 }),
+            async (fade, other, changes) => {
+              const b = makeBench({ sim: Simulator.bench(), target, start: 1000 });
+              await b.ready();
+              const send = (cmds: Command[]) => b.run({ frames: framesForAll(cmds), source: 'ui' });
+              const mixed = (g: number) =>
+                rgbwafCommands(B, [0, Math.round(g), 0, 255, 255, 255], true, 3);
+              let green = 20;
+              let max = 210;
+              await send([c('DAPC', A, other)]);
+              await send([...mixed(green), c('DAPC', B, 215)]);
+              await send(fadeCommands(B, { kind: 'standard', value: fade }));
+              await b.clock.advance(2000);
+              await send([c('DAPC', B, 0)]);
+              // The fade that is under way goes on. The colours come at once.
+              await send(fadeCommands(B, { kind: 'standard', value: 0 }));
+              const n = counted(b);
+              const { rec } = await play(
+                b,
+                changes.map(({ id, by, brighter, limitFirst, dt }): Step => {
+                  const highest = id === 'SET_MAX_LEVEL';
+                  if (highest) max = Math.max(60, max - by);
+                  green = green >= 254 ? 20 : Math.min(254, (green * brighter) / 10);
+                  const limit = [
+                    c('DTR0', undefined, highest ? max : Math.min(max, 100 + by)),
+                    c(id, B),
+                  ];
+                  const cmds = limitFirst
+                    ? [...limit, ...mixed(green)]
+                    : [...mixed(green), ...limit];
+                  return { kind: 'tx', dt, source: 'script', cmds };
+                }),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) expect(refused).toBeGreaterThan(RUNS);
+      },
+      timeout(RUNS),
+    );
+});
+
+/** What came before a transaction still counts at its end, however long it takes to go out. */
+describe('P-rate: transactions that go on for more than a second', () => {
+  for (const tapeB of ['C5', '5C'] as const)
+    it(
+      `do not hide the flashes just before them, in ${tapeB}`,
+      async () => {
+        let refused = 0;
+        const blink = fc.constantFrom<Command[]>(
+          [c('DAPC', B, 215)],
+          [c('OFF', B)],
+          [c('DAPC', broadcast, 200)],
+          [c('OFF', broadcast)],
+          [c('OFF', B), c('DAPC', B, 215)],
+        );
+        const slow = fc
+          .tuple(blink, fc.integer({ min: 0, max: 60 }), blink, fc.integer({ min: 0, max: 60 }))
+          .map(([x, m, y, n]) => {
+            const wait = (k: number) => Array.from({ length: k }, () => c('DTR0', undefined, 0));
+            return [...x, ...wait(m), ...y, ...wait(n), c('DAPC', B, 215), c('OFF', B)];
+          });
+        await fc.assert(
+          fc.asyncProperty(
+            fc.constantFrom<Target>('simulator', 'hardware'),
+            fc.array(fc.oneof({ weight: 4, arbitrary: blink }, { weight: 1, arbitrary: slow }), {
+              minLength: 12,
+              maxLength: 30,
+            }),
+            async (target, stream) => {
+              const sim = Simulator.bench({ tapeB });
+              const start = tapeB === '5C' ? setUpFive(sim) : setUp(sim);
+              const b = makeBench({ sim, target, start });
+              if (tapeB === '5C') b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+              await b.ready();
+              const n = counted(b);
+              const { rec } = await play(
+                b,
+                stream.map((cmds): Step => ({ kind: 'tx', dt: 0, source: 'script', cmds })),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) expect(refused).toBeGreaterThan(RUNS);
+      },
+      timeout(RUNS),
+    );
+});
+
+/**
  * One transaction that sets a colour and starts a fade down with it, again and again, on tape B in C5.
  * The colour shows at once and the light falls from there. A level of 0 brings in a colour that waits,
  * and is never refused, so it goes as OFF where it would flash.
