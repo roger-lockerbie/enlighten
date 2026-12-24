@@ -148,6 +148,7 @@ The one object the page talks to. It owns the scheduler, governor state, router 
 
 - `request(intent, source)`: an intent is what a person asked for (set level, set colour, recall a look, raw frame, a console command already parsed). The engine compiles it to transactions. Compiling is where friendly controls are fitted to the ceiling, where ENABLE DEVICE TYPE and DTR loads are added, and where two addresses that take the same colour share their DTR frames.
 - Runners for scripts, sequences, effects and switch plates. A runner is a source like any other: it calls `request` and waits.
+- The order in which changes were asked for (`asked.ts`), so that one which waits gives way to a newer change to its light, and none lights a tape again after OFF (ADR 0028).
 - A live-control coalescer: for a moving slider it keeps the newest value per address and control, and submits it when the previous one has been sent or when a refusal's `retryAt` arrives.
 - `subscribe()`: state snapshots and events for the page (device state, verdicts, bus monitor lines, divergence, runner progress).
 

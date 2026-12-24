@@ -61,7 +61,7 @@ level 0 0
 
 ## Fades and the flash limit
 
-You do not need a fade to get a change through. The app holds nothing back but flashing: more than three full flashes in any one second, on one light or in the room. A flash is a change up and a change down again, each by a tenth of the light or more. A jump from dark to the ceiling is half a flash, so it goes at once, and so does the next one.
+You do not need a fade to get a change through. The app holds nothing back but flashing: more than three full flashes in any one second, on one light or in the room. A flash is a change up and a change down again, each by a tenth of the light or more. A jump from dark to the ceiling is half a flash, so it goes at once, and so does the next one. One kind of change is a whole flash by itself: a colour on tape B in 5C that is brighter, or darker, on its way than at either end ([chapter 15](15-tape-b.md#what-it-costs-in-5c)).
 
 Fades run on every driver, on hardware as on the simulator, and any number of them at the same time. A fade that a new level cuts short counts for the part that ran.
 

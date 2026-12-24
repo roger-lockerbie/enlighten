@@ -31,7 +31,9 @@ Tape B is address 1 everywhere in the app, in both light types. Saved looks, seq
 - White and colour together use the RGBWAF colour that designs could hold already: W is the warm white and A is the cool white.
 - Many lights give the same five levels, so the engine remembers the light last asked for and shows it while the levels still match. When something else changes the levels, such as a scene or a raw frame, the light is worked out from them, and that is the one ON brings back. Outputs that have all moved by as many levels hold the same mix, so the colour is kept exactly through a dim.
 - A step up or down moves the light, not each output. While the outputs move together it is one frame to the group. Near the bottom and at the ceiling the five levels are sent, so the colour comes back on the way up.
-- Only the outputs that change are sent, and the ones that rise go first, so the light does not dip on the way.
+- Only the outputs that change are sent, and the ones that rise go first, so the light does not dip on the way. It is brighter on the way instead, and the flash limit counts that (ADR 0028).
+- A colour slider that is moving sends its steps in a DAPC sequence where the bus is fast enough, as the level slider does. The outputs then fade together over 200 ms, one up as the other goes down, and there is no bright moment. A single choice goes as it is, and so does any colour while a fade is set, because a sequence takes 200 ms whatever the fade. Through the hasseb a sequence does not fit in its 200 ms.
+- When the flash limit would hold a colour with the outputs that rise first, it is sent with the outputs that fall first. The light then goes on down as the change before ended, which makes fewer turns. Sliders, Apply, sequences and the plan check do this. The other order is tried at once, in the same place in the queue, and the governor judges the order that goes out. Commands a person writes go in their own order.
 
 DALI commands typed by name or as raw frames still go to the address they name. That is how each output can be reached alone.
 
@@ -76,6 +78,7 @@ A DALI fade moves each output along the dimming curve, so a fade from red to blu
 
 - **Five separate lights in the app.** Every design would need a second version, which is what the stage set out to avoid.
 - **Working out the light type from the scan alone, with no setting.** The simulator needs to be told, and a driver that was changed by accident would be taken as meant.
+- **The outputs that fall first, always.** The light would dip at every change in place of getting brighter. It gains nothing where the limit does not hold the change.
 - **Storing every step of an effect as a scene.** One frame a step in place of up to five. It would write to the driver's memory many times a minute, and there are 16 slots.
 
 ## Consequences

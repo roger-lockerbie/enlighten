@@ -149,15 +149,17 @@ This is less protection than before. Accepted by the owner:
 - Fast colour swaps at equal brightness are not stopped, apart from strong red.
 - The limit trusts the model of the drivers, where the old guard assumed the worst. A driver that behaves in another way can flash more than the app counts.
 - A driver that had no power during the scan can react to a group command without being counted.
-- Switching off is never refused, so it can add to a flash already under way. In the room it can make a fourth flash in a second. It cannot go on, because a light has to come on again first.
+- Switching off is never refused, so it can add to a flash already under way. In the room it can make a fourth flash in a second. It cannot go on, because a light has to come on again first. A level of 0 that would light a tape on its way to off is sent as OFF (S12b-M12, S12b-N1).
 - Through the hasseb, a turn is timed by the report. Seven turns noted over a second can have been up to about 0.15 s closer together on the tape.
+
+The light between two outputs of tape B in 5C was a gap here. From one white to the other the tape is twice as bright for a moment. The owner decided on 2026-12-24 that it counts, and it does (S12b-1). Sent as a crossfade the same change goes dark half way instead, and that counts too (S12b-J1). Through the hasseb some of those dark moments are missed (S12b-P5).
 
 Not accepted, and waiting for the owner (`docs/SECURITY_FINDINGS.md`):
 
-- In 5C, one change from one white to the other makes a flash that is not counted (S12b-1). Swapped as fast as the hasseb goes, that is up to 4 a second.
 - Through the hasseb, while one light fades and another steps the other way at the speed of the bus, up to five and a half flashes a second in the simulator (S12b-P5).
 - In 5C, switching the outputs off one by one while others fade can make a fifth flash (S12b-P6).
 - After a frame that was lost on its way, a driver is not where the app takes it to be, and can flash uncounted. It is shown as not verified, and "Scan again" ends it (S12b-P4, S12b-E1).
+- As one tape fades up and the other down, the room is darker half way, and that is not counted. It can make four flashes a second through the hasseb and six on the simulated bus (S12b-K1). In C5 a colour that jumps to the other side as its level fades is one change, and with tape A brighter it can make four flashes a second through the hasseb and five on the simulated bus (S12b-N2). Both are to be settled before frames are sent faster.
 
 Sensitivity below three flashes a second is uncommon, and not absent (`docs/research/effects.md`). The manual says to keep fast sequences off the real tapes when a person sensitive to flashing light is in the room.
 

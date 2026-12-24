@@ -199,7 +199,7 @@ The same as part 2, with nothing changed but the light type.
    tc 1 5500K
    ```
 
-   Can you see the bright moment? Is it worse than the change in C5? Do not swap them fast: that would flash, and the flash limit does not count it yet (S12b-1).
+   Can you see the bright moment? Is it worse than the change in C5? Each change is a full flash and the flash limit counts it, so a fast swap would be held to about three a second.
 
 **Report:** the marks, which pastels please more and in which light type, and how the slider and the colour field felt next to C5.
 

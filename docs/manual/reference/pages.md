@@ -44,7 +44,7 @@ Alt 1. One panel for each driver, with the controls that driver reports it can t
 
 Under a control, a line says what was sent, and why if it was clamped or refused. The bench preview at the foot draws both tapes on one scale. It is an estimate from placeholder tape data.
 
-In Live mode a moving level control sends the newest value as soon as the bus and the flash limit allow, as a DAPC sequence so the driver dims smoothly. It does this on every driver and every target.
+In Live mode a moving level control sends the newest value as soon as the bus and the flash limit allow, as a DAPC sequence so the driver dims smoothly. It does this on every driver and every target. A colour control on tape B in 5C does the same while it moves, where the bus is fast enough and no fade is set. The hasseb is not fast enough.
 
 ## Devices
 

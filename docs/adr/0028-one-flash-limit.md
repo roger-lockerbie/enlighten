@@ -1,6 +1,6 @@
 # ADR 0028: one flash limit in place of the rate guard
 
-Status: accepted. The owner approved the list below on 2026-12-24.
+Status: accepted. The owner approved the list below on 2026-12-24, and decided the same day that the light between two outputs of tape B in 5C counts.
 
 Supersedes ADR 0005 (the rate guard's part), 0015, 0016, 0019 and 0022, the rate guard's parts of 0011, 0020 and 0025, and the one-second window of 0026.
 
@@ -42,17 +42,22 @@ The brightness ceiling, panic, RESET behind its unlock and once in 10 s, unverif
 
 No light, and not the room, makes more than three full flashes in any one second. Strong red coming and going is counted the same way, on its own. This is the published threshold (WCAG 2.3.1). It holds nothing that is slower than strobing.
 
-It counts changes, not samples:
+It counts steps, not samples:
 
-- A **change** is what one transaction does to a light: the light just before its first command, and the light it is heading for after its last. A colour with its level is one change, however many frames it takes. A second level or a second colour for the same output in one transaction starts another change. So does a level that brings in a waiting colour when another colour follows it.
-- A **turn** is a change that takes the light the other way from the turn before, by 10% or more of the brighter light. Two turns make a flash.
-- A transaction that would make a seventh turn in one second is refused with the time at which it would pass.
-- A fade that the next change cuts short counts for the part that ran. A colour fade that dips on its way is still one change.
-- Red is strong when it makes up 80% of the light's drive or more.
-- In the room, what a change does at once counts as well as its end, because another light may be fading the other way.
-- A transaction that only switches off is never refused.
+- A **step** is what the commands of one transaction do to a light when they go to the same gear, one after another: the light just before the first, and the light it is heading for after the last. One driver's colour with its level is one step, however many frames it takes. Tape B in 5C is five outputs, so a colour there is a step for each output it changes, and the light between them counts. Two tapes changed in one transaction are two steps to the room.
+- A second level or a second colour for the same output in one transaction starts another change, with steps of its own. So does a level that brings in a waiting colour when another colour follows it.
+- A **turn** is a step that takes the light the other way from the turn before, by 10% or more of the brighter light. Two turns make a flash. Each turn is timed by its own frame.
+- A transaction that would make a seventh turn in one second is refused with the time at which it would pass. That time is tried before it is given. The few that make the turns by themselves have no such time. A colour on tape B is then tried with its outputs in the other order, which passes.
+- A fade that the next change cuts short counts for the part that ran. One driver's colour fade that dips on its way is still one change.
+- Where some outputs of one light rise as others fall, the light on the way counts, in that light and in the room, with each turn dated where the light passed the 10%. A fade is a straight line in arc level, so two outputs that cross are dark half way. Two different lights that cross are not read this way (S12b-K1, below).
+- One driver's level and its colour can fade apart from each other, and a fade goes on after the step that started it. When a later step changes such a driver, or sets it a new lowest or highest level, what that step does at once counts, and the light is read on the way. A colour that steps up while the level fades down is two turns, not one. The same holds inside one transaction: when an earlier fade goes on through a command, the next command for that driver is a step of its own. A colour that shows at once with a new fade of the level is still one step (S12b-N2, below).
+- An output on a fade to off stops at its lowest level and goes off at the end. The limit reads what it shows, so flashes of another output or of the other tape above it count. A light that is below a raised lowest level when it is sent to off goes up to that level first, and both ways count.
+- Red is strong when it makes up 80% of the light's drive or more. In a light of several outputs it is read on the way whichever way they go, because a fade between two mixes that are not strong red can pass through one that is.
+- A frame that goes twice counts when the second copy arrives, which is when the gear acts on it.
+- In the room, and in a light made of several outputs, what a step does at once counts as well as its end, because another light or output may be fading the other way.
+- A transaction that only switches off is never refused, and does not wait behind one that is held. A level of 0 can still light a tape first: with a fade it goes to the lowest level, which is up for a light that is below it, and it brings in a colour that waits. The governor sends OFF in its place when the light would go up first, when the waiting colour would pass the flash limit, or when the ceiling would refuse it. What is never refused only ever goes down. For a group the command goes as OFF for all of it, so one light below its lowest level means that the others go off at once and not with their fade.
 
-Gear the scan could not read counts one turn for each command that reaches it. So does gear the scan may have missed, for a group or a broadcast, until a scan settles it. When one of tape B's five outputs is unread, the five count as one unread light. A frame that fails on its way leaves the gear unread, and in every group if the frame could change its groups. The room is then added up twice, and either sum can refuse. One leaves unread gear out, because a light taken to be on, and not on, would hide what the others do. The other has it as modelled, because while one light fades up, each step down of another is a flash, and a sum without the fade does not show it. No query gives a driver's last active level, so going to it leaves the light not known until this session has set a level.
+Gear the scan could not read counts one turn for each change that reaches it, or as many as the gear beside it makes when that is more. So does gear the scan may have missed, for a group or a broadcast, until a scan settles it. When one of tape B's five outputs is unread, the five count as one unread light. A frame that fails on its way leaves the gear unread, and in every group if the frame could change its groups. The room is then added up twice, and either sum can refuse. One leaves unread gear out, because a light taken to be on, and not on, would hide what the others do. The other has it as modelled, because while one light fades up, each step down of another is a flash, and a sum without the fade does not show it. No query gives a driver's last active level, so going to it leaves the light not known until this session has set a level.
 
 `src/safety/rate/flash.ts` is the whole of it.
 
@@ -70,20 +75,58 @@ It stops nothing except strobing, so it costs the bench nothing. At six frames a
 - Fast colour swaps at equal brightness are not stopped, apart from strong red.
 - The limit trusts the model of the drivers instead of assuming the worst.
 - A driver that had no power during the scan can react to a group command without being counted.
-- Switching off can add to a flash already under way. In the room it can make a fourth, when two lights are switched off one after the other while a third fades up. It cannot go on, because a light has to come on again first.
+- Switching off can add to a flash already under way. In the room it can make a fourth, when two lights are switched off one after the other while a third fades up. It cannot go on, because a light has to come on again first, and that is counted.
 - On the hasseb, where a frame goes out between its write and its report is not known. Turns are timed by the report, so seven turns noted over a second can have been up to about 0.15 s closer together on the tape.
 
-## Open: a flash inside one colour change in 5C
+## The light inside one colour change in 5C
 
-In 5C a colour is up to five frames, and a change is counted from its start to its end. Going from one white to the other at one level, the output that rises goes first, so the light doubles and comes back. That is a full flash, and the limit does not see it. Swapped as fast as the hasseb goes, the two whites made 3.5 to 4 flashes in the worst second. With frames sent faster it would be many more.
+In 5C a colour is up to five frames. The list above was approved with one colour change as one change, counted from its start to its end. Going from one white to the other at one level, the output that rises goes first, so the light doubles and comes back. That is a full flash, and the limit did not see it. Swapped as fast as the hasseb goes, the two whites made 3.5 to 4 flashes in the worst second. With frames sent faster it would be many more.
 
-It could be counted: a turn inside a transaction when one frame reverses the light by 10% or more. That would hold such swaps to three a second, and nothing slower. The list the owner approved says one colour change is one change, so this waits for the owner (`docs/SECURITY_FINDINGS.md` S12b-1). It has to be settled before faster sending is built.
+The owner decided on 2026-12-24 that it counts (`docs/SECURITY_FINDINGS.md` S12b-1), and the steps above are how. What it costs, measured against the code before it:
+
+| What                                                  | Simulated bus                                                                                                                                               | At the hasseb's pace                                                  |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| C5, all of it                                         | Nothing: the same frames at the same times in all 624 cases                                                                                                 | Nothing                                                               |
+| The ten effects in 5C, at every setting               | Nothing                                                                                                                                                     | Nothing                                                               |
+| The level slider in 5C                                | Nothing                                                                                                                                                     | Nothing                                                               |
+| Fades between colours in 5C, 0.5 s or longer each     | Nothing                                                                                                                                                     | Nothing                                                               |
+| Colour sliders in 5C                                  | Less waiting than before. The hue taken all the way round in a second or less can still pause for up to 0.6 s, and settles up to 0.4 s after the hand stops | The whites taken from end to end can pause once, and end 0.04 s later |
+| Jumps between two colours in a sequence, tape B alone | Refused by Check when less than 0.4 s apart                                                                                                                 | Nothing                                                               |
+| The same with tape A changing too                     | Refused by Check when less than 0.35 to 0.45 s apart                                                                                                        | Nothing                                                               |
+| Crossfades from colour to colour in a sequence        | Refused by Check at 0.33 s each, and some at 0.4 s. The light makes seven to nine turns in a second there                                                   | A run that asks for more than the bus takes can end about 1 s later   |
+| Apply, on two looks in turn                           | Three a second wait 0.03 s at most. Four a second, or a fade of 0.2 to 0.4 s, can wait up to 0.5 s. A newer look for the same light replaces one that waits | Can wait 0.2 s at three a second                                      |
+| A group scene with a fade under 0.7 s                 | Held when faster than three a second                                                                                                                        | Some are held from two and a half a second                            |
+
+The colour sliders would have cost more. Moved fast, each step made a bright moment, and the limit held them for up to 0.8 s. ADR 0029 has how they are sent now. The limit is the same for them as for anything else.
+
+**The dark moment too.** The owner was asked about the bright moment and not about a dark one. Counting the dark moment follows from that answer, and is not a decision of its own. A review of the first fix found that the same swap sent as a crossfade goes dark half way instead, and passed: 11 turns a second from a slider or a sequence, and 13 from group scenes with a 0.1 s fade. It is the same flash made another way, and it had been there since the limit was built. Reading the light on the way costs only changes that come faster than about two and a half a second, as the table has it. One driver's own colour fade is left as one change, as approved.
+
+**Not between two lights.** That fix also read the room half way between the two tapes. As one tape fades up and the other down, the room is darker in between. Counting it held crossfades from one tape to the other in C5 too: plain levels that cross every 0.4 s or faster, and at 0.6 s a step where the colour changes as well. The owner had not been asked for that, and it slows an effect, so it is out again. The gap is as it was before S12b-1, and is the owner's to decide: S12b-K1. Measured with fades of 0.1 to 0.4 s, two tapes that cross can make six such flashes a second in the room on the simulated bus and four through the hasseb. Each tape by itself stays under the limit. It should be settled before frames are sent faster.
+
+**Waiting, not losing.** A look applied in 5C that the limit holds used to be refused. The page now sends it when the limit lets it through. It goes on trying for up to two seconds from when it was first held, and most go within half a second. While tape B is in 5C a look for tape A does the same, because the changes to tape B now fill more of the room's three flashes. A run in 5C that is late waits up to a second for a step, where it waited half a second and then stopped. Neither happens in C5.
+
+**What was asked for last wins.** A change can wait for the limit, or for its turn on tape B's five outputs. These rules keep that wait from holding anything else back, or from undoing it (`src/engine/asked.ts`). Most of them hold in C5 too, where a slider value or a scene could already wait:
+
+- OFF goes to the bus at once, from a page, a switch, the console or a raw frame. It goes ahead of the looks and scenes that wait. It still goes after what the bus has been given and that stands: the change being sent, fade settings, colours by themselves, and changes to other lights. Through the hasseb that is up to 1.6 s behind a look with a fade. Colours by themselves add about 1 s each in C5. The longest seen, in random streams built to crowd the bus, was 5.2 s with two tapes and 6.9 s with four lights. Panic waits for one frame.
+- What was asked for before an OFF and sets a level, and has not gone, is given up when the OFF reaches its light. It used to go later and light the tape again. A colour by itself is kept for when the light is on, as before.
+- What waits gives way to a newer change to its own light that sets the same thing, a stop, or the app closing. A change to another light, a question to a driver or a request that is refused does not end it. A refused request is taken back: a slider value that had given way to it still goes, unless something newer has come.
+- A step up or down goes on from where the light is, and a scene with no level for a light leaves it. Neither ends a slider's last value.
+- A change to several lights is settled light by light. A light that has had something newer is left out, and the change goes to the others by address. A driver whose groups were not read is left out of a group change sent that way, because it may not be in the group.
+- A look or a scene sets the level and the colour, and gives way whole to a newer one of either. If a colour slider is moved in the moment that a scene waits, that light keeps its old level.
+- A line of a script gives way only to OFF, so a control that a person moves does not end the script. A typed line for several lights ends for those switched off since it began. The next line of a script is a new request, and goes.
+- OFF for one output of tape B counts as OFF for tape B, and a look that waits for it is given up.
+- A stop ends what waits in the app. What the bus has already been given still goes, one or two changes at most in ordinary use. Only OFF and Panic end that.
+- A scene that waits does not keep tape B's turn while it does.
+
+Through the hasseb a fade can have begun up to about 0.15 s before the limit has it. For one frame that moves several outputs, as a group scene does, the limit reads the light as far on as it can have got. Doing that for every frame was tried. It refused a run of red to blue fades of 0.7 s each, which makes no such flash, so it is not done.
+
+C5 has a smaller form of this that is still not counted: one driver's colour and level are two frames, and between them the light can dip. It is one step, as approved. One case of it goes past three flashes, and is open below (S12b-N2).
 
 ## How it is tested
 
-`tests/properties/rate.prop.test.ts` sends streams built to flash: up and down as fast as the bus goes, by short address, group, broadcast, scene and raw frame, with colours, cut fades, several changes in one transaction, group changes and lost frames, on the simulator, on hardware and through a transport as slow and uneven as the hasseb. `tests/harness/checker.ts` measures the light the simulated drivers put out and shares no code with the limit. With the limit loosened to four and a half flashes a second, four of the properties fail within three cases.
+`tests/properties/rate.prop.test.ts` sends streams built to flash: up and down as fast as the bus goes, by short address, group, broadcast, scene and raw frame, with colours, one colour for another in 5C at once and with a fade, cut fades, several changes in one transaction, group changes and lost frames, on the simulator, on hardware and through a transport as slow and uneven as the hasseb. `tests/harness/checker.ts` measures the light the simulated drivers put out, after each output that a frame changes, and shares no code with the limit. With the limit loosened to four and a half flashes a second, four of the properties fail within three cases.
 
-The same file holds the other half of the promise: with no fade running, a change that comes 170 ms or more after the one before is never held, and a stream of small moves goes at the speed of the bus.
+The same file holds the other half of the promise: with no fade running, a change that comes 170 ms or more after the one before is never held, and a stream of small moves goes at the speed of the bus. A colour in 5C can make two turns, so there the promise is 0.4 s.
 
 ## Consequences
 
@@ -91,10 +134,16 @@ The same file holds the other half of the promise: with no fade running, a chang
 - `FADE_BEHAVIOUR_CONFIRMED`, the holding rules and the question about whether the operator can see the lights are gone.
 - S9-P1, the disagreement between the old guard and its checker, goes with them.
 
+## Open: a colour that jumps as its level fades, in C5
+
+A scene or a typed line can jump tape B's colour to the other side and start a fade of the level in one transaction (S12b-N2). The two sides differ in brightness, so the light jumps up and fades down, or the other way. The limit takes it as one change, as the approved list has it. Sent again and again with a fade of 0.1 s, and with tape A brighter, it made 8 to 11 turns a second on the simulated bus. Through the hasseb 5 of 60 streams built to do it made 8 turns, which is four flashes.
+
+Counting it would cost little. Of 160 C5 sequences tried, Check would refuse two that pass now: white at level 39 and blue at 135, 0.1 s a step, and white at 160 and green at 180, 0.2 s a step. It is not counted, because the owner approved one driver's colour and level as one change and has not been asked about this. It should be settled together with S12b-K1, before frames are sent faster.
+
 ## Open: more than three flashes, with a fade running
 
 Long runs of random streams on hardware, and a review that built streams to do it, found three ways past three flashes that are left. Each needs a fade under way. Random streams met them four times in 384,000. They are not accepted. They wait for the owner, and the property tests still fail on them.
 
-- **The hasseb's timing (S12b-P5).** A report comes 121 to 173 ms after the write, and where in that time the frame goes out is not known. While one light fades, another that steps the other way as fast as the bus goes makes a dip at each step, and its size depends on that time. The limit takes one time, so it misses some. With every driver known, 23 runs of 60 in 5C went over three flashes, and the worst second had five and a half. With both tapes it was about one run in seven, and four flashes. Judging each step at the earliest and the latest time would close it. It would also refuse some steps that make no flash. Measuring when the hasseb sends would settle most of it.
+- **The hasseb's timing (S12b-P5).** A report comes 121 to 173 ms after the write, and where in that time the frame goes out is not known. While one light fades, another that steps the other way as fast as the bus goes makes a dip at each step, and its size depends on that time. The limit takes one time, so it misses some. With every driver known, 23 runs of 60 in 5C went over three flashes, and the worst second had five and a half. With both tapes it was about one run in seven, and four flashes. Judging each step at the earliest and the latest time would close it. It would also refuse some steps that make no flash. Measuring when the hasseb sends would settle most of it. The same uncertainty is left in quick crossfades in 5C, by group scenes with a fade of 0.2 to 0.4 s recalled one straight after another, or by levels with such a fade: about one stream in 230 of those built to do it goes over. The app's own effects and sequences did not in any run.
 - **Five outputs in 5C (S12b-P6).** Switching one output off as others fade adds a turn, and switching off is never refused. The list above says it can make a fourth flash. Switched off one by one, the five outputs made a fifth on DALI's own pace. A fade that was rising when it was judged can then be cut short by the next change, and end lower.
 - **A frame that is lost on its way (S12b-P4, S12b-E1).** Its driver is not where the model has it until a scan. The second sum of the room does not help, because it adds up the wrong model. With a lost SET FADE TIME, half the runs at the hasseb's pace went over and nothing was refused. The failure stops every effect and shows the driver as not verified, so it takes a person who carries on without "Scan again". A rescan by itself was tried and taken out: it cut levels a person sent, and could lose count of a driver (S12b-F1, S12b-F2).

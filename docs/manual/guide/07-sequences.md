@@ -53,6 +53,8 @@ A sequence made with tape B in C5 plays in 5C, and the other way round. In 5C a 
 
 Try a sequence that sends one tape to 30% and back to 0 four times, each step with no time, and Check says the governor would refuse it. That is a fourth flash inside one second. Three pass, and so does the same sequence with half a second to each step. A sequence is held to the same limit as your hand on a slider, and nothing slower than strobing is held at all.
 
+On tape B in 5C a change from one colour to another can be a flash by itself. The tape is brighter between the two when it jumps, and darker half way when it fades. Allow each such change half a second or more. Check refuses a sequence that goes much faster.
+
 ## Long runs and the browser
 
 A sequence leans on the drivers' own fades where it can, so a late step delays the next change and does not distort a fade already running. The page holds a screen wake lock while a sequence runs.
