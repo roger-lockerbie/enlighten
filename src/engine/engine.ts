@@ -1011,7 +1011,7 @@ export class Engine {
       await this.inventoryIn(conn, job, submit, connecting);
       return !job.aborted;
     });
-    this.holdUnlessSetUp(conn, !r.ok || r.value);
+    await this.holdUnlessSetUp(conn, !r.ok || r.value);
     return r.ok ? OK : no(r.reason);
   }
 
@@ -1142,23 +1142,39 @@ export class Engine {
   }
 
   /**
-   * After a check or a scan, tape B is let go only when the work was not stopped and reached every
-   * address. A driver changed at its buttons has no MAX LEVEL of ours until its safety profile is
-   * written.
+   * The addresses of tape B that a check or a scan did not set up, because a reply was lost. A driver
+   * changed at its buttons has MAX LEVEL 254 until its safety profile is written, so an address counts
+   * as set up once MAX LEVEL has read back at the ceiling or under. One that answers with something
+   * else after the write is shown as not verified, as any driver is, and is not held for it.
    */
-  private holdUnlessSetUp(conn: Conn, ran: boolean): void {
-    if (this.hwConn !== conn || conn.tapeB.held) return;
+  private notSetUp(conn: Conn): number[] {
     // With nothing at the address there is nothing to set up.
-    const missed =
-      conn.tapeB.state === 'absent'
-        ? []
-        : this.tapeBAddresses().filter((n) => !conn.profiles.has(n));
+    if (this.hwConn !== conn || conn.tapeB.held || conn.tapeB.state === 'absent') return [];
+    return this.tapeBAddresses().filter((n) => {
+      const p = conn.profiles.get(n);
+      if (p === undefined) return true;
+      const max = conn.governor.addressInfo(n)?.maxLevel;
+      if (max !== undefined && max <= conn.governor.ceilingArc) return false;
+      return !p.mismatches.some((m) => m.what === 'MAX LEVEL' && m.actual !== undefined);
+    });
+  }
+
+  /**
+   * After a check or a scan, tape B is let go only when the work was not stopped and set it all up. If
+   * not, it is held, and then switched off: a job of its own, as a frame that fails stops the others.
+   */
+  private async holdUnlessSetUp(conn: Conn, ran: boolean): Promise<void> {
+    if (this.hwConn !== conn || conn.tapeB.held) return;
+    const missed = this.notSetUp(conn);
     if (ran && missed.length === 0) return;
     this.holdUnsure(conn, {
       kind: 'unsure',
       what: ran
         ? `${missed.map((n) => `A${String(n)}`).join(', ')} did not answer when it was set up`
         : 'the check did not finish',
+    });
+    await this.runJob(conn, 'align', 'Tape B off', async (job, submit) => {
+      for (const n of this.tapeBAddresses()) if (!job.aborted) await this.offIfLit(conn, n, submit);
     });
   }
 
@@ -1218,7 +1234,7 @@ export class Engine {
       await this.settleIn(conn, job, submit, here, true);
       return !stopped();
     });
-    this.holdUnlessSetUp(conn, r.ok && r.value);
+    await this.holdUnlessSetUp(conn, !r.ok || r.value);
     return r.ok ? OK : no(r.reason);
   }
 
@@ -2308,7 +2324,7 @@ export class Engine {
       await this.inventoryIn(conn, job, submit);
       return result;
     });
-    this.holdUnlessSetUp(conn, !this.latched);
+    await this.holdUnlessSetUp(conn, !this.latched);
     return r.ok ? OK : no(r.reason);
   }
 

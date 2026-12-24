@@ -399,6 +399,86 @@ describe('a check that was stopped', () => {
     b.engine.dispose();
   });
 
+  /** Lose one reply of the safety profile's own: the second time output `n` is asked `id`. */
+  const loseFromProfile = (b: Awaited<ReturnType<typeof bench>>, id: string, n: number) => {
+    let asked = 0;
+    b.hw.loses = (f) => {
+      const d = decode(f.frame);
+      return d?.id === id && d.address?.kind === 'short' && d.address.n === n && ++asked === 2;
+    };
+  };
+
+  it.each([
+    ['C5', 'Check again', 1],
+    ['C5', 'Scan again', 1],
+    ['5C', 'Check again', 3],
+    ['5C', 'Scan again', 3],
+  ] as const)(
+    'holds %s tape B after %s when a lost reply left MAX LEVEL at 254, and does not leave it lit',
+    async (type, how, n) => {
+      const b = await bench(type, type);
+      await b.connect();
+      b.buttons(type, 1);
+      loseFromProfile(b, 'QUERY_PHYSICAL_MINIMUM', n);
+      const again = () =>
+        how === 'Check again' ? b.engine.recheckTapeB('ui') : b.engine.rescan('ui');
+      await b.drive(again());
+      await b.settle();
+      const at = type === 'C5' ? 0 : n - 1;
+      expect(b.hwSim.unitsOf('B')[at]?.gear.snapshot().maxLevel).toBe(254);
+      expect(b.tapeB()).toMatchObject({ state: 'unsure', held: true });
+      expect(b.tapeB().text).toContain(`A${String(n)} did not answer`);
+      expect(b.hwSim.unitsOf('B')[at]?.gear.finalLevel()).toBe(0);
+      expect(await b.level(120)).toMatchObject({ ok: false });
+      b.hw.loses = undefined;
+      await b.drive(again());
+      await b.settle();
+      expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+      expect(b.hwSim.unitsOf('B')[at]?.gear.snapshot().maxLevel).toBe(220);
+      b.engine.dispose();
+    },
+  );
+
+  it.each([
+    ['Check again', 'SET_MAX_LEVEL'],
+    ['Scan again', 'SET_MAX_LEVEL'],
+    ['Check again', 'QUERY_FADE_TIME_FADE_RATE'],
+    ['Scan again', 'QUERY_FADE_TIME_FADE_RATE'],
+  ])('switches it off and holds it when %s breaks off at %s', async (how, id) => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    b.buttons('C5', 1);
+    expect(b.hwSim.unitsOf('B')[0]?.gear.finalLevel()).toBe(254);
+    let failed = 0;
+    b.hw.inner.fault = (f) => {
+      const d = decode(f.frame);
+      const hit = d?.id === id && d.address?.kind === 'short' && d.address.n === 1;
+      return hit && failed++ === 0 ? { reached: false } : undefined;
+    };
+    await b.drive(how === 'Check again' ? b.engine.recheckTapeB('ui') : b.engine.rescan('ui'));
+    await b.settle();
+    expect(failed).toBeGreaterThan(0);
+    const gear = b.hwSim.unitsOf('B')[0]?.gear;
+    // Held and dark, or let go with its MAX LEVEL in place.
+    const max = gear?.snapshot().maxLevel;
+    expect([b.tapeB().held, gear?.finalLevel()]).toEqual(max === 254 ? [true, 0] : [false, 254]);
+    b.engine.dispose();
+  });
+
+  it('does not hold tape B for a lost reply when its MAX LEVEL is in place', async () => {
+    const b = await bench('C5', 'C5');
+    await b.connect();
+    expect(await b.level(120)).toMatchObject({ ok: true });
+    loseFromProfile(b, 'QUERY_PHYSICAL_MINIMUM', 1);
+    await b.drive(b.engine.rescan('ui'));
+    await b.settle();
+    expect(b.engine.snapshot().devices.find((d) => d.address === 1)?.profile?.verified).toBe(false);
+    expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
+    // What a person lit stays lit.
+    expect(b.hwSim.unitsOf('B')[0]?.gear.finalLevel()).toBeGreaterThan(0);
+    b.engine.dispose();
+  });
+
   it.each([50, 400, 1000, 3000])(
     'holds a driver changed at its buttons when panic stops the check after %i ms',
     async (ms) => {
@@ -430,6 +510,8 @@ describe('a check that was stopped', () => {
     await b.clock.advance(gap);
     b.engine.resume('ui');
     await b.drive(check);
+    // The check waits for a free moment, and asks for one every 250 ms.
+    await b.clock.advance(300);
     await b.settle();
     expect(b.tapeB()).toMatchObject({ state: 'matches', held: false });
     b.engine.dispose();
