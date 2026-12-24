@@ -45,13 +45,17 @@ export function touches(lights: Lights, address: number): boolean {
   return lights === 'all' || lights.includes(address);
 }
 
-/** The places of the changes to each light, oldest first. */
-type Places = Map<number | 'all', number[]>;
+/**
+ * The places of the changes to a light: the newest that stands for good, and those after it whose answer
+ * has not come yet, oldest first. One of those can be refused, and is taken back then.
+ */
+interface Spots {
+  readonly stands: number;
+  readonly open: readonly number[];
+}
+type Places = Map<number | 'all', Spots>;
 
-/** How many are kept for a light, so that one that is refused can be taken back. */
-const KEPT = 8;
-
-const lastOf = (places: readonly number[] | undefined): number => places?.at(-1) ?? 0;
+const lastOf = (s: Spots | undefined): number => s?.open.at(-1) ?? s?.stands ?? 0;
 
 export class Asked {
   /** The place of the last thing asked for. */
@@ -67,11 +71,12 @@ export class Asked {
     return this.last;
   }
 
-  /** Note a change. Gives its place. */
-  note({ lights, sets, off }: Reach): number {
+  /** Note a change. Gives its place. `open` is for one that can be refused, until `settle` or `undo`. */
+  note({ lights, sets, off }: Reach, open = false): number {
     const n = ++this.last;
     const add = (m: Places, x: number | 'all'): void => {
-      m.set(x, [...(m.get(x) ?? []), n].slice(-KEPT));
+      const s = m.get(x) ?? { stands: 0, open: [] };
+      m.set(x, open ? { ...s, open: [...s.open, n] } : { stands: n, open: [] });
     };
     for (const x of lights === 'all' ? (['all'] as const) : lights) {
       for (const part of sets) add(this.changed[part], x);
@@ -82,13 +87,21 @@ export class Asked {
 
   /** Take back a change that was refused. What it would have ended stands again. */
   undo(place: number): void {
+    this.close(place, false);
+  }
+
+  /** A change was not refused, so it stands for good. */
+  settle(place: number): void {
+    this.close(place, true);
+  }
+
+  private close(place: number, stays: boolean): void {
     for (const m of [this.changed.level, this.changed.colour, this.dark])
-      for (const [x, places] of m)
-        if (places.includes(place))
-          m.set(
-            x,
-            places.filter((n) => n !== place),
-          );
+      for (const [x, s] of m) {
+        if (!s.open.includes(place)) continue;
+        const stands = stays ? place : s.stands;
+        m.set(x, { stands, open: s.open.filter((n) => n !== place && n > stands) });
+      }
   }
 
   /** Note a stop. What waits is not sent after it, but for a line of a script that goes on. */

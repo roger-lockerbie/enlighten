@@ -883,6 +883,85 @@ describe('a change that did not happen', () => {
         }
   });
 
+  it('refused more than once, still leaves the slider where it was let go', async () => {
+    for (const to of [0, 60])
+      for (const presses of [2, 3, 12])
+        for (const gap of [0, 20, 150]) {
+          const b = await bench('C5', true);
+          await b.ask(yellow);
+          await b.clock.advance(3000);
+          b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+          await b.slide(1, 165, to);
+          const all = [];
+          for (let i = 0; i < presses; i++) {
+            all.push(b.start(b.engine.request(max(1), 'ui')));
+            await b.clock.advance(gap);
+          }
+          await b.clock.advance(6000);
+          const name = `${String(to)} ${String(presses)} ${String(gap)}`;
+          expect(
+            all.map((p) => p.r?.ok),
+            name,
+          ).not.toContain(true);
+          expect(b.lit('B'), name).toEqual([to]);
+          b.engine.dispose();
+        }
+  });
+
+  it('refused, does not put a slider’s 0 back over a look asked for since, or after a stop', async () => {
+    const look: Intent = { kind: 'apply', address: 1, arc: 140 };
+    for (const hasseb of [false, true])
+      for (const gap of [0, 100, 300]) {
+        const b = await bench('C5', hasseb);
+        await b.ask(yellow);
+        await b.clock.advance(3000);
+        b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+        await b.slide(1, 170, 0);
+        const button = b.start(b.engine.request(max(1), 'ui'));
+        b.start(b.engine.request(look, 'ui'));
+        await b.clock.advance(gap);
+        await b.clock.advance(6000);
+        expect(button.r?.ok, `${String(hasseb)} ${String(gap)}`).toBe(false);
+        expect(b.lit('B'), `${String(hasseb)} ${String(gap)}`).toEqual([140]);
+        b.engine.dispose();
+      }
+    const b = await bench('C5', true);
+    await b.ask(yellow);
+    await b.clock.advance(3000);
+    b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+    await b.slide(1, 170, 0);
+    b.start(b.engine.request(max(1), 'ui'));
+    b.engine.stopRunners('test');
+    const from = b.clock.now();
+    await b.clock.advance(6000);
+    // What went before the stop can still come. The 0 that had given way does not.
+    expect(b.frameAt('02 00', from)).toBeNaN();
+    b.engine.dispose();
+  });
+
+  it('given up for a look, does not put a slider’s 0 back when the scene between them ends', async () => {
+    for (const type of ['C5', '5C'] as const)
+      for (const n of [0, 1])
+        for (const gap of [0, 100, 600]) {
+          const b = await bench(type, true);
+          await b.drive(
+            b.engine.sceneWrite(n, 3, { name: 'x', arc: 100, colour: { kind: 'none' } }, 'ui'),
+          );
+          for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 170, mirek: 160 });
+          await b.clock.advance(3000);
+          b.start(b.engine.request({ kind: 'apply', address: 1 - n, arc: 90, fade: FADE }, 'ui'));
+          await b.slide(n, 170, 0);
+          await b.clock.advance(gap);
+          b.start(b.engine.sceneRecall(short(n), 3, FADE, 'ui'));
+          await b.clock.advance(300);
+          b.start(b.engine.request({ kind: 'apply', address: n, arc: 140 }, 'ui'));
+          await b.clock.advance(6000);
+          const name = `${type} A${String(n)} ${String(gap)}`;
+          expect(Math.max(...b.lit(n === 0 ? 'A' : 'B')), name).toBeGreaterThan(100);
+          b.engine.dispose();
+        }
+  });
+
   it('refused, does not put the value back over an OFF that came meanwhile', async () => {
     const b = await bench('C5', true);
     await b.ask(yellow);
@@ -944,7 +1023,12 @@ describe('a change that leaves the level as it is', () => {
   it('a scene with no level for a light lets its slider reach the last value', async () => {
     for (const type of ['C5', '5C'] as const)
       for (const hasseb of [false, true])
-        for (const gap of [0, 60]) {
+        for (const [gap, typed] of [
+          [0, false],
+          [60, false],
+          [0, true],
+          [60, true],
+        ] as const) {
           const b = await bench(type, hasseb);
           await b.drive(
             b.engine.sceneWrite(0, 3, { name: 'A', arc: 100, colour: { kind: 'none' } }, 'ui'),
@@ -953,15 +1037,39 @@ describe('a change that leaves the level as it is', () => {
           await b.clock.advance(3000);
           await b.slide(1, 100, 0);
           await b.clock.advance(gap);
-          const scene = b.start(b.engine.sceneRecall(broadcast, 3, undefined, 'ui'));
+          const scene = typed
+            ? b.start(b.say('scene all recall 3'))
+            : b.start(b.engine.sceneRecall(broadcast, 3, undefined, 'ui'));
           await b.clock.advance(6000);
-          const name = `${type} ${String(hasseb)} ${String(gap)}`;
-          expect(scene.r, name).toEqual({ ok: true });
+          const name = `${type} ${String(hasseb)} ${String(gap)} ${String(typed)}`;
+          if (!typed) expect(scene.r, name).toEqual({ ok: true });
           expect(b.lit('A'), name).toEqual([100]);
           expect(b.lit('B').map(Boolean), name).not.toContain(true);
           b.engine.dispose();
         }
   });
+});
+
+it('tape B stays dark when its output order changes while a look waits over a slider value', async () => {
+  for (const what of ['look', 'max', 'scene'] as const)
+    for (const gap of [100, 900]) {
+      const b = await bench('5C', true);
+      await b.drive(b.engine.sceneWrite(1, 3, blue, 'ui'));
+      for (const a of [0, 1]) await b.ask({ kind: 'apply', address: a, arc: 170, mirek: 160 });
+      await b.clock.advance(3000);
+      b.start(b.engine.request({ kind: 'apply', address: 0, arc: 90, fade: FADE }, 'ui'));
+      await b.slide(1, 170, 100);
+      b.start(
+        what === 'scene'
+          ? b.engine.sceneRecall(short(1), 3, FADE, 'ui')
+          : b.engine.request(what === 'look' ? green : max(1), 'ui'),
+      );
+      await b.clock.advance(gap);
+      b.start(b.engine.setTapeB('5C', ['G', 'R', 'B', 'WW', 'CW'], 'ui'));
+      await b.clock.advance(20_000);
+      expect(b.lit('B'), `${what} ${String(gap)}`).toEqual(DARK);
+      b.engine.dispose();
+    }
 });
 
 it('a button for tape A does not wait for looks on tape B in 5C', async () => {

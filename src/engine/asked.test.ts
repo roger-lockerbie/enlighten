@@ -12,7 +12,7 @@ function ask(
   { sets = BOTH, off = false, source = 'ui' }: Partial<Reach & { source: Source }> = {},
 ): Change {
   const c = { lights, sets, off };
-  return { ...c, source, place: a.note(c) };
+  return { ...c, source, place: a.note(c, true) };
 }
 const off = (a: Asked, lights: Lights): Change => ask(a, lights, { sets: ['level'], off: true });
 
@@ -117,6 +117,33 @@ describe('what was asked for since', () => {
     a.undo(all.place);
     expect(a.since(mine)).toBe('newer');
     expect(a.since(next)).toBeUndefined();
+  });
+
+  it('keeps a change whose answer has come, however many after it are refused', () => {
+    const a = new Asked();
+    const mine = ask(a, [1]);
+    const newer = ask(a, [1]);
+    const refused = Array.from({ length: 40 }, () => ask(a, [1]));
+    for (const r of refused.slice(0, 20)) a.undo(r.place);
+    a.settle(newer.place);
+    for (const r of refused.slice(20)) a.undo(r.place);
+    expect(a.since(newer)).toBeUndefined();
+    expect(a.since(mine)).toBe('newer');
+    // One that has had its answer cannot be taken back.
+    a.undo(newer.place);
+    expect(a.since(mine)).toBe('newer');
+    // With no answer to the newer one, the older stands again however many were refused after it.
+    const next = ask(a, [1]);
+    const many = Array.from({ length: 40 }, () => ask(a, [1]));
+    for (const r of many) a.undo(r.place);
+    expect(a.since(next)).toBeUndefined();
+  });
+
+  it('takes a change that was not said to be open as one that stands', () => {
+    const a = new Asked();
+    const mine = ask(a, [1]);
+    a.undo(a.note({ lights: [1], sets: BOTH, off: true }));
+    expect(a.since(mine)).toBe('off');
   });
 
   it('gives everything up at a stop', () => {

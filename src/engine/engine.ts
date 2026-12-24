@@ -488,9 +488,6 @@ type LiveValue = (
 /** What a slot holds where the scene leaves the level as it is. */
 const NO_LEVEL = 255;
 
-/** A change as it was noted, with the values of controls that it ended. */
-type Noted = Change & { readonly ended: readonly (readonly [string, LiveValue | undefined])[] };
-
 /** The live controls that set each part of a light, by how their keys start. */
 const CONTROLS: Record<Part, readonly string[]> = { level: ['level'], colour: ['tc', 'rgbwaf'] };
 const LEVEL: readonly Part[] = ['level'];
@@ -661,6 +658,8 @@ export class Engine {
   private readonly coalescer: Coalescer<LiveValue>;
   /** The controls whose waiting value was given up, with the last thing asked for by then, and why. */
   private readonly givenUp = new Map<string, { place: number; why: Over }>();
+  /** The last value of each control that gave way before it went, for when what it gave way to is refused. */
+  private readonly gaveWay = new Map<string, LiveValue>();
   private readonly feedback = new Map<string, ControlFeedback>();
   /** When each address last took a live DAPC, for the DAPC sequence. */
   private readonly lastLiveDapc = new Map<number, number>();
@@ -1386,6 +1385,8 @@ export class Engine {
           .map(([key]) => key),
         'stopped',
       );
+      // The OFF below ends what else was asked of tape B, or it would come back once the check has passed.
+      this.asked.note({ lights: [TAPE_B], sets: BOTH, off: true });
       this.holdTapeB(hw, 'Tape B’s light type is changing.');
       try {
         await this.tapeBOff(hw, source);
@@ -1987,11 +1988,11 @@ export class Engine {
   // Requests
 
   async request(intent: Intent, source: Source, turn: Turn = {}): Promise<RequestResult> {
-    const noted: { change?: Noted } = {};
+    const noted: { change?: Change } = {};
     const r = await this.ask(intent, source, turn, noted);
     // The console asks again when it is told to wait, so its change still stands.
     const again = !r.ok && r.retryAt !== undefined && (source === 'console' || source === 'script');
-    if (!r.ok && (r.kind ?? 'refused') === 'refused' && !again) this.takeBack(noted.change);
+    if (!again) this.settle(noted.change, r.ok || (r.kind ?? 'refused') !== 'refused');
     return r;
   }
 
@@ -1999,7 +2000,7 @@ export class Engine {
     intent: Intent,
     source: Source,
     turn: Turn,
-    noted: { change?: Noted },
+    noted: { change?: Change },
   ): Promise<RequestResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false, reason: 'Hardware: disconnected.' };
@@ -2019,7 +2020,10 @@ export class Engine {
       const off = this.ended({ ...reach, source, place: turn.line.from }, ['off']);
       if (off !== undefined) return dropped(off);
     }
-    const change = this.noteAsked(reach, source, intent, turn.place);
+    const slots = commandsOf(intent).flatMap((c) =>
+      partsOf(c).length === 0 ? [] : [c.id === 'GO_TO_SCENE' ? c.value : undefined],
+    );
+    const change = this.noteAsked(reach, source, intent, turn.place, this.keepsLevel(slots));
     noted.change = change;
     if (turn.place !== undefined) {
       const over = this.over(change);
@@ -2328,17 +2332,17 @@ export class Engine {
     intent?: Intent,
     again?: number,
     keeps: (light: number) => boolean = () => false,
-  ): Noted {
+  ): Change {
     const { lights, sets, off } = reach;
     if (again !== undefined || sets.length === 0)
-      return { ...reach, source, place: again ?? this.asked.place, ended: [] };
+      return { ...reach, source, place: again ?? this.asked.place };
     const own =
       intent === undefined || !('address' in intent)
         ? undefined
         : `${intent.kind}:${String(intent.address)}`;
-    const place = this.asked.note(reach);
+    const place = this.asked.note(reach, true);
     // A step works from where the light is, so it does not take the place of a slider's last value.
-    if (intent !== undefined && isStep(intent)) return { ...reach, source, place, ended: [] };
+    if (intent !== undefined && isStep(intent)) return { ...reach, source, place };
     const starts = sets.flatMap((part) => CONTROLS[part]);
     const ended = this.coalescer.drop((key) => {
       const [kind = '', n] = key.split(':');
@@ -2350,18 +2354,37 @@ export class Engine {
       ended.map(([key]) => key),
       off ? 'off' : 'newer',
     );
-    return { ...reach, source, place, ended };
+    for (const [key, v] of ended) if (v !== undefined) this.gaveWay.set(key, v);
+    return { ...reach, source, place };
+  }
+
+  /** Whether scenes leave a light's level as it is: each of these slots holds none for it. */
+  private keepsLevel(slots: readonly (number | undefined)[]): (light: number) => boolean {
+    if (slots.length === 0 || slots.includes(undefined)) return () => false;
+    const views = this.deviceViews();
+    return (n) => {
+      const own = views.find((d) => d.address === n)?.scenes;
+      return slots.every((s) => s !== undefined && own?.[s] === NO_LEVEL);
+    };
   }
 
   /**
-   * A change that was refused did not happen. What waited and gave way to it stands again, unless
-   * something newer has come.
+   * The answer to a change has come. One that was refused did not happen: what waited and gave way to it
+   * stands again, unless something newer has come. That can be another that is refused later, so each
+   * refusal looks again.
    */
-  private takeBack(c: Noted | undefined): void {
+  private settle(c: Change | undefined, happened: boolean): void {
     if (c === undefined || c.sets.length === 0) return;
+    if (happened) {
+      this.asked.settle(c.place);
+      return;
+    }
     this.asked.undo(c.place);
-    for (const [key, v] of c.ended) {
-      if (v === undefined || this.coalescer.has(key) || this.over(v.change) !== undefined) continue;
+    for (const [key, v] of this.gaveWay) {
+      // Nothing takes the place of a level of 0 that is on its way, but this one is not.
+      const over = this.over({ ...v.change, off: false });
+      if (this.coalescer.has(key) || over !== undefined) continue;
+      this.gaveWay.delete(key);
       this.givenUp.delete(key);
       this.coalescer.set(key, v);
     }
@@ -3224,7 +3247,7 @@ export class Engine {
     const lights = [...new Set(plan.rows.map((r) => r.address))];
     const change = this.noteAsked({ lights, sets: BOTH, off: false }, source);
     const started = await this.start(conn, def, plan, source);
-    if (!started.ok) this.takeBack(change);
+    this.settle(change, started.ok);
     return started;
   }
 
@@ -3532,12 +3555,8 @@ export class Engine {
   ): Promise<Outcome> {
     const at = this.active();
     const lights = at === undefined ? [] : this.lightsOf(at, target);
-    const views = this.deviceViews();
-    // A slot with no level leaves the light's level as it is.
-    const keeps = (n: number): boolean =>
-      views.find((d) => d.address === n)?.scenes?.[slot] === NO_LEVEL;
     const reach = { lights, sets: BOTH, off: false };
-    const change = this.noteAsked(reach, source, undefined, undefined, keeps);
+    const change = this.noteAsked(reach, source, undefined, undefined, this.keepsLevel([slot]));
     // Until the scene itself has gone to a light, a recall that fails changed nothing.
     const recalled = { any: false };
     const done = await this.sceneJob(`Recall scene ${String(slot)}`, async (conn, _submit, job) => {
@@ -3583,7 +3602,7 @@ export class Engine {
       );
       if (r.kind !== 'done') throw new StepError(`${label}: ${r.reason}`);
     });
-    if (!done.ok && !recalled.any) this.takeBack(change);
+    this.settle(change, done.ok || recalled.any);
     return done;
   }
 
