@@ -598,6 +598,22 @@ describe('the light where outputs cross', () => {
     expect(crossing(units.slice(0, 1), 1000, end)).toEqual([]);
   });
 
+  it('dates a turn where the light passed 10%, however slow the fade and few the readings', () => {
+    // 5.7 s, so the readings are 0.35 s apart.
+    const { units, lum, end } = swap(230, 0, 7);
+    const t = new Track(glow(lum(999)), true);
+    t.begin(glow(lum(999)), 1000);
+    t.reach(glow(lum(1000)), glow(lum(end)), false);
+    const [down = 0, up = 0] = t.turns(crossing(units, 1000, end)).lum;
+    let at = 1000;
+    let hi = lum(at);
+    while (lum(at) > 0.9 * hi) hi = Math.max(hi, lum(++at));
+    expect(Math.abs(down - at)).toBeLessThan(40);
+    let lo = lum(at);
+    while (lum(at) < lo / 0.9 || lum(at) <= lo) lo = Math.min(lo, lum(++at));
+    expect(Math.abs(up - at)).toBeLessThan(40);
+  });
+
   it('is counted by a light that has gone on to its next change, at the time it was dark', () => {
     const t = new Track(glow(1), true);
     t.begin(glow(1), 0);
@@ -606,9 +622,14 @@ describe('the light where outputs cross', () => {
       { t: 100, light: glow(0.3) },
       { t: 200, light: glow(1) },
     ];
-    expect(t.turns(way).lum).toEqual([100, 200]);
+    // Down at once from full, and past 10% on the way to 0.3 and back.
+    const [down = 0, up = 0] = t.turns(way).lum;
+    expect(down).toBeGreaterThan(0);
+    expect(down).toBeLessThan(100);
+    expect(up).toBeGreaterThan(100);
+    expect(up).toBeLessThan(200);
     t.begin(glow(1), 300, way);
     t.reach(glow(0), glow(0), false);
-    expect(t.turns().lum).toEqual([100, 200, 300]);
+    expect(t.turns().lum).toEqual([down, up, 300]);
   });
 });

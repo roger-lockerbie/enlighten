@@ -91,19 +91,31 @@ function restart(s: Turns, v: number): void {
   s.lo = s.hi = v;
 }
 
-/** Take the light to `v` by a change made at `t`. */
-function move(s: Turns, v: number, t: number): void {
+/** When light on its way from one reading to the next was at `v`. It goes evenly by ratio, as a fade does. */
+function passed(a: { t: number; v: number }, b: { t: number; v: number }, v: number): number {
+  const by = a.v > 0 && b.v > 0 && v > 0 ? Math.log : (x: number) => x;
+  const f = (by(v) - by(a.v)) / (by(b.v) - by(a.v));
+  return a.t + (b.t - a.t) * Math.min(1, Math.max(0, f));
+}
+
+/**
+ * Take the light to `v` by a change made at `t`. With the reading before it on the way, a turn is dated
+ * where the light passed the 10%, not at the reading that showed it.
+ */
+function move(s: Turns, v: number, t: number, before?: { t: number; v: number }): void {
+  const when = (at: number): number =>
+    before === undefined || before.v === v ? t : passed(before, { t, v }, at);
   s.lo = Math.min(s.lo, v);
   s.hi = Math.max(s.hi, v);
   const rose = v - s.lo >= TURN_RATIO * v && v > s.lo;
   const fell = s.hi - v >= TURN_RATIO * s.hi && s.hi > v;
   if (s.dir !== 1 && rose) {
     s.dir = 1;
-    s.at.push(t);
+    s.at.push(when(s.lo / (1 - TURN_RATIO)));
     s.lo = s.hi = v;
   } else if (s.dir !== -1 && fell) {
     s.dir = -1;
-    s.at.push(t);
+    s.at.push(when(s.hi * (1 - TURN_RATIO)));
     s.lo = s.hi = v;
   }
 }
@@ -236,7 +248,12 @@ export class Track {
         for (const { t, now, to, way } of steps) {
           if (this.several) move(x, of(now), t);
           if (way.length === 0) move(x, of(to), t);
-          for (const m of way) move(x, of(m.light), m.t);
+          let last = { t, v: of(now) };
+          for (const m of way) {
+            const v = of(m.light);
+            move(x, v, m.t, last);
+            last = { t: m.t, v };
+          }
         }
       };
       if (!o.unsure) {
