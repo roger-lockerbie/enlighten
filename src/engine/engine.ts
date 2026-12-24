@@ -1144,7 +1144,6 @@ export class Engine {
     if (this.inventoryRunning(conn)) return no('A scan is running. Try again when it is done.');
     this.stopRunsFor('Tape B’s driver is being checked.');
     this.stopConsoleFor('Tape B’s driver is being checked.');
-    let finished = false;
     const r = await this.runJob(conn, 'align', 'Tape B’s light type', async (job, submit) => {
       // Its buttons may have been used since, so what this app lit before does not count.
       for (const n of TAPE_B_ADDRESSES) conn.lit.delete(n);
@@ -1172,8 +1171,8 @@ export class Engine {
         );
         delete conn.asked;
       });
-      if (job.aborted) return;
-      if (conn.tapeB.held) return;
+      if (job.aborted) return false;
+      if (conn.tapeB.held) return true;
       // In C5 only the plain dimmers at 2 to 5 are read again: they were its outputs, and have gone.
       const again = TAPE_B_ADDRESSES.filter((n) => {
         if (this.tapeB === '5C' || n === TAPE_B) return true;
@@ -1183,7 +1182,7 @@ export class Engine {
       const here: number[] = [];
       const stopped = (): boolean => job.aborted;
       for (const n of again) {
-        if (stopped()) return;
+        if (stopped()) return false;
         conn.facts.delete(n);
         conn.profiles.delete(n);
         if (await scanAddress(n, conn.governor, submit)) here.push(n);
@@ -1191,11 +1190,11 @@ export class Engine {
       conn.found = [...conn.found.filter((n) => !again.includes(n)), ...here].sort((a, b) => a - b);
       this.emit();
       await this.settleIn(conn, job, submit, here, true);
-      finished = !job.aborted;
+      return !stopped();
     });
     // It matched, and was stopped before its safety profile was written. A driver changed at its
     // buttons has no MAX LEVEL of ours, so it is held until a check gets to the end.
-    if (!finished && !conn.tapeB.held && this.hwConn === conn)
+    if (!(r.ok && r.value) && !conn.tapeB.held && this.hwConn === conn)
       this.holdUnsure(conn, { kind: 'unsure', what: 'the check did not finish' });
     return r.ok ? OK : no(r.reason);
   }
@@ -1330,7 +1329,7 @@ export class Engine {
     const seen =
       levels === undefined
         ? { arc: 0, colour: { kind: 'none' as const } }
-        : lightNow(f.order, asked, levels);
+        : lightNow(f.order, asked, levels, this.ceiling);
     // A light that went dark keeps the colour it had.
     const light = seen.arc > 0 ? seen : { arc: 0, colour: asked?.light.colour ?? seen.colour };
     return { light, levels, last: light.arc > 0 ? light : conn.last };
@@ -1373,7 +1372,16 @@ export class Engine {
           others: hit.filter((d) => d.address !== f.address).map((d) => d.address),
         };
       },
-      this.dimStep(conn, f),
+      {
+        dim: this.dimStep(conn, f),
+        // UP and DOWN take 200 ms themselves, so a held dim is not a fade.
+        fading: f.outputs.some(
+          (n) =>
+            (conn.governor.shadow.byShortAddress(n)?.gear.settlesAt() ?? 0) >
+            this.clock.now() + UP_DOWN_MS,
+        ),
+        unfaded: (c) => this.unfaded(conn, f, c),
+      },
     );
   }
 
@@ -1401,7 +1409,7 @@ export class Engine {
       left.levels.some((v) => v > 0)
     ) {
       if (asked !== undefined && same(asked.levels, left.levels)) conn.last = asked.light;
-      else this.keepAsked(conn, lightNow(f.order, asked, left.levels), left.levels);
+      else this.keepAsked(conn, lightNow(f.order, asked, left.levels, this.ceiling), left.levels);
     }
     const levels = f.outputs.map((n) => conn.governor.heading(n));
     if (levels.every((v) => v !== undefined)) conn.left = { tx, levels };
@@ -1615,6 +1623,7 @@ export class Engine {
                 source,
                 () => this.clock.now(),
                 (ms) => this.wait(ms),
+                this.mixUnder(c, arc),
               )
             : raiseCeiling(c.governor, arc, submit, source, confirmed),
         );
@@ -1640,6 +1649,20 @@ export class Engine {
         `The ceiling is now arc level ${String(arc)}, but MAX LEVEL did not take on ${failed.join(', ')}. Write the safety profile again.`,
       );
     return OK;
+  }
+
+  /**
+   * What each of tape B's outputs comes down to in 5C when the ceiling is lowered. Cut one by one, the
+   * brighter ones would lose more and the colour would change.
+   */
+  private mixUnder(conn: Conn, ceiling: number): (n: number) => number | undefined {
+    return (n) => {
+      const f = this.fitting(conn);
+      const i = f?.outputs.indexOf(n) ?? -1;
+      if (f === undefined || i < 0) return undefined;
+      const { light, levels } = this.fiveNow(conn, f);
+      return levels === undefined ? undefined : levelsFor(f.order, light, ceiling).levels[i];
+    };
   }
 
   unlock(u: Unlock, source: Source, confirmed: boolean): Outcome {
@@ -1774,11 +1797,17 @@ export class Engine {
         const label = intent.label ?? intent.commands.map(commandText).join(', ');
         const f = intent.light === true ? this.fitting(conn) : undefined;
         // A command to all is worked out light by light, so the lights have to be known.
+        // OFF is the same for every light, so it goes at any time.
         const wide = intent.commands.some(
-          (c) => c.address !== undefined && c.address.kind !== 'short',
+          (c) => c.address !== undefined && c.address.kind !== 'short' && c.id !== 'OFF',
         );
         if (f !== undefined && wide && !conn.scanned)
-          return { ok: false, reason: 'The drivers are still being read. Try again in a moment.' };
+          return {
+            ok: false,
+            reason: this.inventoryRunning(conn)
+              ? 'The drivers are still being read. Try again in a moment.'
+              : 'The drivers have not all been read. Choose Scan again on the Devices page.',
+          };
         if (f !== undefined)
           return this.inTurn(conn, async () => {
             const o = this.forOutputs(conn, f, intent.commands);
@@ -2033,6 +2062,11 @@ export class Engine {
       const end = planFrames(framesForAll(all), 0, conn.governor.timing).at(-1)?.end ?? Infinity;
       if (end <= DAPC_SEQUENCE_MS) return all;
     }
+    return this.unfaded(conn, f, cmds);
+  }
+
+  /** Changes to tape B's outputs, with a fade that is set on any of them taken off first. */
+  private unfaded(conn: Conn, f: Fitting, cmds: Command[]): Command[] {
     const fades = f.outputs.some((n) => {
       const g = conn.governor.shadow.byShortAddress(n)?.gear.snapshot();
       return g !== undefined && (g.fadeTime > 0 || g.extendedFade > 0);

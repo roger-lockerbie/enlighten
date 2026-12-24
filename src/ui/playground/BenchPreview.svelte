@@ -24,7 +24,11 @@
         : l.colourType === 'tc';
     const colour = tc
       ? `${String(Math.round(mirekToKelvin(l.mirek)))} K`
-      : `channels ${l.channels.slice(0, l.labels.filter((t) => t !== 'unused').length).join(' ')}`;
+      : `channels ${l.channels
+          .slice(0, l.labels.filter((t) => t !== 'unused').length)
+          // A channel the driver does not have.
+          .filter((v) => v !== 255)
+          .join(' ')}`;
     return `${level}  ${colour}${l.fading ? ', fading' : ''}`;
   }
 </script>

@@ -55,6 +55,7 @@
   let message = $state<{ state: ChipKind; text: string } | undefined>(undefined);
   let editedAt = -Infinity;
   let synced = false;
+  let colourSynced = false;
 
   $effect(() => {
     const l = light;
@@ -67,9 +68,14 @@
     const quiet = performance.now() - editedAt > 1500;
     if (!synced || (live && quiet)) {
       arc = Math.round(l.target);
+      synced = true;
+    }
+    // Which channels the driver has is known once it has been read. Before that, those it does not
+    // have look full, and Commit would send them back as white.
+    if (facts !== undefined && (!colourSynced || (live && quiet))) {
       mirek = l.mirek > 0 ? l.mirek : Math.round((coolest + warmest) / 2);
       channels = [...l.channels];
-      synced = true;
+      colourSynced = true;
     }
   });
 

@@ -371,6 +371,132 @@ describe('the same light in C5 and in 5C (app review)', () => {
     b.engine.dispose();
   });
 
+  /** Red, green and blue as shares of the brightest, from what the tape puts out. */
+  const mix = (b: B) => {
+    const u = b.sim.unitsOf('B');
+    const out =
+      u.length === 1
+        ? (u[0]?.gear.outputAt(b.clock.now()).terminals ?? []).slice(0, 3)
+        : u.map((x) => arcToFraction(Math.round(x.gear.finalLevel())) || 0).slice(0, 3);
+    const top = Math.max(...out, 1e-9);
+    return out.map((v) => Math.round((v / top) * 50) / 50);
+  };
+
+  it.each(['C5', '5C'] as const)(
+    'comes on in a colour picked while it was off in %s',
+    async (type) => {
+      const b = await bench({ tapeB: type });
+      await b.ask(colour(150, RED));
+      await b.ask(cmd('OFF'));
+      await b.ask({ kind: 'apply', address: 1, channels: BLUE });
+      await b.ask(cmd('GO_TO_LAST_ACTIVE_LEVEL'));
+      expect(b.light()?.target).toBe(150);
+      expect(mix(b)).toEqual([0, 0, 1]);
+      b.engine.dispose();
+    },
+  );
+
+  it.each(['C5', '5C'] as const)(
+    'stops a fade when it is dimmed during one in %s',
+    async (type) => {
+      const b = await bench({ tapeB: type });
+      await b.ask({ ...colour(200, RED), fade: { kind: 'extended', value: 0 } } as Intent);
+      await b.ask({ kind: 'apply', address: 1, arc: 3, fade: { kind: 'standard', value: 7 } });
+      await b.clock.advance(2000);
+      const at = b.light()?.level ?? 0;
+      expect(at).toBeGreaterThan(20);
+      await b.ask(cmd('UP'));
+      await b.clock.advance(10_000);
+      const after = b.light()?.level ?? 0;
+      expect(Math.abs(after - at)).toBeLessThan(15);
+      b.engine.dispose();
+    },
+  );
+
+  it.each(['C5', '5C'] as const)(
+    'keeps its colour through a held dim with a fade set in %s',
+    async (type) => {
+      const b = await bench({ tapeB: type });
+      const orange = {
+        ...colour(4, [254, 60, 0, 0, 0, 255]),
+        fade: { kind: 'standard', value: 4 },
+      };
+      await b.ask(orange as Intent);
+      await b.clock.advance(5000);
+      for (let i = 0; i < 12; i++) {
+        void b.engine.request(cmd('UP'), 'ui');
+        await b.clock.advance(200);
+      }
+      await b.clock.advance(5000);
+      expect(b.light()?.target).toBeGreaterThan(70);
+      expect(mix(b)[1]).toBeCloseTo(60 / 254, 1);
+      b.engine.dispose();
+    },
+  );
+
+  it.each(['C5', '5C'] as const)(
+    'keeps its colour when the ceiling is lowered in %s',
+    async (type) => {
+      const b = await bench({ tapeB: type });
+      await b.ask(colour(200, [254, 100, 0, 0, 0, 255]));
+      const before = mix(b);
+      expect(await b.drive(b.engine.setCeiling(120, 'ui'))).toEqual({ ok: true });
+      await b.settle();
+      // Its two channels together stay under the ceiling, so the light is a little below it.
+      expect(Math.abs((b.light()?.target ?? 0) - 107)).toBeLessThan(3);
+      expect(mix(b)[1]).toBeCloseTo(before[1] ?? 0, 1);
+      await b.ask(cmd('OFF'));
+      await b.ask(cmd('GO_TO_LAST_ACTIVE_LEVEL'));
+      expect(Math.abs((b.light()?.target ?? 0) - 107)).toBeLessThan(3);
+      expect(mix(b)[1]).toBeCloseTo(before[1] ?? 0, 1);
+      b.engine.dispose();
+    },
+  );
+
+  it('does not take a scene for a dimmer light turned up past the ceiling', async () => {
+    const b = await bench();
+    const look = { name: 'Red', arc: 200, colour: { kind: 'rgbwaf', channels: RED } } as const;
+    await b.drive(b.engine.sceneWrite(1, 4, look, 'ui'));
+    await b.ask(colour(200, [60, 0, 0, 0, 0, 255]));
+    await b.drive(b.engine.sceneRecall(short(1), 4, undefined, 'ui'));
+    expect(b.light()).toMatchObject({ target: 200, channels: [254, 0, 0, 0, 0, 0] });
+    await b.ask(cmd('OFF'));
+    await b.ask(cmd('GO_TO_LAST_ACTIVE_LEVEL'));
+    expect(b.levels()).toEqual([200, 0, 0, 0, 0]);
+    b.engine.dispose();
+  });
+
+  it('dims a mix at the ceiling from the first press', async () => {
+    const b = await bench();
+    await b.ask(colour(220, [254, 80, 80, 200, 0, 255]));
+    const before = b.levels();
+    await b.ask(cmd('STEP_DOWN'));
+    expect(b.levels()).not.toEqual(before);
+    const once = b.levels();
+    await b.ask(cmd('DOWN'));
+    await b.clock.advance(300);
+    expect((once[0] ?? 0) - (b.levels()[0] ?? 0)).toBeGreaterThan(6);
+    b.engine.dispose();
+  });
+
+  it('is switched off with the others at any time, before the scan and after one that was stopped', async () => {
+    const b = simEngine({ tapeB: '5C' });
+    const all = (id: string, value?: number): Intent => ({
+      kind: 'commands',
+      commands: [{ id, address: broadcast, ...(value === undefined ? {} : { value }) }],
+      light: true,
+    });
+    await b.drive(b.engine.request({ kind: 'apply', address: 1, arc: 100 }, 'ui'));
+    expect(await b.drive(b.engine.request(all('OFF'), 'ui'))).toMatchObject({ ok: true });
+    expect(b.sim.unitsOf('B').every((u) => u.gear.finalLevel() === 0)).toBe(true);
+    await b.drive(b.engine.panic());
+    b.engine.resume('ui');
+    await b.settle();
+    const r = await b.drive(b.engine.request(all('DAPC', 90), 'ui'));
+    if (!r.ok) expect(r).toMatchObject({ reason: expect.stringContaining('Scan again') as string });
+    b.engine.dispose();
+  });
+
   it('leaves the bottom by single steps, whites and all', async () => {
     const b = await bench();
     await b.ask({ kind: 'apply', address: 1, arc: 0, mirek: 302 });

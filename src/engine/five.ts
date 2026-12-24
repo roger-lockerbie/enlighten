@@ -19,6 +19,7 @@ import {
   WHITE_LIMITS,
   type Fitting,
   type LightState,
+  highestArc,
 } from '../design/fitting.ts';
 import type { LookColour } from '../design/look.ts';
 import type { PlanRow } from '../design/plan.ts';
@@ -112,7 +113,13 @@ function askedBy(c: Command, now: Now, ceiling: number): Ask | undefined {
     case 'DAPC':
       return c.value === undefined ? undefined : { arc: c.value };
     case 'GO_TO_LAST_ACTIVE_LEVEL':
-      return on ? undefined : (last ?? { arc: ceiling });
+      // The level it last had, in the colour it has now: one may have been picked while it was off.
+      return on
+        ? undefined
+        : {
+            arc: last?.arc ?? ceiling,
+            colour: light.colour.kind === 'none' ? last?.colour : light.colour,
+          };
     case 'RECALL_MAX_LEVEL':
       return { arc: ceiling };
     case 'ON_AND_STEP_UP':
@@ -139,18 +146,21 @@ function askedBy(c: Command, now: Now, ceiling: number): Ask | undefined {
  * The light that five levels make, given what was last asked for. Levels are on a log scale, so
  * outputs that have all moved by as many levels hold the same mix, brighter or dimmer. That keeps the
  * exact colour through a held dim, where working it out from whole levels each time would let it drift.
+ * A light above the ceiling cannot be what they hold, so then it is worked out from the levels.
  */
 export function lightNow(
   order: Fitting['order'],
   asked: { readonly light: LightState; readonly levels: readonly number[] } | undefined,
   levels: readonly number[],
+  ceiling: number,
 ): LightState {
   if (asked !== undefined && asked.light.arc > 0) {
     const lit = levels.flatMap((v, i) => (v > 0 ? [v - (asked.levels[i] ?? 0)] : []));
     const by = lit[0];
     const sameOnes = levels.every((v, i) => v > 0 === (asked.levels[i] ?? 0) > 0);
-    if (by !== undefined && sameOnes && lit.every((d) => d === by) && asked.light.arc + by > 0)
-      return { arc: Math.min(254, asked.light.arc + by), colour: asked.light.colour };
+    const arc = asked.light.arc + (by ?? 0);
+    if (sameOnes && lit.every((d) => d === by) && arc > 0 && arc <= ceiling)
+      return { arc, colour: asked.light.colour };
   }
   return lightFrom(order, levels);
 }
@@ -186,18 +196,30 @@ function stepFive(
   ceiling: number,
   dim: number,
 ): { commands: Command[] | undefined; light: LightState; levels: readonly number[] } | undefined {
-  const by = stepOf(id, now.light.arc, dim);
-  if (by === undefined || now.light.arc <= 0) return undefined;
+  // A mix at the ceiling is held below the level asked for. A step starts from what is lit.
+  const at = Math.min(now.light.arc, highestArc(now.light.colour, ceiling));
+  const by = stepOf(id, at, dim);
+  if (by === undefined || at <= 0) return undefined;
   const least = id === 'STEP_DOWN_AND_OFF' ? 0 : 1;
-  const arc = clamp(now.light.arc + by, least, ceiling);
+  const arc = clamp(at + by, least, ceiling);
   const light = { arc, colour: now.light.colour };
   const { levels } = levelsFor(f.order, light, ceiling);
   const was = now.levels;
   const together =
     was !== undefined &&
-    arc === now.light.arc + by &&
+    arc === at + by &&
     levels.every((v, i) => (v === 0 && was[i] === 0) || v - (was[i] ?? 0) === by);
   return { commands: together ? undefined : levelCommands(f, levels, was), light, levels };
+}
+
+/** What a step up or down depends on in the driver. */
+export interface Steps {
+  /** How many levels UP or DOWN moves an output. */
+  readonly dim: number;
+  /** True while an output is still fading. */
+  readonly fading: boolean;
+  /** The same commands, with a fade time that would make them lag taken off first. */
+  readonly unfaded: (c: Command[]) => Command[];
 }
 
 /**
@@ -212,7 +234,7 @@ export function toOutputs(
   commands: readonly Command[],
   ceiling: number,
   reach: (a: Address) => { readonly mine: boolean; readonly others: readonly number[] },
-  dim = 9,
+  steps: Steps = { dim: 9, fading: false, unfaded: (c) => c },
 ): { commands: Command[]; light?: LightState; levels?: readonly number[] } {
   const out: Command[] = [];
   let state: Now = now;
@@ -239,14 +261,15 @@ export function toOutputs(
       changed = true;
       continue;
     }
-    const step = stepFive(f, state, c.id, ceiling, dim);
+    // A step during a fade stops the fade where it is, which only the driver can do.
+    const step = steps.fading ? undefined : stepFive(f, state, c.id, ceiling, steps.dim);
     if (step !== undefined) {
       state = { ...state, light: step.light, levels: step.levels };
       if (step.light.arc > 0) state = { ...state, last: step.light };
       changed = true;
       if (step.commands !== undefined) {
         if (!own) for (const n of reach(a).others) out.push({ ...c, address: short(n) });
-        out.push(...step.commands);
+        if (step.commands.length > 0) out.push(...steps.unfaded(step.commands));
         continue;
       }
     }

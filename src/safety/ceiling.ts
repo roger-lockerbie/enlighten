@@ -55,6 +55,9 @@ export async function sendFresh(
  * MAX LEVEL lands there at once, and the DAPC holds gear that does not. All addresses are tried as one
  * transaction, which the flash limit counts once for the room. If the governor will not take that,
  * each address is tried alone, and if it will not take the MAX LEVEL write either, the hold goes alone.
+ *
+ * `under` gives what an address should come down to when it is one of several outputs of one light, so
+ * that they come down together and the colour stays.
  */
 export async function lowerCeiling(
   governor: Governor,
@@ -63,6 +66,7 @@ export async function lowerCeiling(
   source: Source,
   now: () => number,
   wait: (ms: number) => Promise<void>,
+  under: (n: number) => number | undefined = () => undefined,
 ): Promise<CeilingChange> {
   if (arc > governor.ceilingArc)
     return { ok: false, reason: 'That is not lower than the ceiling.' };
@@ -79,6 +83,11 @@ export async function lowerCeiling(
     if (unit === undefined) return undefined;
     const at = now();
     const final = unit.gear.finalLevel();
+    const share = under(n);
+    if (share !== undefined && final >= 1 && share < Math.round(final))
+      return share < 1
+        ? { id: 'OFF', address: short(n) }
+        : { id: 'DAPC', address: short(n), value: share };
     if (!governor.overCeiling(n, at) && final <= arc && unit.gear.levelAt(at) <= arc)
       return undefined;
     // Fading to off already: OFF ends the fade now. Otherwise the level it is heading for, at most
