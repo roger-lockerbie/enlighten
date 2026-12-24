@@ -29,7 +29,8 @@ Tape B is address 1 everywhere in the app, in both light types. Saved looks, seq
 
 - An output gives the level's light times its channel's share, as the driver does in C5. A colour temperature shares the light between the two whites with the total held.
 - White and colour together use the RGBWAF colour that designs could hold already: W is the warm white and A is the cool white.
-- Many lights give the same five levels, so the engine remembers the light last asked for and shows it while the levels still match.
+- Many lights give the same five levels, so the engine remembers the light last asked for and shows it while the levels still match. When something else changes the levels, such as a scene or a raw frame, the light is worked out from them, and that is the one ON brings back. Outputs that have all moved by as many levels hold the same mix, so the colour is kept exactly through a dim.
+- A step up or down moves the light, not each output. While the outputs move together it is one frame to the group. Near the bottom and at the ceiling the five levels are sent, so the colour comes back on the way up.
 - Only the outputs that change are sent, and the ones that rise go first, so the light does not dip on the way.
 
 DALI commands typed by name or as raw frames still go to the address they name. That is how each output can be reached alone.
@@ -50,7 +51,9 @@ The app asks addresses 1 to 5 what they are when it connects, when a scan is ask
 - A silent address is asked three times before it counts as empty. If a reply stays lost, the answer is "not known" and never "different".
 - When the setting changes with hardware connected, the real tape is switched off and held at once, and looked at when no scan is running.
 - While the driver and the setting differ, `governor.holdAddresses` lets nothing but OFF reach tape B, and the page gives the button steps.
-- Once they agree, the app sends OFF, reads the driver and writes the safety profile to every address it has.
+- Once they agree, the app sends OFF while tape B is still held, then lets it go, reads the driver and writes the safety profile to every address it has. A light that a person sets after that is left on.
+- A check that is stopped or loses a reply changes nothing. What was held stays held, and Resume after a panic runs the check again.
+- A driver that is left alone and lit is switched off, at every address it has or with none.
 
 ### Groups and scenes
 

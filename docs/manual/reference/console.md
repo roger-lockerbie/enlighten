@@ -45,13 +45,13 @@ Device type commands get ENABLE DEVICE TYPE added. Commands the standard sends t
 
 In 5C tape B's driver is five plain dimmers at addresses 1 to 5. [Tape B in C5 and 5C](../guide/15-tape-b.md) is about choosing it.
 
-| You type                                                                                                                     | It reaches                                                                   |
-| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `level`, `off`, `on`, `tc`, `rgb`, `fade`, `scene` or `group` with address 1, or with a group or `all` that has tape B in it | Tape B as one light. The app works out the five levels                       |
-| The same with address 2, 3, 4 or 5                                                                                           | That output alone                                                            |
-| A DALI command by name, such as `dapc 1 120`, or `raw`                                                                       | The address in it and nothing else. Address 1 is then the first output alone |
-| `query 1`                                                                                                                    | The first output. `devices` lists tape B as one light                        |
-| `reset 1`                                                                                                                    | The first output alone                                                       |
+| You type                                                                                                                     | It reaches                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `level`, `off`, `on`, `tc`, `rgb`, `fade`, `scene` or `group` with address 1, or with a group or `all` that has tape B in it | Tape B as one light. The app works out the five levels                                                                        |
+| The same with address 2, 3, 4 or 5                                                                                           | That output alone                                                                                                             |
+| A DALI command by name, such as `dapc 1 120`, or `raw`                                                                       | The address in it and nothing else. Address 1 is then the first output alone                                                  |
+| `query 1`, or `fade 1` with no time                                                                                          | Each of the five outputs in turn. `query 1 tc` says that they hold no colour temperature. `devices` lists tape B as one light |
+| `reset 1`                                                                                                                    | The first output alone                                                                                                        |
 
 `rgb` takes the two whites after the colour, as `w` for warm white and `a` for cool white. One you leave out is off:
 

@@ -2,7 +2,7 @@
 
 Enlighten is a browser app for designing and testing DALI lighting on a two-tape test bench. It has a simulator of the bench's driver (a Skydance DA5-L), a rendered hallway that estimates how the light might look, and a path to the real tapes through a hasseb USB DALI Master. It can drive the simulator, the hardware, or both at once.
 
-Every command to a simulated or real driver goes through one safety governor. It keeps any light, and the room, from flashing more than three times in a second, because flashing light can trigger seizures. It holds a brightness ceiling, and it backs a Panic button that turns everything off.
+Every command to a simulated or real driver goes through one safety governor. It keeps any light, and the room, from flashing more than three times in a second, because flashing light can trigger seizures. One case is still open: a colour change on tape B in its 5C light type can flash once on its way, and that is not counted ([S12b-1](docs/SECURITY_FINDINGS.md)). It holds a brightness ceiling, and it backs a Panic button that turns everything off.
 
 ## What works and what has not been tried
 

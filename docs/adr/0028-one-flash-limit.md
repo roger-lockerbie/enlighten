@@ -44,7 +44,7 @@ No light, and not the room, makes more than three full flashes in any one second
 
 It counts changes, not samples:
 
-- A **change** is what one transaction does to a light: the light just before its first command, and the light it is heading for after its last. A colour with its level is one change, however many frames it takes. A second level or a second colour for the same output in one transaction starts another change, so a transaction cannot hide a flash in itself.
+- A **change** is what one transaction does to a light: the light just before its first command, and the light it is heading for after its last. A colour with its level is one change, however many frames it takes. A second level or a second colour for the same output in one transaction starts another change. So does a level that brings in a waiting colour when another colour follows it.
 - A **turn** is a change that takes the light the other way from the turn before, by 10% or more of the brighter light. Two turns make a flash.
 - A transaction that would make a seventh turn in one second is refused with the time at which it would pass.
 - A fade that the next change cuts short counts for the part that ran. A colour fade that dips on its way is still one change.
@@ -52,7 +52,7 @@ It counts changes, not samples:
 - In the room, what a change does at once counts as well as its end, because another light may be fading the other way.
 - A transaction that only switches off is never refused.
 
-Gear the scan could not read counts one turn for each command that reaches it. So does gear the scan may have missed, for a group or a broadcast, until a scan settles it. A frame that fails on its way leaves the gear unread, and in every group if the frame could change its groups.
+Gear the scan could not read counts one turn for each command that reaches it. So does gear the scan may have missed, for a group or a broadcast, until a scan settles it. When one of tape B's five outputs is unread, the five count as one unread light. A frame that fails on its way leaves the gear unread, and in every group if the frame could change its groups.
 
 `src/safety/rate/flash.ts` is the whole of it.
 
@@ -72,6 +72,12 @@ It stops nothing except strobing, so it costs the bench nothing. At six frames a
 - A driver that had no power during the scan can react to a group command without being counted.
 - Switching off can add to a flash already under way. In the room it can make a fourth, when two lights are switched off one after the other while a third fades up. It cannot go on, because a light has to come on again first.
 - On the hasseb, where a frame goes out between its write and its report is not known. Turns are timed by the report, so seven turns noted over a second can have been up to about 0.15 s closer together on the tape.
+
+## Open: a flash inside one colour change in 5C
+
+In 5C a colour is up to five frames, and a change is counted from its start to its end. Going from one white to the other at one level, the output that rises goes first, so the light doubles and comes back. That is a full flash, and the limit does not see it. Swapped as fast as the hasseb goes, the two whites made 3.5 to 4 flashes in the worst second. With frames sent faster it would be many more.
+
+It could be counted: a turn inside a transaction when one frame reverses the light by 10% or more. That would hold such swaps to three a second, and nothing slower. The list the owner approved says one colour change is one change, so this waits for the owner (`docs/SECURITY_FINDINGS.md` S12b-1). It has to be settled before faster sending is built.
 
 ## How it is tested
 

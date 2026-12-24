@@ -43,37 +43,42 @@ The governor's messages are the same as on the simulator. These are the connecti
 
 ## From the console
 
-| It says                                                      | Means                                                                                                                                                              |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Unknown command`                                            | Not a command of either kind. `help -k <word>` to find one                                                                                                         |
-| `names commands for more than one device type`               | Put `dt6-` or `dt8-` in front                                                                                                                                      |
-| `needs an address`                                           | Give one, or set a default with `use`                                                                                                                              |
-| `A script is running`, `A line is still running`             | Ctrl-C stops it                                                                                                                                                    |
-| `cannot be used in a script`                                 | The command is for a person at the console                                                                                                                         |
-| `explain covers commands that send DALI frames themselves`   | `explain` does not list what `scan`, `cap`, `panic` and the like send                                                                                              |
-| `which C5 cannot light at once: it shows the nearest colour` | A note, not a refusal. The line had white and colour together, and tape B is in C5                                                                                 |
-| `Tape B is left alone until its driver is in`                | Its driver is not in the light type the app is set to. The Devices page says what to do                                                                            |
-| `no reply`                                                   | No driver answered. The address may be empty                                                                                                                       |
-| `A colour may be loaded in the driver and not activated`     | `scene store` reads the colour that is lit, and the driver cannot say it for sure while another colour waits. Send the colour again with `tc` or `rgb`, then store |
-| `A fade is running. Store the scene once it has finished`    | `scene store` hands the lit colour to the driver, which would stop a colour fade.                                                                                  |
-| `framing error`                                              | More than one driver answered at once: a query to a group or to all                                                                                                |
-| `fault:`                                                     | The transport failed. The frame may or may not have reached the bus, so the app treats what it could have changed as unknown                                       |
+| It says                                                         | Means                                                                                                                                                              |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Unknown command`                                               | Not a command of either kind. `help -k <word>` to find one                                                                                                         |
+| `names commands for more than one device type`                  | Put `dt6-` or `dt8-` in front                                                                                                                                      |
+| `needs an address`                                              | Give one, or set a default with `use`                                                                                                                              |
+| `A script is running`, `A line is still running`                | Ctrl-C stops it                                                                                                                                                    |
+| `cannot be used in a script`                                    | The command is for a person at the console                                                                                                                         |
+| `explain covers commands that send DALI frames themselves`      | `explain` does not list what `scan`, `cap`, `panic` and the like send                                                                                              |
+| `which C5 cannot light at once: it shows the nearest colour`    | A note, not a refusal. The line had white and colour together, and tape B is in C5                                                                                 |
+| `Tape B is left alone until its driver is in`                   | Its driver is not in the light type the app is set to. The Devices page says what to do                                                                            |
+| `Tape B's driver is being checked. Try again in a few seconds.` | The app is looking at the driver. Wait for the Devices page to say what it found                                                                                   |
+| `The drivers are still being read. Try again in a moment.`      | A command to a group or to all, with tape B in 5C, before the scan is over. Address 1 on its own works at once                                                     |
+| `is fading. Write the look once it has finished.`               | Writing a slot would stop the fade                                                                                                                                 |
+| `In C5 the two whites share one level`                          | A note. `rgb` set the whites below full without a level, and C5 has no level for each white. Set one with `level`                                                  |
+| `no reply`                                                      | No driver answered. The address may be empty                                                                                                                       |
+| `A colour may be loaded in the driver and not activated`        | `scene store` reads the colour that is lit, and the driver cannot say it for sure while another colour waits. Send the colour again with `tc` or `rgb`, then store |
+| `A fade is running. Store the scene once it has finished`       | `scene store` hands the lit colour to the driver, which would stop a colour fade.                                                                                  |
+| `framing error`                                                 | More than one driver answered at once: a query to a group or to all                                                                                                |
+| `fault:`                                                        | The transport failed. The frame may or may not have reached the bus, so the app treats what it could have changed as unknown                                       |
 
 ## From the planner
 
-| It says                                                           | Means                                                                                                |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `The governor would refuse` and a rule                            | Check or Run found a change the governor would not send. Nothing ran                                 |
-| `is off. Set a level first`                                       | An effect moves around the level a light is at                                                       |
-| `it shows the nearest colour`                                     | A note. A step has white and colour together, and tape B is in C5. The plan runs                     |
-| `is scaled down to it, with its hue kept`                         | A note. The outputs of a mix add up to more than the ceiling, so all are lowered together            |
-| `of the frames the bus carries`                                   | The plan needs more than the bus has, so its changes run late. Use fewer drivers or a slower setting |
-| `The longest a change waits`                                      | Changes queue behind each other, by the time it gives                                                |
-| `Panic is on. Resume first.`                                      |                                                                                                      |
-| `Stopped: Stopped by a person.`                                   | Stop was chosen                                                                                      |
-| `Tape B's light type changed`, `Tape B's driver is being checked` | Why a run or a script stopped. Start it again when the top bar says verified                         |
-| `Stopped at a refusal`                                            | On a run, the governor turned a change away. A run waits up to half a second for one change          |
-| A time by the wall clock, in the report                           | The run's own clock and the wall clock differ by more than a second: the page was suspended          |
+| It says                                                           | Means                                                                                                                             |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `The governor would refuse` and a rule                            | Check or Run found a change the governor would not send. Nothing ran                                                              |
+| `is off. Set a level first`                                       | An effect moves around the level a light is at                                                                                    |
+| `it shows the nearest colour`                                     | A note. A step has white and colour together, and tape B is in C5. The plan runs                                                  |
+| `is scaled down to it, with its hue kept`                         | A note. The outputs of a mix add up to more than the ceiling, so all are lowered together                                         |
+| `of the frames the bus carries`                                   | The plan needs more than the bus has, so its changes run late. Use fewer drivers or a slower setting                              |
+| `The longest a change waits`                                      | Changes queue behind each other, by the time it gives                                                                             |
+| `Panic is on. Resume first.`                                      |                                                                                                                                   |
+| `Stopped: Stopped by a person.`                                   | Stop was chosen                                                                                                                   |
+| `Tape B's light type changed`, `Tape B's driver is being checked` | Why a run or a script stopped. Start it again when the top bar says verified                                                      |
+| `Tape B was left alone.`                                          | At the end of how a run went. Its changes for tape B were not sent, because its driver is not in the light type the app is set to |
+| `Stopped at a refusal`                                            | On a run, the governor turned a change away. A run waits up to half a second for one change                                       |
+| A time by the wall clock, in the report                           | The run's own clock and the wall clock differ by more than a second: the page was suspended                                       |
 
 ## From the Devices page
 

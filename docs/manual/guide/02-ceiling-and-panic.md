@@ -53,7 +53,7 @@ The reply says what happened: the level was sent as the ceiling, and the line is
 The driver holds the ceiling too. The app wrote it as MAX LEVEL, so a level from somewhere else on the bus is limited by the driver itself, once that driver is verified. For a colour tape, the part of the ceiling that counts its channels is held by the app alone. That is why the top bar counts verified drivers (3): a driver is verified when the value it stores has been read back and matches.
 
 > [!NOTE] What the ceiling is not
-> The ceiling is a comfort limit. The safety control is the flash limit: no light, and not the room as a whole, flashes more than three times in any one second. It holds nothing slower than that, and nothing raises it. The ceiling can be raised by a deliberate action, and a RESET removes it from a driver, which is why RESET is blocked unless you unlock it.
+> The ceiling is a comfort limit. The safety control is the flash limit: no light, and not the room as a whole, flashes more than three times in any one second. It holds nothing slower than that, and nothing raises it. It does not count what happens inside one colour change of tape B in 5C, which [chapter 15](15-tape-b.md#what-it-costs-in-5c) describes. The ceiling can be raised by a deliberate action, and a RESET removes it from a driver, which is why RESET is blocked unless you unlock it.
 
 ## Panic, and coming back
 

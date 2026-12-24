@@ -80,7 +80,7 @@ White and colour add up, so a pastel reaches the ceiling at a lower level than a
 
 In the look editor, choose "Colour and white" as the kind of colour. It has the same picker and the same two white sliders, in either light type.
 
-Write the look to a slot of tape B and the driver keeps it as five levels, one in each output. All five are read back, so in 5C the app knows the colour as well as the level, and nothing is marked "assumed".
+Write the look to a slot of tape B and the driver keeps it as five levels, one in each output. All five are read back, so in 5C the app knows the colour as well as the level, and nothing is marked "assumed". If something else stored another colour there at the same level, the slot is marked as a mismatch.
 
 ## What C5 makes of a mix
 
@@ -124,7 +124,7 @@ On the driver, hold both buttons until the light type shows, then press both aga
 
 ## What it costs in 5C
 
-A colour in 5C is one frame for each output that changes, up to five. Through the hasseb that is about 0.8 s, and the outputs change one after another. A colour with its level in C5 takes a little longer to send, about 1 s, but there the tape changes once, when the last frame arrives. In 5C the app sends the outputs that get brighter first, so the light does not dip on the way.
+A colour in 5C is one frame for each output that changes, up to five. Through the hasseb that is about 0.8 s, and the outputs change one after another. A colour with its level in C5 takes a little longer to send, about 1 s, but there the tape changes once, when the last frame arrives. In 5C the app sends the outputs that get brighter first, so the light does not dip on the way. It goes up instead: from warm white to cool white at one level, the tape is about twice as bright for a moment. The flash limit does not count that, so do not swap the two back and forth quickly in front of anyone who may be sensitive to flashing light.
 
 | To help with this                  | The app                                                                                                               |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -159,7 +159,7 @@ To change the driver:
 
 Be ready for step 4. The driver has forgotten its MAX LEVEL, so nothing holds the tape below full. If you want it dark before you set the address, choose "Check again" at that point as well: the app finds a driver with no address and sends it OFF.
 
-After step 6 the app sends OFF to tape B, reads the driver and writes the safety profile to each address it has. Five addresses take a minute or more through the hasseb. When the top bar counts both drivers as verified, carry on.
+After step 6 the app sends OFF to tape B, reads the driver and writes the safety profile to each address it has. Five addresses take a minute or more through the hasseb. You can light the tape before that is over, and it stays lit. When the top bar counts both drivers as verified, carry on.
 
 Set the address to 01 for both light types. In 5C the driver takes that address and the four after it, so nothing else on the bus may be at 2 to 5.
 

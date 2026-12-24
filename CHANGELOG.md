@@ -29,6 +29,8 @@ Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer sl
 - A scene of a colour recalled on tape B kept its colour only until the next level. A "no change" colour left waiting in the driver after a slot write or the safety profile brought the other side back. It is cleared now, on both tapes.
 - An address that no longer answers a scan is no longer shown as verified.
 - An empty scene slot no longer makes the app forget the colour that is lit.
+- Writing a look to a slot, or the safety profile again, no longer stops a fade that is running. The slot write is refused until the fade ends.
+- The flash limit counts a waiting colour that a level brings in.
 
 ## Stage 12, not yet released
 
