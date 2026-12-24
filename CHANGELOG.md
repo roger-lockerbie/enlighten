@@ -14,7 +14,7 @@ Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer sl
 - In 5C the app says which address lights which colour, keeps the five outputs in group 15, and takes a colour fade of 4 s or longer by way of the colour half way.
 - A place to note the PWM frequency, which DALI can neither read nor set.
 - Effects and Sequences show the bus at the pace of the target in use, how long a change waits, and a warning when a plan needs more frames than the bus carries.
-- Check, and the line at the end of a run, say what the governor changed: a level lowered for the ceiling, or a fade to off that went off at once.
+- Check, and the line at the end of a run, say what the governor changed, and how often: a level lowered for the ceiling, or a fade to off that went off at once. A run that is stopped says it too.
 - `tools/pace_bench.py` and `tools/bench_5c.py`, for bench session 3 (`docs/BENCH_SESSION_3.md`), with a workspace to import.
 - The simulator models the DA5-L in 5C, and the fake hasseb has tape B in either light type.
 
@@ -36,6 +36,8 @@ Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer sl
 - Each light keeps what was asked for it last. A change that waited could go over a newer one: a scene for both tapes over a look for one of them, or a held slider value over a look. A slider's last value is no longer lost to a request that was refused, a step up or down, or a scene that leaves the light alone. In 5C a button for tape A no longer waits behind looks for tape B. A look for tape A that the flash limit holds while tape B is in 5C now waits, and is not lost.
 - The flash limit counts a driver that steps brighter while an earlier fade takes it down. Before, tape A could hide it. A level of 0 that would light a tape first is sent as OFF: from under its lowest level, or with a colour that waits and is too much for the limit or the ceiling.
 - The flash limit counts a waiting colour that a level brings in.
+- The flash limit counts what a new MIN or MAX LEVEL does to a light on a fade, and no longer forgets the flashes just before a transaction that takes more than a second. It dates the end of a fade right, and holds fewer changes that do not flash.
+- In 5C, OFF for tape B while its driver is being looked at reaches all five outputs. It went to one.
 - A driver changed at its buttons and scanned again is no longer taken as verified when its MAX LEVEL reads above the ceiling.
 - After "On" the app asks a light on Hardware for its level, once its fade is over. Before, dimming two tapes together could be held until a level was set.
 - The flash limit counts commands to an address that did not answer a scan, as its supply may be back.
