@@ -3,7 +3,7 @@ import { broadcast, group, short, type Address } from '../../dali/address.ts';
 import type { Command } from '../../dali/codec.ts';
 import { framesForAll, rgbwafCommands, tcCommands } from '../../dali/sequences.ts';
 import { da5l } from '../../sim/profile.ts';
-import { Simulator } from '../../sim/simulator.ts';
+import { Simulator, type SimUnit } from '../../sim/simulator.ts';
 import {
   breach,
   DARK,
@@ -187,8 +187,9 @@ describe('what counts as one change', () => {
     sim = Simulator.bench(),
     numbered = true,
     unsure: (c: Command) => readonly Unsure[] = () => [],
+    lightOf: (u: SimUnit) => string = (u) => u.id,
   ) {
-    let flashes = new FlashCount((u) => u.id);
+    let flashes = new FlashCount(lightOf);
     let at = 1000;
     txs.forEach((cmds, tx) => {
       for (const cmd of cmds) {
@@ -242,6 +243,32 @@ describe('what counts as one change', () => {
     const lit = [...blue, c('DAPC', b, 100)];
     expect(count([lit, [...red, c('DAPC', b, 200)], blue]).get('B red')).toBe(2);
     expect(count([lit, [...red, c('DAPC', b, 200), c('DAPC', b, 100)]]).get('B red')).toBe(2);
+    // White to red is darker and the level is far brighter: up as a whole, as the light before it was.
+    const white = [...rgbwafCommands(b, [254, 254, 254, 0, 0, 255], true), c('DAPC', b, 100)];
+    expect(count([white, [...red, c('DAPC', b, 200)]]).get('B brightness')).toBe(1);
+  });
+
+  it('in the room, a light that goes off while another fades up is a flash, and in one light it is not', () => {
+    const a = short(0);
+    const txs = [
+      [c('DAPC', short(1), 200)],
+      [c('DTR0', undefined, 9), c('SET_FADE_TIME', a), c('DAPC', a, 254)],
+      [c('OFF', short(1))],
+    ];
+    // Down at once, then up with the fade.
+    expect(count(txs).get('room brightness')).toBe(3);
+    const one = count(txs, Simulator.bench(), true, undefined, () => 'both');
+    expect(one.get('both brightness')).toBe(1);
+  });
+
+  it('red is strong in the room only when it is nearly all the light there is', () => {
+    const red = rgbwafCommands(short(1), [254, 0, 0, 0, 0, 255], true);
+    const lit = [c('DAPC', short(0), 200)];
+    const got = count([lit, [...red, c('DAPC', short(1), 200)], [c('OFF', short(1))]]);
+    expect(got.get('B red')).toBe(2);
+    expect(got.get('room red')).toBe(0);
+    const alone = count([[...red, c('DAPC', short(1), 200)], [c('OFF', short(1))]]);
+    expect(alone.get('room red')).toBe(2);
   });
 
   it('a scene sets the level and the colour, so either one before or after it is another change', () => {
@@ -284,6 +311,11 @@ describe('what counts as one change', () => {
     }
     const x = flashes.turns().find((t) => t.scope === 'x' && t.what === 'brightness');
     expect(x?.times).toEqual(begun);
+    const x2 = (cmds: readonly Command[]) =>
+      count([cmds], Simulator.bench(), true, () => [{ id: 'x', light: 'x' }]).get('x brightness');
+    expect(x2([step, c('GO_TO_SCENE', a, 1)])).toBe(2);
+    // A level and a step of colour are one change.
+    expect(x2([c('DAPC', a, 100), step])).toBe(1);
   });
 
   it('a broadcast after one light was set is another change, and other lights are not', () => {

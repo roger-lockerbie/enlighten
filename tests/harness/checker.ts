@@ -122,7 +122,6 @@ export class TraceRecorder {
   private from: { by: object; tx: number | undefined } | undefined;
   private began = 0;
   private readonly set = new Set<string>();
-  private reloaded = false;
   /** Units with a colour loaded that no level or ACTIVATE has brought in yet. */
   private readonly loaded = new Set<string>();
   /** The lights the change under way has reached. */
@@ -165,7 +164,6 @@ export class TraceRecorder {
     const units = this.sim.reached(address);
     const same = from?.tx !== undefined && from.tx === this.from?.tx && from.by === this.from.by;
     if (LOADS.test(cmd.id)) {
-      if (same && units.some((u) => this.set.has(`colour ${u.id}`))) this.reloaded = true;
       units.forEach((u) => this.loaded.add(u.id));
       return;
     }
@@ -179,10 +177,9 @@ export class TraceRecorder {
       ...parts.map((p) => `${p} ${u.id}`),
       ...(this.loaded.delete(u.id) ? [`colour ${u.id}`] : []),
     ]);
-    if (!same || this.reloaded || keys.some((k) => this.set.has(k))) {
+    if (!same || keys.some((k) => this.set.has(k))) {
       this.set.clear();
       this.reached.clear();
-      this.reloaded = false;
       this.from = from;
       this.began = at;
     }
