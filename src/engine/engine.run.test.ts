@@ -273,6 +273,10 @@ describe('running a sequence', () => {
     expect(text).toMatch(
       /^Stopped: Stopped by a person\. At 1 min \d+ s, A1, and \d+ more changes? like it: /,
     );
+    // Check goes through a few passes only, so it does not count them.
+    const checked = await b.drive(b.engine.planCheck({ kind: 'effect', effect }, 'ui'));
+    expect('text' in checked && checked.text).toMatch(/ At \d+ s, A1, and again as it repeats: /);
+    expect('text' in checked && checked.text).not.toContain('like it');
   });
 
   it('refuses a plan the flash limit would refuse, with its reason, and sends none of it', async () => {
