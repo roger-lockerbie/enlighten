@@ -62,6 +62,12 @@ const eachOf = (lights: Lights): readonly (number | 'all')[] =>
 
 const lastOf = (s: Spots | undefined): number => s?.open.at(-1) ?? s?.stands ?? 0;
 
+export type Way = 'up' | 'down';
+interface Dim {
+  readonly place: number;
+  readonly way: Way;
+}
+
 export class Asked {
   /** The place of the last thing asked for. */
   private last = 0;
@@ -72,11 +78,8 @@ export class Asked {
    * leave it as it is. Neither takes the place of a control's last value.
    */
   private readonly replaced: Record<Part, Places> = { level: new Map(), colour: new Map() };
-  /** The places of the last two steps up or down that reached each light. */
-  private readonly steps: Record<Part, Map<number | 'all', readonly number[]>> = {
-    level: new Map(),
-    colour: new Map(),
-  };
+  /** The last two times each light was dimmed up or down, as a dimmer held down does. */
+  private readonly dims = new Map<number | 'all', readonly Dim[]>();
   /** The last stop, and the last that ended scripts too. */
   private stopped = 0;
   private halted = 0;
@@ -89,12 +92,13 @@ export class Asked {
   /**
    * Note a change. Gives its place. `open` is for one that can be refused, until `settle` or `undo`.
    * `replaces` says which lights it sets by itself, for each part, when that is not all that it reaches.
-   * A step sets none: it goes on from where they are.
+   * A step sets none: it goes on from where they are. `dims` is for one that dims them up or down.
    */
   note(
     { lights, sets, off }: Reach,
     open = false,
-    replaces: Readonly<Record<Part, Lights>> | 'step' = { level: lights, colour: lights },
+    replaces: Readonly<Record<Part, Lights>> = { level: lights, colour: lights },
+    dims?: Way,
   ): number {
     const n = ++this.last;
     const add = (m: Places, x: number | 'all'): void => {
@@ -105,26 +109,21 @@ export class Asked {
       for (const part of sets) add(this.changed[part], x);
       if (off) add(this.dark, x);
     }
-    for (const part of sets) {
-      if (replaces !== 'step') for (const x of eachOf(replaces[part])) add(this.replaced[part], x);
-      else
-        for (const x of eachOf(lights)) {
-          const { [part]: m } = this.steps;
-          m.set(x, [...(m.get(x) ?? []), n].slice(-2));
-        }
-    }
+    for (const part of sets) for (const x of eachOf(replaces[part])) add(this.replaced[part], x);
+    if (dims !== undefined)
+      for (const x of eachOf(lights))
+        this.dims.set(x, [...(this.dims.get(x) ?? []), { place: n, way: dims }].slice(-2));
     return n;
   }
 
   /** Take back a change that was refused. What it would have ended stands again. */
   undo(place: number): void {
     this.close(place, false);
-    for (const m of Object.values(this.steps))
-      for (const [x, at] of m)
-        m.set(
-          x,
-          at.filter((n) => n !== place),
-        );
+    for (const [x, at] of this.dims)
+      this.dims.set(
+        x,
+        at.filter((d) => d.place !== place),
+      );
   }
 
   /** A change was not refused, so it stands for good. */
@@ -173,27 +172,22 @@ export class Asked {
       eachOf(c.lights).some((x) => after(m, x) || after(m, 'all'));
     return (
       this.halted > c.place ||
-      this.stepped(c) ||
       (c.sets.includes('level') && since(this.dark)) ||
       c.sets.some((part) => since(this.replaced[part]))
     );
   }
 
   /**
-   * Whether a person has gone on by steps since the value of a control, as a dimmer held down does: two or
-   * more for one of its lights. They are ahead of a value that has not gone yet, so it would go out behind
-   * them and undo what the person sees. One step leaves it. Any number leave a light let go at off.
+   * Which way a light was dimmed since the level of a control was asked for, when a dimmer was held down
+   * for it: two times or more. A level that has not gone yet goes out behind them. One leaves it, and any
+   * number leave a light let go at off.
    */
-  stepped(c: Change): boolean {
-    if (c.off) return false;
-    return c.sets.some((part) => {
-      const { [part]: m } = this.steps;
-      const all = m.get('all') ?? [];
-      return eachOf(c.lights).some((x) => {
-        const at = x === 'all' ? all : [...(m.get(x) ?? []), ...all];
-        return at.filter((n) => n > c.place).length > 1;
-      });
-    });
+  dimmed(c: Change, light: number): Way | undefined {
+    if (c.off || !c.sets.includes('level')) return undefined;
+    const since = [...(this.dims.get(light) ?? []), ...(this.dims.get('all') ?? [])]
+      .filter((d) => d.place > c.place)
+      .sort((a, b) => a.place - b.place);
+    return since.length > 1 ? since.at(-1)?.way : undefined;
   }
 
   /** The lights, of some, that a change still stands for. */

@@ -155,8 +155,8 @@ describe('running a sequence', () => {
         step({ target: short(1), arc: 0, colour: pink, durationMs: 3000 }),
       ]),
     );
-    const said =
-      ' At 1 s, A1, and 2 more changes like it: Its new colour would be above the ceiling on the way, so it goes off at once.';
+    const why = 'Its new colour would be above the ceiling on the way, so it goes off at once.';
+    const said = ` At 1 s, A1, and 2 more changes like it: ${why}`;
     const r = await b.drive(b.engine.planCheck(def, 'ui'));
     expect('text' in r && r.text.endsWith(`nothing is refused.${said}`)).toBe(true);
     await b.drive(b.engine.runDesign(def, 'ui'));
@@ -168,6 +168,13 @@ describe('running a sequence', () => {
       outcome: 'stopped',
       text: `Stopped: Stopped by a person.${said}`,
     });
+    if (def.kind !== 'sequence') return;
+    const twice = await b.drive(
+      b.engine.planCheck(run('Twice', ...def.sequence.steps.slice(0, 4)), 'ui'),
+    );
+    expect('text' in twice && twice.text).toContain(
+      ` At 1 s, A1, and 1 more change like it: ${why}`,
+    );
   });
 
   it('checks tape B in 5C with the frames the run sends, for two steps at once too', async () => {

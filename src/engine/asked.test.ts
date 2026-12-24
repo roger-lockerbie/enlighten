@@ -151,7 +151,7 @@ describe('what was asked for since', () => {
     const value = ask(a, [1], { sets: ['level'] });
     const colour = ask(a, [1], { sets: ['colour'] });
     // A step, a scene with a level for another light only, and a stop of a run.
-    a.note({ lights: [1], sets: ['level'], off: false }, false, 'step');
+    a.note({ lights: [1], sets: ['level'], off: false }, false, { level: [], colour: [] });
     a.note({ lights: [0, 1], sets: BOTH, off: false }, false, { level: [0], colour: [0, 1] });
     expect(a.since(value)).toBe('newer');
     a.stop(false);
@@ -175,34 +175,24 @@ describe('what was asked for since', () => {
     expect([a.outdated(again), a.outdated(blue)]).toEqual([true, true]);
   });
 
-  it('puts a control’s value out of date when its light has been taken two steps since', () => {
+  it('says which way a light was dimmed since a control’s level, once it was two times or more', () => {
     const a = new Asked();
-    const step = (lights: Lights, sets: readonly Part[] = ['level']): number =>
-      a.note({ lights, sets, off: false }, true, 'step');
-    const [before, value] = [step([1]), ask(a, [1], { sets: ['level'] })];
-    const dark = { ...value, off: true };
-    const colour = ask(a, [1], { sets: ['colour'] });
+    const dim = (lights: Lights, way: 'up' | 'down' = 'down'): number =>
+      a.note({ lights, sets: ['level'], off: false }, true, { level: [], colour: [] }, way);
+    const [before, value] = [dim([1]), ask(a, [1], { sets: ['level'] })];
     a.settle(before);
-    step([1]);
-    step([0]);
-    step([0]);
-    expect(a.outdated(value)).toBe(false);
-    // One for all lights is one for this light, and one that is refused is none.
-    const wide = step('all');
-    expect([a.outdated(value), a.outdated(dark), a.outdated(colour)]).toEqual([true, false, false]);
+    dim([1]);
+    dim([0]);
+    dim([0]);
+    expect(a.dimmed(value, 1)).toBeUndefined();
+    const wide = dim('all');
+    expect(a.dimmed(value, 1)).toBe('down');
+    expect(a.dimmed({ ...value, off: true }, 1)).toBeUndefined();
+    expect(a.dimmed({ ...value, sets: ['colour'] }, 1)).toBeUndefined();
     a.undo(wide);
-    expect(a.outdated(value)).toBe(false);
-    for (const n of [step([1]), step([1])]) a.settle(n);
-    expect([a.outdated(value), a.outdated(dark)]).toEqual([true, false]);
-    step([1], ['colour']);
-    step([1], ['colour']);
-    expect(a.outdated(colour)).toBe(true);
-    // A control for all lights goes by the steps of all.
-    const all = ask(a, 'all', { sets: ['level'] });
-    step('all');
-    expect(a.outdated(all)).toBe(false);
-    step('all');
-    expect(a.outdated(all)).toBe(true);
+    expect(a.dimmed(value, 1)).toBeUndefined();
+    dim([1], 'up');
+    expect([a.dimmed(value, 1), a.outdated(value)]).toEqual(['up', false]);
   });
 
   it('lets the value of a control go on when only a run is stopped', () => {

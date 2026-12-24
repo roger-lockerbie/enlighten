@@ -1171,6 +1171,59 @@ describe('a slider let go at off or lower, whose value has given way', () => {
         }
   });
 
+  it('nor over one that has been made brighter since', async () => {
+    const up: Intent = {
+      kind: 'commands',
+      light: true,
+      commands: [{ id: 'UP', address: short(1) }],
+    };
+    for (const type of ['C5', '5C'] as const) {
+      const b = await bench(type, true);
+      await letGo(b, white(1), 60);
+      await b.clock.advance(100);
+      // The drag began at 165, and that value has gone.
+      for (let i = 0; i < 40; i++) {
+        if (i < 4) b.start(b.engine.request(up, 'switch'));
+        await b.clock.advance(200);
+        expect(Math.max(...b.lit('B')), `${type} ${String(i)}`).toBeGreaterThanOrEqual(165);
+      }
+      b.engine.dispose();
+    }
+  });
+
+  it('goes behind steps that go the same way, and behind steps of one level', async () => {
+    const press = (id: string): Intent => ({
+      kind: 'commands',
+      light: true,
+      commands: [{ id, address: short(1) }],
+    });
+    for (const type of ['C5', '5C'] as const)
+      for (const [id, to] of [
+        ['STEP_DOWN', 60],
+        ['STEP_DOWN', 214],
+        ['STEP_UP', 60],
+        ['DOWN', 60],
+        ['UP', 214],
+      ] as const)
+        for (const gap of [150, 600]) {
+          const b = await bench(type, true);
+          await letGo(b, white(1), to);
+          await b.clock.advance(gap);
+          for (let i = 0; i < 2; i++) {
+            b.start(b.engine.request(press(id), 'ui'));
+            await b.clock.advance(200);
+          }
+          await b.clock.advance(9000);
+          // The steps can go first or last. Two of them move it by some 25 levels at most, and only on.
+          const name = `${type} ${id} ${String(to)} ${String(gap)}`;
+          const at = Math.max(...b.lit('B'));
+          const least = id === 'DOWN' ? 25 : id === 'UP' ? 0 : 2;
+          expect(at, name).toBeGreaterThanOrEqual(to - least);
+          expect(at, name).toBeLessThanOrEqual(to + 2);
+          b.engine.dispose();
+        }
+  });
+
   it('is off for all five outputs when the driver begins to be looked at before it goes', async () => {
     for (const colour of [{ mirek: 250 }, { channels: [0, 254, 0, 0, 0, 0] as const }])
       for (const gap of [0, 100]) {
@@ -1185,6 +1238,18 @@ describe('a slider let go at off or lower, whose value has given way', () => {
         });
         b.engine.dispose();
       }
+  });
+
+  it('above off, does not switch tape B off when the driver begins to be looked at before it goes', async () => {
+    for (const gap of [0, 100]) {
+      const b = await bench('5C', true);
+      await letGo(b, white(1), 60);
+      await b.clock.advance(gap);
+      b.start(b.engine.rescan('ui'));
+      await b.clock.advance(60_000);
+      expect(Math.max(...b.lit('B')), String(gap)).toBeGreaterThan(0);
+      b.engine.dispose();
+    }
   });
 
   it('goes on in 5C after Stop, which ends a run and not what a control was set to', async () => {
@@ -1241,6 +1306,25 @@ it('a colour picked right after Panic and Resume does not light tape B again', a
         expect(b.lit('B').map(Boolean), name).not.toContain(true);
         b.engine.dispose();
       }
+});
+
+it('tape B in 5C goes on answering after a Panic whose sending failed', async () => {
+  const b = await bench('5C', true);
+  await b.ask(white(1));
+  await b.clock.advance(3000);
+  const hw = b.hw;
+  if (hw === undefined) throw new Error('no hardware');
+  const send = hw.sendPanic.bind(hw);
+  hw.sendPanic = () => {
+    hw.sendPanic = send;
+    return Promise.reject(new Error('gone'));
+  };
+  const panic = b.engine.panic().catch(() => 'failed');
+  await b.clock.advance(1000);
+  expect(await panic).toBe('failed');
+  b.engine.resume('ui');
+  for (const i of [0, 1]) expect(await b.ask(white(i))).toMatchObject({ ok: true });
+  b.engine.dispose();
 });
 
 it('a scene asked for after a change of output order comes once the driver has been checked', async () => {

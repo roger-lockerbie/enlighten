@@ -83,6 +83,7 @@ import {
   type Part,
   type Reach,
   type Turn,
+  type Way,
 } from './asked.ts';
 import { Coalescer, type CoalescedResult } from './coalescer.ts';
 import { commission, type CommissionResult } from './commission.ts';
@@ -545,6 +546,11 @@ const commandsOf = (i: Intent): readonly Command[] => {
 const isStep = (i: Intent): boolean => {
   const moves = commandsOf(i).filter((c) => partsOf(c).length > 0);
   return moves.length > 0 && moves.every((c) => STEPS.has(c.id));
+};
+/** Which way a request dims its lights, as a dimmer held down does. A step of one level is not that. */
+const dimsOf = (i: Intent): Way | undefined => {
+  const ids = commandsOf(i).map((c) => c.id);
+  return ids.includes('DOWN') ? 'down' : ids.includes('UP') ? 'up' : undefined;
 };
 const levelOk = (arc: number): boolean => Number.isInteger(arc) && arc >= 0 && arc <= 254;
 const NOTHING: Reach = { lights: [], sets: [], off: false };
@@ -1549,11 +1555,20 @@ export class Engine {
   }
 
   /**
-   * Queue a change, to be sent unless its lights are switched off before it goes. A stop does not end
-   * what the bus has been given.
+   * Queue a change, to be sent unless its lights are switched off before it goes, or it is past its time
+   * by then. A stop does not end what the bus has been given.
    */
-  private queue(conn: Conn, tx: Transaction, c: Change): Promise<TxResult> {
-    return conn.scheduler.submit(tx, 'interactive', () => this.ended(c, ['off']));
+  private queue(
+    conn: Conn,
+    tx: Transaction,
+    c: Change,
+    past: () => boolean = () => false,
+  ): Promise<TxResult> {
+    return conn.scheduler.submit(
+      tx,
+      'interactive',
+      () => this.ended(c, ['off']) ?? (past() ? OVER_TEXT.newer : undefined),
+    );
   }
 
   /**
@@ -2373,8 +2388,9 @@ export class Engine {
       reach,
       true,
       step
-        ? 'step'
+        ? { level: [], colour: [] }
         : { level: each === 'all' ? each : each.filter((n) => !keeps(n)), colour: each },
+      step ? dimsOf(intent) : undefined,
     );
     const control = intent !== undefined && CONTROL_KINDS.has(intent.kind);
     const change = { ...reach, source, place, ...(control ? { control } : {}) };
@@ -2538,6 +2554,17 @@ export class Engine {
     return cmds;
   }
 
+  /**
+   * Whether a light was dimmed past a slider's level before that level went: down to below it, or up to
+   * above it. It would go out behind the steps, and the light would jump back. A level further on the way
+   * the light is dimmed goes, and so does one behind steps of one level.
+   */
+  private passed(v: LiveValue, at: number | undefined): boolean {
+    if (v.kind !== 'level' || at === undefined) return false;
+    const way = this.asked.dimmed(v.change, this.lightAt(v.address));
+    return way === 'down' ? v.arc > at : way === 'up' && v.arc < at;
+  }
+
   private async sendLive(key: string, v: LiveValue): Promise<CoalescedResult> {
     const conn = this.active();
     if (conn === undefined) return { ok: false };
@@ -2545,10 +2572,13 @@ export class Engine {
       this.notSent(key, reason);
       return { ok: false };
     };
-    if (this.asked.stepped(v.change)) return gone(OVER_TEXT.newer);
     const f = this.fittingAt(conn, v.address);
     if (f !== undefined) {
-      return this.inTurnFor(conn, v.change, gone, () => this.sendLiveFive(conn, f, key, v));
+      return this.inTurnFor(conn, v.change, gone, () =>
+        this.passed(v, this.fiveNow(conn, f).light.arc)
+          ? Promise.resolve(gone(OVER_TEXT.newer))
+          : this.sendLiveFive(conn, f, key, v),
+      );
     }
     const a = short(v.address);
     if (v.change.off && v.address === TAPE_B && conn.tapeB.held) {
@@ -2598,7 +2628,8 @@ export class Engine {
         label = 'colour';
         break;
     }
-    const r = await this.queue(conn, txOf(cmds, v.source, label), v.change);
+    const past = () => this.passed(v, conn.governor.heading(v.address));
+    const r = await this.queue(conn, txOf(cmds, v.source, label), v.change, past);
     const at = this.clock.now();
     if (r.kind === 'done' && v.kind === 'level') {
       if (v.live) this.lastLiveDapc.set(v.address, at);
