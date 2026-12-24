@@ -4,11 +4,12 @@ import { broadcast, group, short } from '../dali/address.ts';
 import type { Command } from '../dali/codec.ts';
 import { arcToFraction, STEP_RATIO } from '../dali/curve.ts';
 import { DEFAULT_OUTPUTS_5C, TERMINAL_ORDER, type OutputOrder } from '../sim/profile.ts';
-import { Simulator } from '../sim/simulator.ts';
+import { Simulator, type SimUnit } from '../sim/simulator.ts';
 import { fadeCommands, framesForAll } from '../dali/sequences.ts';
 import { asSubmit, makeBench, type Bench } from '../../tests/harness/bench.ts';
-import { rateProblems, TraceRecorder } from '../../tests/harness/checker.ts';
+import { rateProblems, TraceRecorder, turnsOf } from '../../tests/harness/checker.ts';
 import { applySafetyProfile } from './profile.ts';
+import { glowOf } from './rate/flash.ts';
 
 const FIVE = [1, 2, 3, 4, 5];
 const dapc = (levels: readonly number[], from = 1): Command[] =>
@@ -242,6 +243,129 @@ describe('the flash limit over five outputs', () => {
       expect((await b.send(cmds)).kind, String(i)).toBe('done');
     }
     expect(held).toBeGreaterThan(10);
+  });
+
+  /** The most turns the light of some units makes in a second, read off the drivers every ms. */
+  const worst = (b: Bench, from: number, units: readonly SimUnit[]): number => {
+    const points = [];
+    for (let t = from; t <= b.clock.now(); t++)
+      points.push({ t, v: units.reduce((v, u) => v + glowOf(u, t).lum, 0) });
+    const at = turnsOf(points);
+    return Math.max(...at.map((t) => at.filter((x) => x > t - 1000 && x <= t).length));
+  };
+  /** The warm white shows its lowest level, 200, on a fade to off that has most of 45 s to go. */
+  const waiting = async (b: Awaited<ReturnType<typeof bench>>, ...others: number[]) => {
+    await b.send([
+      { id: 'DTR0', value: 200 },
+      { id: 'SET_MIN_LEVEL', address: short(4) },
+    ]);
+    for (const n of others)
+      await b.send([...fadeCommands(short(n), { kind: 'extended', value: 0x10 }), one(n, 1)]);
+    await b.send([one(4, 200), ...fadeCommands(short(4), { kind: 'standard', value: 12 })]);
+    await b.clock.advance(3000);
+    expect((await b.send([one(4, 0)])).kind).toBe('done');
+    await b.clock.advance(2500);
+  };
+
+  it('counts the other outputs while one waits at its lowest level to go off', async () => {
+    const b = await bench();
+    await waiting(b, 5);
+    const from = b.clock.now();
+    const rec = new TraceRecorder(b.sim, b.sink.log);
+    let held = 0;
+    for (let i = 0; i < 40; i++) {
+      const cmd: Command =
+        i % 2 === 0 ? one(5, 200) : { id: 'RECALL_MIN_LEVEL', address: short(5) };
+      if ((await b.send([cmd])).kind !== 'done') held += 1;
+      if (i % 2 === 0) await b.clock.advance(70);
+      rec.record();
+    }
+    expect(held).toBeGreaterThan(20);
+    expect(worst(b, from, b.sim.unitsOf('B'))).toBeLessThanOrEqual(7);
+    expect(rateProblems(rec)).toEqual([]);
+  });
+
+  it('counts the room while an output waits so, as two tapes blink in turn', async () => {
+    const b = await bench();
+    await waiting(b, 0, 5);
+    const from = b.clock.now();
+    let held = 0;
+    for (let i = 0; i < 24; i++) {
+      const n = i % 2 === 0 ? 5 : 0;
+      await b.clock.advanceTo(Math.max(b.clock.now(), from + 170 * i));
+      if ((await b.send([one(n, 200)])).kind !== 'done') held += 1;
+      await b.clock.advance(70);
+      if ((await b.send([{ id: 'RECALL_MIN_LEVEL', address: short(n) }])).kind !== 'done')
+        held += 1;
+    }
+    expect(held).toBeGreaterThan(8);
+    expect(worst(b, from, b.sim.all)).toBeLessThanOrEqual(7);
+  });
+
+  it('counts a light that goes up to a raised lowest level on its way to off', async () => {
+    // Off by a scene, as an effect sends it: OFF itself is never held.
+    for (const n of [0, 4]) {
+      const b = await bench();
+      const lowest = (value: number): Command[] => [
+        { id: 'DTR0', value },
+        { id: 'SET_MIN_LEVEL', address: short(n) },
+      ];
+      const off: Command = { id: 'GO_TO_SCENE', address: short(n), value: 9 };
+      await b.send(fadeCommands(short(n), { kind: 'extended', value: 0x12 }));
+      await b.send([
+        { id: 'DTR0', value: 0 },
+        { id: 'SET_SCENE', address: short(n), value: 9 },
+      ]);
+      await b.send([one(n, 0)]);
+      await b.clock.advance(3000);
+      const from = b.clock.now();
+      let held = 0;
+      for (let i = 0; i < 9; i++)
+        for (const [wait, cmds] of [
+          [40, lowest(1)],
+          [0, [one(n, 200)]],
+          [120, [off]],
+          [60, lowest(150)],
+          [20, [off]],
+        ] as [number, Command[]][]) {
+          await b.clock.advance(wait);
+          if ((await b.send(cmds)).kind !== 'done') held += 1;
+        }
+      expect(held, String(n)).toBeGreaterThan(3);
+      const units = n === 0 ? b.sim.unitsOf('A') : b.sim.unitsOf('B');
+      expect(worst(b, from, units), String(n)).toBeLessThanOrEqual(7);
+    }
+  });
+
+  it('finds strong red to the moment it goes, though the light is at a turn there', async () => {
+    // Two reds in turn by single levels. Red is at its least where it goes, so half a ms showed.
+    const b = await bench();
+    for (const [i, value] of [19, 16, 16, 16, 16].entries())
+      await b.send(fadeCommands(short(1 + i), { kind: 'extended', value: i === 0 ? value : 19 }));
+    const rec = new TraceRecorder(b.sim, b.sink.log);
+    let held = 0;
+    for (let i = 0; i < 20; i++) {
+      await b.clock.advance(96);
+      const mix = i % 2 === 0 ? [193, 162, 70, 0, 0] : [131, 26, 74, 0, 0];
+      if ((await b.send(dapc(mix))).kind !== 'done') held += 1;
+      rec.record();
+    }
+    expect(held).toBeGreaterThan(0);
+    expect(rateProblems(rec)).toEqual([]);
+  });
+
+  it('gives a time to try again, though the turns that hold a change are all still to come', async () => {
+    const b = await bench();
+    for (const [i, value] of [0, 2, 1, 3, 4].entries())
+      await b.send(fadeCommands(short(1 + i), { kind: 'extended', value: 0x10 + value }));
+    await b.clock.advance(1559);
+    expect((await b.send(dapc([200, 0, 0, 215, 0]))).kind).toBe('done');
+    const next = dapc([0, 0, 90, 0, 90]);
+    const r = await b.send(next);
+    if (r.kind !== 'refused' || r.retryAt === undefined) throw new Error('not held with a time');
+    expect(r.retryAt - b.clock.now()).toBeLessThan(500);
+    await b.clock.advanceTo(r.retryAt);
+    expect((await b.send(next)).kind).toBe('done');
   });
 
   it('refuses the fourth flash of the light, by whichever outputs make it', async () => {

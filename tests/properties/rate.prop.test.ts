@@ -447,6 +447,135 @@ describe('P-rate: strong red inside a fade in 5C', () => {
     );
 });
 
+/**
+ * A fade to off stops at the lowest level and goes off at its end. An output that waits there has not
+ * moved, but where it is heading leaves its light out, which hid what the others did meanwhile
+ * (S12b-L1). It takes a lowest level that a person has raised for the light to be bright.
+ */
+describe('P-rate: lights change while an output waits at its lowest level to go off', () => {
+  for (const [name, target] of [
+    ['on the simulator', 'simulator'],
+    ['on hardware', 'hardware'],
+  ] as [string, Target][])
+    it(
+      `never passes three flashes a second ${name}`,
+      async () => {
+        let refused = 0;
+        await fc.assert(
+          fc.asyncProperty(
+            fc.constantFrom(4, 4, 0),
+            fc.integer({ min: 60, max: 215 }),
+            // Those that change: one more output of tape B, tape A, or the two in turn.
+            fc.constantFrom([5], [5], [5, 0], [5, 3], [5, 0, 3]),
+            fc.integer({ min: 0x10, max: 0x12 }),
+            fc.integer({ min: 0, max: 40 }),
+            fc.constantFrom('RECALL_MIN_LEVEL', 'RECALL_MIN_LEVEL', 'OFF', 'DAPC'),
+            fc.integer({ min: 60, max: 200 }),
+            fc.integer({ min: 0, max: 60 }),
+            async (waits, least, others, fade, above, fall, up, rest) => {
+              // Two tapes that fade opposite ways are the open question of S12b-K1, and not this one.
+              fc.pre(fall !== 'DAPC' || (waits !== 0 && others.every((n) => n !== 0)));
+              const sim = Simulator.bench({ tapeB: '5C' });
+              const start = setUpFive(sim);
+              const b = makeBench({ sim, target, start });
+              b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+              await b.ready();
+              const send = (cmds: Command[]) => b.run({ frames: framesForAll(cmds), source: 'ui' });
+              const at = short(waits);
+              const move = others.filter((n) => n !== waits);
+              await send([c('DTR0', undefined, least), c('SET_MIN_LEVEL', at)]);
+              await send([c('DAPC', at, least)]);
+              await send(fadeCommands(at, { kind: 'standard', value: 12 }));
+              for (const n of move)
+                await send(fadeCommands(short(n), { kind: 'extended', value: fade }));
+              await b.clock.advance(3000);
+              await send([c('DAPC', at, 0)]);
+              await b.clock.advance(1500);
+              const n = counted(b);
+              const to = Math.min(215, least + above);
+              const { rec } = await play(
+                b,
+                Array.from({ length: 24 }, (_, i) => short(move[i % move.length] ?? 5)).flatMap(
+                  (a): Step[] => [
+                    { kind: 'tx', dt: rest, source: 'effect', cmds: [c('DAPC', a, to)] },
+                    {
+                      kind: 'tx',
+                      dt: up,
+                      source: 'effect',
+                      cmds: [c(fall, a, ...(fall === 'DAPC' ? [1] : []))],
+                    },
+                  ],
+                ),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) expect(refused).toBeGreaterThan(RUNS);
+      },
+      timeout(RUNS),
+    );
+});
+
+/** A fade to off that starts below the lowest level goes up to it first: two turns in one fade. */
+describe('P-rate: a lowest level raised during a fade to off', () => {
+  for (const tape of ['A', 'an output of tape B'] as const)
+    it(
+      `counts the light going up before it goes off, on ${tape}`,
+      async () => {
+        let refused = 0;
+        const wait = fc.integer({ min: 0, max: 130 });
+        await fc.assert(
+          fc.asyncProperty(
+            fc.constantFrom<Target>('simulator', 'hardware'),
+            fc.integer({ min: 0x10, max: 0x13 }),
+            fc.integer({ min: 150, max: 215 }),
+            fc.integer({ min: 90, max: 200 }),
+            fc.tuple(wait, wait, wait, wait),
+            async (target, fade, high, least, [w0, w1, w2, w3]) => {
+              const sim = Simulator.bench({ tapeB: '5C' });
+              const start = setUpFive(sim);
+              const b = makeBench({ sim, target, start });
+              b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+              await b.ready();
+              const at = tape === 'A' ? A : short(4);
+              const send = (cmds: Command[]) => b.run({ frames: framesForAll(cmds), source: 'ui' });
+              await send(fadeCommands(at, { kind: 'extended', value: fade }));
+              await b.clock.advance(2000);
+              const n = counted(b);
+              const tx = (dt: number, ...cmds: Command[]): Step => ({
+                kind: 'tx',
+                dt,
+                source: 'script',
+                cmds,
+              });
+              const lowest = (v: number) => [c('DTR0', undefined, v), c('SET_MIN_LEVEL', at)];
+              const { rec } = await play(
+                b,
+                Array.from({ length: 9 }, () => [
+                  tx(w0, ...lowest(1)),
+                  tx(0, c('DAPC', at, high)),
+                  tx(w1, c('GO_TO_SCENE', at, 0)),
+                  tx(w2, ...lowest(least)),
+                  tx(w3, c('GO_TO_SCENE', at, 0)),
+                ]).flat(),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) expect(refused).toBeGreaterThan(RUNS / 2);
+      },
+      timeout(RUNS),
+    );
+});
+
 describe('P-rate: tape B in 5C', () => {
   for (const [name, target] of [
     ['on the simulator', 'simulator'],

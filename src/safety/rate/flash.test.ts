@@ -14,6 +14,7 @@ import {
   strongRed,
   Track,
   type Glow,
+  type Kind,
   type Unsure,
 } from './flash.ts';
 
@@ -25,9 +26,9 @@ const c = (id: string, address?: Address, value?: number): Command => ({
 });
 
 /** A track that goes from one level to the next, each a change of its own, 100 ms apart. */
-function through(levels: readonly number[], several = false): Track {
+function through(levels: readonly number[], kind: Kind = 'driver'): Track {
   const [first = 0, ...rest] = levels;
-  const t = new Track(glow(first), several);
+  const t = new Track(glow(first), kind);
   let now = first;
   rest.forEach((v, i) => {
     t.begin(glow(now), 100 * (i + 1));
@@ -88,7 +89,7 @@ describe('turns', () => {
 
   it('in the room or a light of several outputs, counts what a change did at once beside what fades on', () => {
     // One light fades down for long. Another steps up, and the room is back where it was by the next.
-    const t = new Track(glow(1), true);
+    const t = new Track(glow(1), 'outputs');
     t.begin(glow(1), 0);
     t.reach(glow(1), glow(0.2), false);
     t.begin(glow(0.85), 150);
@@ -103,7 +104,7 @@ describe('turns', () => {
   });
 
   it('in the room, counts strong red that shows at once and fades away', () => {
-    const t = new Track(glow(0.2), true);
+    const t = new Track(glow(0.2), 'outputs');
     t.begin(glow(0.2), 0);
     t.reach(glow(0.2, 0.9), glow(0.2), false);
     expect(t.turns().red).toEqual([0, 0]);
@@ -129,7 +130,7 @@ describe('turns', () => {
   });
 
   it('starts again from the light of the gear that is left when other gear makes it up', () => {
-    const t = new Track(glow(1, 1), true);
+    const t = new Track(glow(1, 1), 'outputs');
     t.begin(glow(1, 1), 100);
     t.rebase(DARK);
     // It was as bright before, but with gear that no longer counts.
@@ -692,7 +693,7 @@ describe('the light where outputs cross', () => {
     expect(most).toBeGreaterThan(0.8);
     expect(Math.max(...way.red.map((m) => share(m.light)))).toBeCloseTo(most, 3);
     // It came and went.
-    const t = new Track(at(1000), true);
+    const t = new Track(at(1000), 'outputs');
     t.begin(at(1000), 1000);
     t.reach(at(1000), at(end), false);
     expect(t.turns(way).red).toHaveLength(2);
@@ -717,7 +718,7 @@ describe('the light where outputs cross', () => {
     let lost = 1000;
     while (strongRed(at(lost)) > 0) lost += 0.25;
     expect(lost).toBeLessThan(end - 1000);
-    const t = new Track(at(999), true);
+    const t = new Track(at(999), 'outputs');
     t.begin(at(999), 1000);
     t.reach(at(1000), at(end), false);
     const { red } = t.turns(crossing(units, 1000, end));
@@ -730,7 +731,7 @@ describe('the light where outputs cross', () => {
   it('dates a turn where the light passed 10%, however slow the fade and few the readings', () => {
     // 5.7 s, so the readings are 0.35 s apart.
     const { units, lum, end } = swap(230, 0, 7);
-    const t = new Track(glow(lum(999)), true);
+    const t = new Track(glow(lum(999)), 'outputs');
     t.begin(glow(lum(999)), 1000);
     t.reach(glow(lum(1000)), glow(lum(end)), false);
     const [down = 0, up = 0] = t.turns(crossing(units, 1000, end)).lum;
@@ -744,7 +745,7 @@ describe('the light where outputs cross', () => {
   });
 
   it('is counted by a light that has gone on to its next change, at the time it was dark', () => {
-    const t = new Track(glow(1), true);
+    const t = new Track(glow(1), 'outputs');
     t.begin(glow(1), 0);
     t.reach(glow(1), glow(1), false);
     const dip = [

@@ -135,6 +135,67 @@ describe('the trace checker', () => {
     ).toEqual(new Set(['B brightness', 'room brightness']));
   });
 
+  /** Up in a fade of 0.1 s, and down at once. */
+  const flick = (address: Address, i: number): Command =>
+    i % 2 === 0 ? level(address, 200) : { id: 'RECALL_MIN_LEVEL', address };
+  /** One output at its lowest level on a long fade to off, and others that blink above it. */
+  const waits = (blink: readonly (readonly Command[])[], every: number) => {
+    const [w, k] = [short(4), short(5)];
+    const long: Command[] = [
+      { id: 'DTR0', value: 12 },
+      { id: 'SET_FADE_TIME', address: w },
+    ];
+    const lowest: Command[] = [
+      { id: 'DTR0', value: 200 },
+      { id: 'SET_MIN_LEVEL', address: w },
+    ];
+    const quick = [k, A].map((a): Command[] => [
+      { id: 'DTR0', value: 0x10 },
+      { id: 'SET_EXTENDED_FADE_TIME', address: a },
+    ]);
+    const start = [lowest, ...quick, [level(w, 200)], [level(k, 1), level(A, 1)], long];
+    const sim = Simulator.bench({ tapeB: '5C' });
+    return rateProblems(send(sim, [...start, [level(w, 0)], ...blink], every));
+  };
+
+  it('finds flashes above an output that waits at its lowest level to go off', () => {
+    const blink = (n: number) => Array.from({ length: n }, (_, i) => [flick(short(5), i)]);
+    expect(waits(blink(6), 110)).toEqual([]);
+    expect(new Set(waits(blink(12), 110).map((p) => `${p.scope} ${p.what}`))).toEqual(
+      new Set(['B brightness', 'room brightness']),
+    );
+  });
+
+  it('finds them in the room as well, where two lights take turns above it', () => {
+    const turns = Array.from({ length: 16 }, (_, i) => [flick(i % 4 < 2 ? short(5) : A, i)]);
+    const found = waits(turns, 110);
+    expect(found.length).toBeGreaterThan(0);
+    expect(new Set(found.map((p) => p.scope))).toEqual(new Set(['room']));
+  });
+
+  it('finds a light that goes up to a raised lowest level on its way to off', () => {
+    const lowest = (value: number): Command[] => [
+      { id: 'DTR0', value },
+      { id: 'SET_MIN_LEVEL', address: A },
+    ];
+    const quick: Command[] = [
+      { id: 'DTR0', value: 0x11 },
+      { id: 'SET_EXTENDED_FADE_TIME', address: A },
+    ];
+    const off: Command = { id: 'GO_TO_SCENE', address: A, value: 9 };
+    const scene: Command[] = [
+      { id: 'DTR0', value: 0 },
+      { id: 'SET_SCENE', address: A, value: 9 },
+    ];
+    // It is under 141 when that becomes the lowest: up and gone in one step.
+    const waits = (n: number): Command[][] => Array.from({ length: n }, () => []);
+    const down = [[off], ...waits(2), lowest(141), [off], ...waits(5)];
+    const round = [lowest(1), [level(A, 111)], ...waits(3), ...down];
+    const txs = [quick, scene, ...Array.from({ length: 6 }, () => round).flat()];
+    const found = rateProblems(send(Simulator.bench(), txs, 30));
+    expect(new Set(found.map((p) => p.scope))).toEqual(new Set(['A', 'room']));
+  });
+
   it('finds strong red that comes and goes as the outputs of a light all fade one way', () => {
     const sim = Simulator.bench({ tapeB: '5C' });
     const [r, g, b] = [short(1), short(2), short(3)];

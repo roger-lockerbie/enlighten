@@ -222,6 +222,8 @@ const CHANGES_GROUPS: ReadonlySet<string> = new Set(['ADD_TO_GROUP', 'REMOVE_FRO
 
 /** How often a time to try again is itself tried, and moved on, before it is given. */
 const RETRY_TRIES = 4;
+/** Then these waits are tried, in ms. By the last, a fade a person would wait for is over. */
+const RETRY_WAITS_MS: readonly number[] = [100, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000];
 /** Marks the transaction being judged, which no transaction sent has as its number. */
 const JUDGED = -1;
 
@@ -1274,16 +1276,31 @@ export class Governor {
     const over = this.tooFast(planned, first, 0);
     if (over === undefined) return undefined;
     const reason = `Flash limit: more than three ${over.what === 'red' ? 'red ' : ''}flashes a second (${over.scope === ROOM_AS_MODELLED ? ROOM : over.scope}).`;
-    if (over.waitMs === undefined) return { reason };
-    // The fades under way go on meanwhile, and can make a turn that was not there yet. A time that
-    // would only be refused again is no use, so each is tried before it is given.
-    let retryAt = Math.ceil(now + over.waitMs + 1);
-    for (let i = 0; i < RETRY_TRIES; i++) {
-      const again = this.tooFast(planned, first, retryAt - now);
-      if (again?.waitMs === undefined) break;
-      retryAt = Math.ceil(retryAt + again.waitMs + 1);
+    const retryAt = this.retryAt(planned, first, now, over.waitMs);
+    return { reason, ...(retryAt === undefined ? {} : { retryAt }) };
+  }
+
+  /**
+   * When to send a change again. The fades under way go on meanwhile, and can make a
+   * turn that was not there yet. A time that would only be refused again is no use, so each is tried
+   * before it is given. The turns still to come from those fades do not move with the change, and with
+   * them there may be no wait to work out, so a few are tried as well.
+   */
+  private retryAt(
+    planned: readonly Planned[],
+    first: number,
+    now: number,
+    waitMs: number | undefined,
+  ): number | undefined {
+    let at: number | undefined;
+    for (let i = 0, more = waitMs; i <= RETRY_TRIES && more !== undefined; i++) {
+      at = Math.ceil((at ?? now) + more + 1);
+      const again = this.tooFast(planned, first, at - now);
+      if (again === undefined) return at;
+      more = again.waitMs;
     }
-    return { reason, retryAt };
+    const later = RETRY_WAITS_MS.map((ms) => Math.ceil(now + ms)).filter((t) => t > (at ?? now));
+    return later.find((t) => this.tooFast(planned, first, t - now) === undefined) ?? at;
   }
 
   /**

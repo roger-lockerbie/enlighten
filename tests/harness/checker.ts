@@ -129,7 +129,8 @@ const ROOM = 'room';
  * commands of one transaction that go to the same units one after another, up to where it sets an
  * output a second time. One driver's colour and its level are one step. Two outputs of tape B in 5C
  * are two, and so are two tapes to the room: the light between them can be seen. While one output fades
- * up and another fades down, the light is read all the way, as it can be darker in between. The strong
+ * up and another fades down, the light is read all the way, as it can be darker in between. The same goes
+ * for one that goes up and then off in one fade. The strong
  * red of several outputs is read all the way whichever way they go: it can come and go in between.
  */
 export class TraceRecorder {
@@ -241,14 +242,21 @@ export class TraceRecorder {
     const now = this.light(scope, from, false);
     const to = this.light(scope, end, true);
     const was = this.light(scope, end, false);
-    // A fade cut short got part of the way. A colour fade may dip on its way, as one change.
-    const part = (a: number, b: number, v: number) =>
-      Math.min(Math.max(v, Math.min(a, b)), Math.max(a, b));
-    // With several outputs, what the step did at once counts too: another of them may be fading.
     const units = scope === ROOM ? this.sim.all : this.sim.all.filter((u) => driverOf(u) === scope);
+    // A fade cut short got part of the way. One driver's colour may dip on its way, as one change. The
+    // outputs of tape B in 5C show what they show: one may wait at its lowest level to go off, which
+    // is not in what it was heading for. The room can be brighter than both ends for the same reason.
+    const part = (a: number, b: number, v: number) =>
+      scope !== ROOM && units.length > 1
+        ? v
+        : Math.min(Math.max(v, Math.min(a, b)), scope === ROOM ? Infinity : Math.max(a, b));
+    // With several outputs, what the step did at once counts too: another of them may be fading.
     if (scope === ROOM || units.length > 1) points.push({ t: o.t, v: now, by: o.by });
     const went = units.map((u) => lightOf([u], end, false).lum - lightOf([u], from, false).lum);
-    const opposite = went.some((x) => x > 0) && went.some((x) => x < 0);
+    // A level can go up and then down in one step too: a fade to off that starts below the lowest level.
+    const opposite =
+      (went.some((x) => x > 0) && went.some((x) => x < 0)) ||
+      units.some((u) => this.bothWays(u, from, end));
     const together = went.filter((x) => x !== 0).length > 1;
     if (opposite || together) {
       const step = Math.max(EVERY_MS, (end - from) / AT_MOST);
@@ -267,6 +275,19 @@ export class TraceRecorder {
       },
       by: o.by,
     });
+  }
+
+  /** Whether one unit's level went up and down between two times, read every few milliseconds. */
+  private bothWays(u: SimUnit, from: number, end: number): boolean {
+    const step = Math.max(EVERY_MS, (end - from) / AT_MOST);
+    let [up, down, was] = [false, false, u.gear.levelAt(from)];
+    for (let t = from + step; ; t += step) {
+      const v = u.gear.levelAt(Math.min(t, end));
+      up ||= v > was;
+      down ||= v < was;
+      was = v;
+      if (t >= end) return up && down;
+    }
   }
 
   /** Every light's values, with the last step on each taken to its end. */
