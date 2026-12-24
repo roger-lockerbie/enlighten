@@ -17,10 +17,10 @@ import {
 } from '../design/look.ts';
 import { fittingFade, levelsFor, settleColour, type Fitting } from '../design/fitting.ts';
 import type { Submit } from '../safety/profile.ts';
-import type { Source } from '../safety/types.ts';
+import type { Source, Transaction } from '../safety/types.ts';
 import type { FadeSetting } from './engine.ts';
 import { recallTargets } from './five.ts';
-import { answers, send, StepError } from './submit.ts';
+import { answers, send, StepError, txOf } from './submit.ts';
 
 const where = (address: number, slot: number) => `A${String(address)} slot ${String(slot)}`;
 
@@ -123,22 +123,19 @@ export async function writeSlotFive(
   }
 }
 
-/** Recall a slot on tape B's five outputs: one frame to their group, or one to each. */
-export async function recallSlotFive(
-  submit: Submit,
+/** What recalls a slot on tape B's five outputs: one frame to their group, or one to each. */
+export function recallFive(
   source: Source,
   f: Fitting,
   slot: number,
   fade: FadeSetting | undefined,
-): Promise<void> {
+): Transaction[] {
   const what = `tape B scene ${String(slot)}`;
-  if (fade !== undefined) await send(submit, fittingFade(f, fade), source, `fade for ${what}`);
-  await send(
-    submit,
-    recallTargets(f).flatMap((a) => recallCommands(a, slot)),
-    source,
-    `recall ${what}`,
-  );
+  const recall = recallTargets(f).flatMap((a) => recallCommands(a, slot));
+  return [
+    ...(fade === undefined ? [] : [txOf(fittingFade(f, fade), source, `fade for ${what}`)]),
+    txOf(recall, source, `recall ${what}`),
+  ];
 }
 
 /** Take a driver out of a scene, and check that it reads back as not in it. */
@@ -159,18 +156,17 @@ export async function readSlots(submit: Submit, source: Source, address: number)
   await send(submit, readCommands(short(address)), source, `read the slots of A${String(address)}`);
 }
 
-/**
- * Recall a slot. A look's own fade is set first, in a transaction of its own.
- */
-export async function recallSlot(
-  submit: Submit,
+/** What recalls a slot. A look's own fade is set first, in a transaction of its own. */
+export function recallSlot(
   source: Source,
   target: Address,
   slot: number,
   fade: FadeSetting | undefined,
-): Promise<void> {
+): Transaction[] {
   const what = `${addressText(target)} scene ${String(slot)}`;
   const set = recallFadeCommands(target, fade);
-  if (set.length > 0) await send(submit, set, source, `fade for ${what}`);
-  await send(submit, recallCommands(target, slot), source, `recall ${what}`);
+  return [
+    ...(set.length > 0 ? [txOf(set, source, `fade for ${what}`)] : []),
+    txOf(recallCommands(target, slot), source, `recall ${what}`),
+  ];
 }

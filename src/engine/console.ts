@@ -34,6 +34,7 @@ import { lineOf } from '../console/unparse.ts';
 import { msText } from '../console/values.ts';
 import type { Outcome } from '../safety/governor.ts';
 import type { Source } from '../safety/types.ts';
+import type { Turn } from './asked.ts';
 import type { DeviceView, FadeSetting, Intent, OutputTarget, RequestResult } from './engine.ts';
 import { channelsOf, takes } from './inventory.ts';
 
@@ -54,7 +55,8 @@ export interface Compiled {
 
 /** The engine as the executor sees it. */
 export interface ConsoleHost {
-  request(intent: Intent, source: Source): Promise<RequestResult>;
+  /** Ask for something. Tried again after a wait with the same `turn`, it keeps its place in the order. */
+  request(intent: Intent, source: Source, turn?: Turn): Promise<RequestResult>;
   /**
    * What an intent would be sent as, or why it cannot be built. It sends nothing, asks the governor
    * nothing and changes nothing: `explain` rests on that.
@@ -447,8 +449,9 @@ export class ConsoleExec {
     const start = this.host.now();
     let said = false;
     let intent = first;
+    const turn: Turn = {};
     for (;;) {
-      const r = await this.host.request(intent, this.o.source);
+      const r = await this.host.request(intent, this.o.source, turn);
       if (r.ok || r.retryAt === undefined || this.host.stopped()) return r;
       const wait = r.retryAt - this.host.now();
       if (this.host.now() + Math.max(0, wait) - start > RATE_WAIT_LIMIT_MS) return r;

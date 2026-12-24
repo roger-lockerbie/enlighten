@@ -48,12 +48,14 @@ export class Coalescer<T> {
     return n;
   }
 
-  /** Drop what waits for these keys. A value that is on its way is not tried again. */
-  drop(keys: Iterable<string>): void {
+  /** Drop what waits for some keys, and give them. A value that is on its way is not tried again. */
+  drop(which: (key: string) => boolean): string[] {
+    const keys = [...this.slots.keys()].filter(which);
     for (const k of keys) {
       this.slots.get(k)?.wake?.();
       this.slots.delete(k);
     }
+    return keys;
   }
 
   /** Drop everything waiting: runners stop, a target changes, or panic. */

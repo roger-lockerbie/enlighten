@@ -20,6 +20,25 @@ export type SubmitPriority = 'urgent' | 'interactive' | 'background';
 export type Submit = (tx: Transaction, priority?: SubmitPriority) => Promise<Submitted>;
 
 /**
+ * Do something again at the time the governor gives, a few times, while the governor holds it. After
+ * each wait, `over` says whether something else has made it pointless, and why.
+ */
+export async function whileHeld(
+  go: () => Promise<Submitted>,
+  wait: (ms: number) => Promise<void>,
+  now: () => number,
+  over: () => string | undefined = () => undefined,
+): Promise<Submitted> {
+  for (let i = 0; ; i++) {
+    const r = await go();
+    if (r.kind !== 'refused' || i >= 5 || r.retryAt === undefined) return r;
+    await wait(Math.max(1, r.retryAt - now()));
+    const reason = over();
+    if (reason !== undefined) return { kind: 'dropped', reason };
+  }
+}
+
+/**
  * Wrap a `Submit` so a transaction the governor held is sent again at the time it gives, a few times.
  * Used by the internal runners (the profile, the ceiling), which must not give up at the first refusal.
  */
@@ -28,13 +47,7 @@ export function patient(
   wait: (ms: number) => Promise<void>,
   now: () => number,
 ): Submit {
-  return async (tx, priority) => {
-    for (let i = 0; ; i++) {
-      const r = await submit(tx, priority);
-      if (r.kind !== 'refused' || i >= 5 || r.retryAt === undefined) return r;
-      await wait(Math.max(1, r.retryAt - now()));
-    }
-  };
+  return (tx, priority) => whileHeld(() => submit(tx, priority), wait, now);
 }
 
 function tx(cmds: readonly Command[], source: Source, label: string): Transaction {
