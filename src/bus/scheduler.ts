@@ -216,14 +216,17 @@ export class Scheduler {
     });
   }
 
-  /** Judge a transaction, and its other order when it is held. With both held, the sooner one counts. */
+  /**
+   * Judge a transaction, and its other order when it is refused. With both refused, the sooner one
+   * counts. One that no wait would help can still go in its other order, so that is tried as well.
+   */
   private judge({ orElse, ...tx }: Transaction, start: number): Verdict {
     const first = this.gate.judge(tx, start);
-    if (orElse === undefined || first.kind !== 'refuse' || first.retryAt === undefined)
-      return first;
+    if (orElse === undefined || first.kind !== 'refuse') return first;
     const other = this.gate.judge({ ...tx, frames: orElse }, start);
-    const later = other.kind === 'refuse' && (other.retryAt ?? Infinity) >= first.retryAt;
-    return later ? first : other;
+    const when = (v: Verdict): number =>
+      v.kind === 'refuse' ? (v.retryAt ?? Infinity) : -Infinity;
+    return when(other) < when(first) ? other : first;
   }
 
   private async run(q: Queued): Promise<void> {

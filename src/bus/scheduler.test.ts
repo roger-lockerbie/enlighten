@@ -226,7 +226,14 @@ describe('scheduler queue', () => {
       expect(sent(b)).toEqual([5, 20, 7]);
     });
 
-    it('gives the sooner of two times to try again, and does not try where waiting would not help', async () => {
+    it('sends the other order when no wait would help the first', async () => {
+      const { b, asked, scheduler, either } = gated({ 10: held() });
+      expect((await b.drive(scheduler.submit(either))).kind).toBe('done');
+      expect(asked).toEqual([10, 20]);
+      expect(sent(b)).toEqual([20]);
+    });
+
+    it('gives the sooner of two times to try again', async () => {
       const at = async (first: Verdict, other?: Verdict) => {
         const { b, scheduler, either } = gated({ 10: first, 20: other });
         const r = await b.drive(scheduler.submit(either));
@@ -236,7 +243,8 @@ describe('scheduler queue', () => {
       expect(await at(held(9), held(7))).toMatchObject({ kind: 'refused', retryAt: 7 });
       expect(await at(held(7), held(9))).toMatchObject({ kind: 'refused', retryAt: 7 });
       expect(await at(held(7), held())).toMatchObject({ kind: 'refused', retryAt: 7 });
-      expect(await at(held())).not.toHaveProperty('retryAt');
+      expect(await at(held(), held(9))).toMatchObject({ kind: 'refused', retryAt: 9 });
+      expect(await at(held(), held())).not.toHaveProperty('retryAt');
     });
   });
 

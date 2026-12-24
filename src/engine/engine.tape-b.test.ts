@@ -12,7 +12,7 @@ import { FakeHardware } from '../../tests/harness/hardware.ts';
 import { arcToFraction } from '../dali/curve.ts';
 import { EFFECTS } from '../design/effects.ts';
 import { WHITE_LIMITS } from '../design/fitting.ts';
-import type { Engine, Intent, RunDef } from './engine.ts';
+import type { Channels, Engine, Intent, RunDef } from './engine.ts';
 
 async function bench(o: Parameters<typeof simEngine>[0] = { tapeB: '5C' }) {
   const b = simEngine(o);
@@ -430,6 +430,29 @@ describe('fast changes of colour on tape B in 5C', () => {
 
   it('applies two looks in turn, three times a second, with no wait', async () => {
     expect(await applied(360)).toBeLessThan(100);
+  });
+
+  it('brings a deep colour up from dark in a short fade, by its other order when it has to', async () => {
+    // Red first makes strong red come and go four times, as each output starts. No wait helps that.
+    const b = await bench();
+    const colours: [number, Channels][] = [
+      [194, [135, 58, 68, 1, 40, 0]],
+      [191, [144, 75, 21, 1, 0, 0]],
+      [203, [110, 52, 48, 0, 40, 0]],
+      [178, [195, 91, 65, 0, 40, 0]],
+    ];
+    await b.ask({ kind: 'apply', address: 1, fade: { kind: 'extended', value: 0x10 } });
+    for (const [arc, channels] of colours) {
+      await b.ask({ kind: 'commands', light: true, commands: [{ id: 'OFF', address: short(1) }] });
+      await b.clock.advance(2000);
+      const from = b.clock.now();
+      expect(await b.ask({ kind: 'apply', address: 1, arc, channels })).toMatchObject({ ok: true });
+      expect(b.clock.now() - from).toBeLessThan(200);
+      await b.clock.advance(500);
+      const [red = 0, ...others] = b.levels();
+      expect(red).toBeGreaterThan(Math.max(150, ...others));
+    }
+    b.engine.dispose();
   });
 
   it('applies them late, and loses none, where the limit holds one', async () => {
