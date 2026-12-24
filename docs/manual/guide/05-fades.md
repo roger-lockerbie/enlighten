@@ -50,6 +50,8 @@ There are gaps. Above 160 seconds the steps are whole minutes, so nothing lies b
 | Dim up and dim down, held                       | At the fade rate, a separate setting |
 | Off, and a nudge of one step                    | Never. They are instant              |
 
+Dim up, Dim down or a nudge during a fade stops the fade where it is.
+
 Off is always instant. To fade to off, send a level of 0 with a fade set:
 
 ```console

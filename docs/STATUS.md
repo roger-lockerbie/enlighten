@@ -544,7 +544,7 @@ Branch `stage-12b-light-type`, on Opus, planned in plan mode and approved by the
 
 **Not done until the bench has been used:** the output order, one group command on five outputs, how a colour change and a pastel look in 5C, and the two answers for the client (HW-10, HW-12 to HW-16).
 
-**The reviews** and the tests they asked for made 32 findings, listed as S12b-1 to S12b-A14 in `docs/SECURITY_FINDINGS.md`. All are fixed but three: S12b-1, a flash inside one colour change in 5C, which waits for the owner's decision and has to be settled before faster sending is built. S12b-A11, a long fade from bright white to a colour refused in C5, which is older than this stage. S12b-D10, two laws of colour in 5C that the bench has to show.
+**The reviews** and the tests they asked for made 32 findings, and a second check of the fixes made 17 more. They are S12b-1 to S12b-R17 in `docs/SECURITY_FINDINGS.md`. Two small ones are accepted (S12b-R6 and S12b-R16) and three are open. The rest are fixed. The open ones: S12b-1, a flash inside one colour change in 5C, which waits for the owner's decision and has to be settled before faster sending is built. S12b-A11, a long fade from bright white to a colour refused in C5, which is older than this stage. S12b-D10, two laws of colour in 5C that the bench has to show.
 
 ## Tests known to fail now and then in CI
 
