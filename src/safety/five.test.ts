@@ -84,6 +84,27 @@ describe('the flash limit over five outputs', () => {
   });
 });
 
+describe('the flash limit with one output not read', () => {
+  it('counts the five as one light, a turn for each change and not for each frame', async () => {
+    const b = await bench({ target: 'hardware' });
+    let once = true;
+    b.sink.fault = () => {
+      const f = once ? { kind: 'fault' as const, reason: 'lost', reached: true } : undefined;
+      once = false;
+      return f;
+    };
+    expect((await b.send([{ id: 'DAPC', address: short(5), value: 0 }])).kind).toBe('fault');
+    // The other four and the one that is not known take turns. Each change is a turn of one light.
+    const kinds: string[] = [];
+    for (let i = 0; i < 8; i++)
+      kinds.push(
+        (await b.send(i % 2 === 0 ? dapc([0, 200, 0, 0, 0]) : dapc([0, 0, 0, 0, 90]))).kind,
+      );
+    expect(kinds.slice(0, 5)).toEqual(Array.from({ length: 5 }, () => 'done'));
+    expect(kinds.slice(0, 7)).toContain('refused');
+  });
+});
+
 describe('what the governor knows of the five', () => {
   it('finds all five, and a group that holds them alone', async () => {
     const b = await bench();

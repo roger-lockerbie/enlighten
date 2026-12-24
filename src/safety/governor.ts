@@ -20,7 +20,7 @@ import { driverOf, type Simulator, type SimUnit } from '../sim/simulator.ts';
 import { Da5l, RESET_DEAF_MS } from '../sim/gear.ts';
 import { da5l, OUTPUT_INDEXES, type Da5lProfile, type OutputOrder } from '../sim/profile.ts';
 import { maxArcForMix, measure, mixSum, WORST_FACTS, type ColourFacts, type Side } from './mix.ts';
-import { breach, FlashCount, type Reached } from './rate/flash.ts';
+import { breach, FlashCount, type Reached, type Unsure } from './rate/flash.ts';
 import {
   LIGHT_CHANGING,
   LOADS_TEMPORARY,
@@ -1173,13 +1173,24 @@ export class Governor {
     if (this.target !== 'hardware') return { units, unsure: [] };
     const known = (n: number | null): boolean =>
       n !== null && this.info.get(n)?.modelled === true && this.info.get(n)?.empty !== true;
-    const unsure = this.members(a)
-      .filter((n) => !known(n) && this.info.get(n)?.empty !== true)
-      .map((n) => `A${String(n)}`);
+    // Five outputs are one light. With one of them not read, what the light shows is not known.
+    const five = this.five?.addresses ?? [];
+    const doubt = five.some((n) => !known(n));
+    const sure = (n: number | null): boolean =>
+      known(n) && !(doubt && n !== null && five.includes(n));
+    const name = (n: number): string => `A${String(n)}`;
+    const unsure: Unsure[] = this.members(a)
+      .filter((n) => !sure(n) && this.info.get(n)?.empty !== true)
+      .map((n) => ({ id: name(n), light: name(five.includes(n) ? (five[0] ?? n) : n) }));
     // Gear the scan did not find can hear a group or a broadcast too (SPEC S3.6).
-    if (a.kind === 'unaddressed' || (a.kind !== 'short' && (this.stale || this.unaddressedPresent)))
-      unsure.push('gear without a known address');
-    return { units: units.filter((u) => known(u.gear.shortAddress)), unsure };
+    if (
+      a.kind === 'unaddressed' ||
+      (a.kind !== 'short' && (this.stale || this.unaddressedPresent))
+    ) {
+      const id = 'gear without a known address';
+      unsure.push({ id, light: id });
+    }
+    return { units: units.filter((u) => sure(u.gear.shortAddress)), unsure };
   }
 
   /**

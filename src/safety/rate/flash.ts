@@ -178,10 +178,16 @@ export class Track {
   }
 }
 
-/** What a command reached: units whose light is known, and the names of lights that are not. */
+/** Gear whose light is not known, and the light it is part of. */
+export interface Unsure {
+  readonly id: string;
+  readonly light: string;
+}
+
+/** What a command reached: units whose light is known, and gear whose light is not. */
 export interface Reached {
   readonly units: readonly SimUnit[];
-  readonly unsure: readonly string[];
+  readonly unsure: readonly Unsure[];
 }
 
 /** The light just before a time, which is before a command delivered then has done anything. */
@@ -236,7 +242,7 @@ export class FlashCount {
       : cmd.id === 'GO_TO_SCENE' || cmd.id === 'RESET'
         ? ['colour', 'level']
         : ['level'];
-    const keys = [...r.units.map((u) => u.id), ...r.unsure].flatMap((x) =>
+    const keys = [...r.units.map((u) => u.id), ...r.unsure.map((x) => x.id)].flatMap((x) =>
       [...parts, ...(this.waiting.has(x) ? ['colour'] : [])].map((p) => `${x} ${p}`),
     );
     for (const u of r.units) this.waiting.delete(u.id);
@@ -250,8 +256,8 @@ export class FlashCount {
     for (const k of keys) this.touched.add(k);
     // Every output of each light this reaches, and of the room.
     const lights = new Set(r.units.map((u) => this.lightOf(u)));
-    const unsure = new Set(r.unsure);
-    for (const scope of [...lights, ...unsure, ROOM]) {
+    const unsure = new Set(r.unsure.map((x) => x.light));
+    for (const scope of new Set([...lights, ...unsure, ROOM])) {
       const units = scope === ROOM ? sim.all : sim.all.filter((u) => this.lightOf(u) === scope);
       const sum = (t?: number): Glow => units.reduce<Glow>((g, u) => add(g, glowOf(u, t)), DARK);
       let track = this.tracks.get(scope);
