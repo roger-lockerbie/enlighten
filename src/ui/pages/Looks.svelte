@@ -81,8 +81,10 @@
         : byChannels
           ? {
               kind: 'rgbwaf',
+              // Whites the driver does not have are off, not "leave as it is": in 5C the look would
+              // otherwise keep whatever white was lit before it.
               channels: l.channels.map((v, i) =>
-                i < count ? Math.round(v) : 255,
+                i < count ? Math.round(v) : i === 5 ? 255 : 0,
               ) as unknown as Channels,
             }
           : { kind: 'none' };
@@ -162,7 +164,21 @@
       (entry.colour ?? { kind: 'none' }).kind === 'none' &&
       holds !== undefined &&
       holds > 0 &&
-      holds < entry.arc;
+      holds !== entry.arc &&
+      // Whole levels add up to a little more or less than was asked for.
+      holds <= entry.arc + 3;
+    // All five were read, and they are not what this look makes: the level may be the same, and the
+    // colour is another. A channel left as it was says nothing about the colour.
+    const stored = device?.outputs?.map((o) => o.scenes?.[slot]);
+    const c = entry?.colour;
+    const whole =
+      c?.kind === 'tc' || (c?.kind === 'rgbwaf' && !c.channels.slice(0, 5).includes(255));
+    const otherColour =
+      levels !== undefined &&
+      whole &&
+      !same &&
+      holds === entry?.arc &&
+      stored?.every((v) => v !== undefined) === true;
     const read = anyColour || (near !== undefined && holds === near.arc) ? entry?.arc : holds;
     return {
       entry,
@@ -171,7 +187,8 @@
       near: near?.near === true,
       anyColour,
       colourRead: same,
-      state: slotState(entry, look, read),
+      otherColour,
+      state: otherColour ? ('mismatch' as const) : slotState(entry, look, read),
     };
   }
 
@@ -188,7 +205,9 @@
       case 'mismatch':
         return r.holds === 255
           ? 'The driver holds nothing here now.'
-          : `The driver holds arc ${String(r.holds)}. The look was written at arc ${String(r.entry?.arc)}${r.look !== undefined && r.look.arc !== r.entry?.arc ? ` and is now arc ${String(r.look.arc)}` : ''}.`;
+          : r.otherColour
+            ? `The driver holds arc ${String(r.holds)} in another colour than this look's.`
+            : `The driver holds arc ${String(r.holds)}. The look was written at arc ${String(r.entry?.arc)}${r.look !== undefined && r.look.arc !== r.entry?.arc ? ` and is now arc ${String(r.look.arc)}` : ''}.`;
     }
   }
 

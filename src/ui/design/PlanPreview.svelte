@@ -39,7 +39,7 @@
       ? `, ending at ${timeText(plan.endMs)}`
       : `, starting again every ${timeText(plan.periodMs)}`}.
   </p>
-  {#if cost.busShare > 1}
+  {#if plan.periodMs !== undefined && cost.busShare > 1}
     <p class="warn-text small" data-testid="plan-over">
       This needs {(cost.busShare * 100).toFixed(0)}% of the frames the bus carries in its time, so
       its changes run late. Fewer drivers or a slower setting brings it down.

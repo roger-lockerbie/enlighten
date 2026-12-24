@@ -80,7 +80,7 @@
     <label class="row">
       <span class="muted">Presents colour as</span>
       <select
-        value={setup.presentation}
+        value={five ? 'tc' : setup.presentation}
         data-testid="sim-presentation"
         disabled={five}
         onchange={(e) =>

@@ -39,7 +39,9 @@
     CW: 'cool white',
   };
 
+  // The controls are not disabled while a change runs: that would take the keyboard off them.
   async function set(next: TapeBSetting, done: string): Promise<void> {
+    if (working) return;
     message = '';
     working = true;
     message = (await app.setTapeB(next)) ?? done;
@@ -47,20 +49,27 @@
   }
 
   /** Say what an address lights. The address that had that colour takes this one's. */
-  function light(place: number, colour: string): void {
+  async function light(place: number, menu: HTMLSelectElement): Promise<void> {
+    const colour = menu.value;
     const order = [...now.order];
     const from = order.findIndex((o) => o === colour);
     const [a, b] = [order[place], order[from]];
-    if (a === undefined || b === undefined || from === place) return;
+    if (a === undefined || b === undefined || from === place || working) {
+      menu.value = now.order[place] ?? '';
+      return;
+    }
     order[place] = b;
     order[from] = a;
-    void set(
+    await set(
       { ...now, order: order as unknown as TapeBSetting['order'] },
       'Kept. Tape B was switched off for it.',
     );
+    // A change that was refused leaves the menu on what was chosen.
+    menu.value = now.order[place] ?? '';
   }
 
   async function again(): Promise<void> {
+    if (working) return;
     message = '';
     working = true;
     const r = await app.call({ op: 'recheckTapeB' });
@@ -81,7 +90,6 @@
       label="Tape B's light type"
       options={TAPE_B_TYPES.map((t) => ({ value: t, label: t }))}
       value={now.lightType}
-      disabled={working}
       onchange={(t: TapeBSetting['lightType']) => {
         if (t !== now.lightType) void set({ ...now, lightType: t }, `Tape B is set to ${t}.`);
       }}
@@ -101,12 +109,14 @@
   {/if}
   {#if onHardware}
     <div class="row">
-      <button type="button" disabled={working} onclick={() => void again()}>Check again</button>
+      <button type="button" aria-disabled={working} onclick={() => void again()}>
+        Check again
+      </button>
     </div>
   {/if}
 
   {#if now.lightType === '5C'}
-    <fieldset class="row" disabled={working}>
+    <fieldset class="row" aria-busy={working}>
       <legend>What each address lights</legend>
       {#each tapeBAddresses('5C') as address, place (address)}
         <label class="row">
@@ -115,7 +125,7 @@
             value={now.order[place]}
             data-testid={`tape-b-output-${String(address)}`}
             onchange={(e) => {
-              light(place, e.currentTarget.value);
+              void light(place, e.currentTarget);
             }}
           >
             {#each now.order as o (o)}<option value={o}>{NAMES[o] ?? o}</option>{/each}
