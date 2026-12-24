@@ -1278,7 +1278,7 @@ export class Governor {
     }
     let wait = 0;
     let worst: { scope: string; what: string } | undefined;
-    for (const { scope, what, times } of flashes.turns()) {
+    for (const { scope, what, times } of flashes.turns(fork)) {
       const b = breach(times, first);
       if (b.ok) continue;
       if (worst === undefined || (b.waitMs ?? Infinity) > wait) worst = { scope, what };
@@ -1324,7 +1324,8 @@ export class Governor {
     for (const r of sp.gearWrites) this.dtr[r] = undefined;
 
     // The shadow has the frame by now, whoever fed it.
-    this.flashes.note(this.shadow, cmd, sent.at, sent.tx, this.reach(cmd, this.shadow, fault));
+    const reached = this.reach(cmd, this.shadow, fault);
+    this.flashes.note(this.shadow, cmd, sent.at, sent.tx, reached, sent.at - heardAt);
     const dtr0 = fault || heardAt < this.deafUntil ? undefined : this.dtr[0];
 
     if (cmd.id === 'RESET' || cmd.id === 'SAVE_PERSISTENT_VARIABLES')
@@ -1600,7 +1601,7 @@ export class Governor {
       lastResetAt: this.lastResetAt,
       lastSent: this.lastSent,
       info: [...this.info.entries()],
-      flashes: this.flashes.turns(),
+      flashes: this.flashes.turns(this.shadow),
       held: [...this.held],
       shadow: this.shadow.all.map((u) => u.gear.snapshot()),
     });

@@ -1,6 +1,6 @@
 /** The checker is what the rate properties rest on, so it is tried on light that does break the limit. */
 import { describe, expect, it } from 'vitest';
-import { broadcast, short, type Address } from '../../src/dali/address.ts';
+import { broadcast, group, short, type Address } from '../../src/dali/address.ts';
 import type { Command } from '../../src/dali/codec.ts';
 import { framesForAll, rgbwafCommands, tcCommands } from '../../src/dali/sequences.ts';
 import { Governor } from '../../src/safety/governor.ts';
@@ -97,6 +97,42 @@ describe('the trace checker', () => {
     // The other way round it is a dark moment, which is a flash as well.
     const dips = swaps.map((s) => [...s].reverse());
     expect(rateProblems(send(bench(), dips)).length).toBeGreaterThan(0);
+  });
+
+  it('finds the dark moment as one output of a light fades into another', () => {
+    const [w, k] = [short(4), short(5)];
+    const fade: Command[] = [
+      { id: 'DTR0', value: 1 },
+      { id: 'SET_FADE_TIME', address: group(15) },
+    ];
+    const swap = (i: number) => [level(i % 2 === 0 ? k : w, 200), level(i % 2 === 0 ? w : k, 0)];
+    const five = () => {
+      const sim = Simulator.bench({ tapeB: '5C' });
+      const add = [1, 2, 3, 4, 5].map((n): Command => ({
+        id: 'ADD_TO_GROUP',
+        address: short(n),
+        value: 15,
+      }));
+      for (const f of framesForAll(add)) sim.send(f, 0, 0);
+      return sim;
+    };
+    const txs = (n: number) => [
+      [level(w, 200)],
+      fade,
+      ...Array.from({ length: n }, (_, i) => swap(i)),
+    ];
+    const at = (every: number) =>
+      new Set(rateProblems(send(five(), txs(8), every)).map((p) => `${p.scope} ${p.what}`));
+    // A 0.7 s fade cut short every 200 ms gets a third of the way, and at 750 ms it is over.
+    expect(at(750)).toEqual(new Set());
+    const quick: Command[] = [
+      { id: 'DTR0', value: 0x11 },
+      { id: 'SET_EXTENDED_FADE_TIME', address: group(15) },
+    ];
+    const fast = [[level(w, 200)], quick, ...Array.from({ length: 8 }, (_, i) => swap(i))];
+    expect(
+      new Set(rateProblems(send(five(), fast, 210)).map((p) => `${p.scope} ${p.what}`)),
+    ).toEqual(new Set(['B brightness', 'room brightness']));
   });
 
   it('finds the dark moment in the room as one tape goes off before another comes on', () => {

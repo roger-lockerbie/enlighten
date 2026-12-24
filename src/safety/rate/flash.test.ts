@@ -6,6 +6,7 @@ import { da5l } from '../../sim/profile.ts';
 import { Simulator, type SimUnit } from '../../sim/simulator.ts';
 import {
   breach,
+  crossing,
   DARK,
   FlashCount,
   glowOf,
@@ -291,7 +292,9 @@ describe('what counts as one change', () => {
         flashes = flashes.copy();
       }
     });
-    return new Map(flashes.turns().map((t) => [`${t.scope} ${t.what}`, t.times.length] as const));
+    return new Map(
+      flashes.turns(sim).map((t) => [`${t.scope} ${t.what}`, t.times.length] as const),
+    );
   }
 
   it('a colour with its level is one, and a second level or colour is another', () => {
@@ -365,6 +368,41 @@ describe('what counts as one change', () => {
     expect(got.get('room brightness')).toBe(1);
   });
 
+  it('where one output fades into another, the dark moment half way is a flash', () => {
+    const a = short(0);
+    const w = short(4);
+    const k = short(5);
+    const lightOf = (u: SimUnit): string => (u.gear.shortAddress === 0 ? 'A' : 'B');
+    const swap = (to: number, from: number): Command[] => [
+      c('DAPC', short(to), 200),
+      c('DAPC', short(from), 0),
+    ];
+    const fade = [c('DTR0', undefined, 2), c('SET_FADE_TIME', w), c('SET_FADE_TIME', k)];
+    // A bright tape beside it hides this from the room.
+    const lit = [c('DAPC', a, 254), c('DAPC', w, 200)];
+    const five = () => Simulator.bench({ tapeB: '5C' });
+    const b = (txs: Command[][]) =>
+      count(txs, five(), true, undefined, lightOf).get('B brightness') ?? 0;
+    // On, and then down to the middle and up again.
+    expect(b([lit, fade, swap(5, 4)])).toBe(3);
+    // Outputs that go the same way have no middle, and neither has one that fades by itself.
+    expect(b([lit, fade, [c('DAPC', k, 200), c('DAPC', w, 230)]])).toBe(1);
+    expect(b([lit, fade, [c('DAPC', w, 90)]])).toBe(2);
+    // A small part of the light that changes hands is not a turn.
+    expect(b([lit, fade, [c('DAPC', w, 196), c('DAPC', k, 60)]])).toBe(1);
+  });
+
+  it('one driver that fades from colour to colour is one change, however dark it is half way', () => {
+    const b = short(1);
+    const red = rgbwafCommands(b, [254, 0, 0, 0, 0, 255], true);
+    const blue = rgbwafCommands(b, [0, 0, 254, 0, 0, 255], true);
+    const fade = [c('DTR0', undefined, 2), c('SET_FADE_TIME', b)];
+    const lit = [...red, c('DAPC', b, 200)];
+    const got = count([lit, fade, blue]);
+    // On, and down to the darker colour.
+    expect(got.get('B brightness')).toBeLessThanOrEqual(2);
+  });
+
   it('red is strong in the room only when it is nearly all the light there is', () => {
     const red = rgbwafCommands(short(1), [254, 0, 0, 0, 0, 255], true);
     const lit = [c('DAPC', short(0), 200)];
@@ -413,7 +451,7 @@ describe('what counts as one change', () => {
       flashes.note(sim, cmd, at, 7, { units: [], unsure: [{ id: 'x', light: 'x' }] });
       begun.push(at);
     }
-    const x = flashes.turns().find((t) => t.scope === 'x' && t.what === 'brightness');
+    const x = flashes.turns(sim).find((t) => t.scope === 'x' && t.what === 'brightness');
     expect(x?.times).toEqual(begun);
     const x2 = (cmds: readonly Command[]) =>
       count([cmds], Simulator.bench(), true, () => [{ id: 'x', light: 'x' }]).get('x brightness');
@@ -514,5 +552,63 @@ describe('what counts as one change', () => {
     expect(got.get('room brightness')).toBe(4);
     expect(got.get('A brightness')).toBe(3);
     expect(got.get('B brightness')).toBe(2);
+  });
+});
+
+describe('the light where outputs cross', () => {
+  /** Two outputs of tape B that change places over a fade, from 1,000 ms. */
+  function swap(up: number, down: number, fade = 4) {
+    const sim = Simulator.bench({ tapeB: '5C' });
+    const send = (at: number, ...cmds: Command[]) => {
+      for (const f of framesForAll(cmds)) sim.send(f, at, 0);
+    };
+    const [w, k] = [short(4), short(5)];
+    send(500, c('DAPC', w, 200), c('DAPC', k, 0));
+    send(600, c('DTR0', undefined, fade), c('SET_FADE_TIME', w), c('SET_FADE_TIME', k));
+    send(1000, c('DAPC', k, up), c('DAPC', w, down));
+    const units = sim.unitsOf('B');
+    const lum = (t: number) => units.reduce((x, u) => x + glowOf(u, t).lum, 0);
+    return { units, lum, end: Math.max(...units.map((u) => u.gear.settlesAt())) };
+  }
+
+  it('finds the darkest moment, wherever it is', () => {
+    for (const [up, down] of [
+      [200, 0],
+      [230, 60],
+      [90, 0],
+      [254, 170],
+    ] as const) {
+      const { units, lum, end } = swap(up, down);
+      const way = crossing(units, 1000, end);
+      let least = Infinity;
+      for (let t = 1000; t <= end; t++) least = Math.min(least, lum(t));
+      const found = Math.min(...way.map((m) => m.light.lum));
+      expect(found, String(up)).toBeLessThanOrEqual(least * 1.002);
+      expect(found, String(up)).toBeGreaterThan(least * 0.99);
+      // In order, and it ends where the light does.
+      expect(way.map((m) => m.t)).toEqual([...way.map((m) => m.t)].sort((x, y) => x - y));
+      expect(way.at(-1)?.light.lum).toBeCloseTo(lum(end), 6);
+    }
+  });
+
+  it('is empty where nothing crosses', () => {
+    const { units, end } = swap(220, 230);
+    expect(crossing(units, 1000, end)).toEqual([]);
+    expect(crossing(units, end + 10, end + 500)).toEqual([]);
+    expect(crossing(units.slice(0, 1), 1000, end)).toEqual([]);
+  });
+
+  it('is counted by a light that has gone on to its next change, at the time it was dark', () => {
+    const t = new Track(glow(1), true);
+    t.begin(glow(1), 0);
+    t.reach(glow(1), glow(1), false);
+    const way = [
+      { t: 100, light: glow(0.3) },
+      { t: 200, light: glow(1) },
+    ];
+    expect(t.turns(way).lum).toEqual([100, 200]);
+    t.begin(glow(1), 300, way);
+    t.reach(glow(0), glow(0), false);
+    expect(t.turns().lum).toEqual([100, 200, 300]);
   });
 });

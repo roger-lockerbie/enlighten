@@ -160,7 +160,7 @@ describe('the flash limit over five outputs', () => {
     expect((await b.send(dapc([90, 80, 70, 60, 50]))).kind).toBe('refused');
   });
 
-  it('takes a white that fades to the other as one change, as the two cross', async () => {
+  it('does not hold two whites that cross in small steps, as a slider sends them', async () => {
     const b = await bench();
     await b.send(warm);
     // 200 ms, as a slider's DAPC sequence gives.
@@ -173,6 +173,24 @@ describe('the flash limit over five outputs', () => {
       const cmds = [one(5, 380 - w), one(4, w)];
       expect((await b.send(smooth(cmds))).kind).toBe('done');
     }
+  });
+
+  it('counts the dark moment as one white fades into the other', async () => {
+    const b = await bench();
+    await b.send([{ id: 'DAPC', address: short(0), value: 220 }, ...cool]);
+    await b.clock.advance(2000);
+    // 200 ms from one to the other, with tape A steady beside it.
+    const over = (to: Command[]): Command[] => [
+      ...[4, 5].map((n): Command => ({ id: 'ENABLE_DAPC_SEQUENCE', address: short(n) })),
+      ...to,
+    ];
+    const kinds: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      kinds.push((await b.send(over(i % 2 === 0 ? warm : cool))).kind);
+      await b.clock.advance(80);
+    }
+    expect(kinds.slice(0, 3)).toEqual(['done', 'done', 'done']);
+    expect(kinds).toContain('refused');
   });
 
   it('refuses the fourth flash of the light, by whichever outputs make it', async () => {

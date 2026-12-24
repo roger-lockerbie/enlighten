@@ -10,7 +10,12 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { broadcast, group, short, type Address } from '../../src/dali/address.ts';
 import { decode, type Command } from '../../src/dali/codec.ts';
-import { framesForAll, rgbwafCommands, tcCommands } from '../../src/dali/sequences.ts';
+import {
+  fadeCommands,
+  framesForAll,
+  rgbwafCommands,
+  tcCommands,
+} from '../../src/dali/sequences.ts';
 import { scanAddress } from '../../src/safety/profile.ts';
 import type { Source, Target } from '../../src/safety/types.ts';
 import { benchB, da5l, DEFAULT_OUTPUTS_5C } from '../../src/sim/profile.ts';
@@ -290,6 +295,80 @@ describe('P-rate: one colour for another in 5C', () => {
           { numRuns: RUNS },
         );
         if (!hasseb && RUNS >= 25) expect(refused).toBeGreaterThan(RUNS);
+      },
+      timeout(RUNS),
+    );
+});
+
+/**
+ * One colour fading into another in 5C. The outputs cross, and each follows the dimming curve, so the
+ * tape is dark half way: a flash that neither end shows.
+ */
+type Crossing =
+  { readonly by: 'sequence' } | { readonly by: 'fade' | 'scene'; readonly value: number };
+const crossings: fc.Arbitrary<Crossing> = fc.oneof(
+  fc.constant<Crossing>({ by: 'sequence' }),
+  // 100 ms to 400 ms, as an extended fade time.
+  fc.record({
+    by: fc.constantFrom('fade' as const, 'scene' as const),
+    value: fc.integer({ min: 0, max: 3 }).map((n) => 0x10 + n),
+  }),
+);
+
+describe('P-rate: one colour fading into another in 5C', () => {
+  for (const [name, target, hasseb] of [
+    ['on the simulator', 'simulator', false],
+    ['on hardware', 'hardware', false],
+    ['through a transport like the hasseb', 'hardware', true],
+  ] as [string, Target, boolean][])
+    it(
+      `counts the light half way, and never passes three flashes a second ${name}`,
+      async () => {
+        let refused = 0;
+        await fc.assert(
+          fc.asyncProperty(
+            swaps,
+            crossings,
+            fc.integer({ min: 0, max: 250 }),
+            fc.constantFrom(0, 200),
+            fc.integer({ min: 1, max: 1_000_000 }),
+            async (stream, how, gap, other, seed) => {
+              const sim = Simulator.bench({ tapeB: '5C' });
+              const start = setUpFive(sim);
+              const b = makeBench({ sim, target, start, ...(hasseb ? { hasseb: seed } : {}) });
+              b.governor.setFive(FIVE, DEFAULT_OUTPUTS_5C);
+              await b.ready();
+              await b.run({ frames: framesForAll([c('DAPC', A, other)]), source: 'ui' });
+              if (how.by !== 'sequence')
+                await b.run({
+                  frames: framesForAll(
+                    fadeCommands(group(15), { kind: 'extended', value: how.value }),
+                  ),
+                  source: 'ui',
+                });
+              const n = counted(b);
+              const { rec } = await play(
+                b,
+                stream.map((cmds, i): Step => ({
+                  kind: 'tx',
+                  dt: gap,
+                  source: 'effect',
+                  cmds:
+                    how.by === 'scene'
+                      ? [c('GO_TO_SCENE', group(15), 1 + (i % 3))]
+                      : how.by === 'sequence'
+                        ? [c('ENABLE_DAPC_SEQUENCE', group(15)), ...cmds]
+                        : cmds,
+                })),
+              );
+              expect(rateProblems(rec)).toEqual([]);
+              expect(b.sink.unapproved).toBe(false);
+              refused += n.refused;
+            },
+          ),
+          { numRuns: RUNS },
+        );
+        if (RUNS >= 25) expect(refused).toBeGreaterThan(RUNS / 2);
       },
       timeout(RUNS),
     );

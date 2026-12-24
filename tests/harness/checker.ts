@@ -20,6 +20,9 @@ const RED = 0.8;
 /** Two turns make a flash, so eight turns are the fourth. */
 const MOST = 7;
 const SECOND = 1000;
+/** Where outputs cross, the light is read this often, or this many times in a long fade. */
+const EVERY_MS = 4;
+const AT_MOST = 1000;
 const WEIGHT: Record<string, number> = {
   R: 0.2126,
   G: 0.7152,
@@ -120,7 +123,8 @@ const ROOM = 'room';
  * Follows the frames on the simulated bus and notes what each step does to each light. A step is the
  * commands of one transaction that go to the same units one after another, up to where it sets an
  * output a second time. One driver's colour and its level are one step. Two outputs of tape B in 5C
- * are two, and so are two tapes to the room: the light between them can be seen.
+ * are two, and so are two tapes to the room: the light between them can be seen. While one output fades
+ * up and another fades down, the light is read all the way, as it can be darker in between.
  */
 export class TraceRecorder {
   private readonly sim: Simulator;
@@ -225,15 +229,24 @@ export class TraceRecorder {
     const points = this.points.get(scope);
     if (o === undefined || points === undefined) return;
     this.open.delete(scope);
-    const now = this.light(scope, Math.min(o.last, end), false);
+    const from = Math.min(o.last, end);
+    const now = this.light(scope, from, false);
     const to = this.light(scope, end, true);
     const was = this.light(scope, end, false);
     // A fade cut short got part of the way. A colour fade may dip on its way, as one change.
     const part = (a: number, b: number, v: number) =>
       Math.min(Math.max(v, Math.min(a, b)), Math.max(a, b));
     // With several outputs, what the step did at once counts too: another of them may be fading.
-    if (scope === ROOM || this.sim.all.filter((u) => driverOf(u) === scope).length > 1)
-      points.push({ t: o.t, v: now, by: o.by });
+    const units = scope === ROOM ? this.sim.all : this.sim.all.filter((u) => driverOf(u) === scope);
+    if (scope === ROOM || units.length > 1) points.push({ t: o.t, v: now, by: o.by });
+    const went = units.map((u) => lightOf([u], end, false).lum - lightOf([u], from, false).lum);
+    if (went.some((x) => x > 0) && went.some((x) => x < 0)) {
+      const step = Math.max(EVERY_MS, (end - from) / AT_MOST);
+      for (let t = from + step; t < end; t += step)
+        points.push({ t, v: this.light(scope, t, false), by: o.by });
+      points.push({ t: end, v: was, by: o.by });
+      return;
+    }
     points.push({
       t: o.t,
       v: { lum: part(now.lum, to.lum, was.lum), red: part(now.red, to.red, was.red) },
