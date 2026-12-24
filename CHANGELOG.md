@@ -14,6 +14,7 @@ Stage 12b: tape B as C5 or 5C, chosen in the app, with a guard that no longer sl
 - In 5C the app says which address lights which colour, keeps the five outputs in group 15, and takes a colour fade of 4 s or longer by way of the colour half way.
 - A place to note the PWM frequency, which DALI can neither read nor set.
 - Effects and Sequences show the bus at the pace of the target in use, how long a change waits, and a warning when a plan needs more frames than the bus carries.
+- Check, and the line at the end of a run, say what the governor changed: a level lowered for the ceiling, or a fade to off that went off at once.
 - `tools/pace_bench.py` and `tools/bench_5c.py`, for bench session 3 (`docs/BENCH_SESSION_3.md`), with a workspace to import.
 - The simulator models the DA5-L in 5C, and the fake hasseb has tape B in either light type.
 

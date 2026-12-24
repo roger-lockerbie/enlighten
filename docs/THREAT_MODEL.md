@@ -159,7 +159,7 @@ Not accepted, and waiting for the owner (`docs/SECURITY_FINDINGS.md`):
 - Through the hasseb, while one light fades and another steps the other way at the speed of the bus, up to five and a half flashes a second in the simulator (S12b-P5).
 - In 5C, switching the outputs off one by one while others fade can make a fifth flash (S12b-P6).
 - After a frame that was lost on its way, a driver is not where the app takes it to be, and can flash uncounted. It is shown as not verified, and "Scan again" ends it (S12b-P4, S12b-E1).
-- As one tape fades up and the other down, the room is darker half way, and that is not counted. It can make four flashes a second through the hasseb and six on the simulated bus (S12b-K1). In C5 a colour that jumps to the other side as its level fades is one change, and with tape A brighter it can make four flashes a second through the hasseb and five on the simulated bus (S12b-N2). Both are to be settled before frames are sent faster.
+- As one tape fades up and the other down, the room is darker half way, and that is not counted. It can make four flashes a second through the hasseb and six on the simulated bus (S12b-K1). In C5 a colour that jumps to the other side as its level fades is one change, and with tape A brighter it can make four flashes a second through the hasseb and six and a half on the simulated bus (S12b-N2). Both are to be settled before frames are sent faster.
 
 Sensitivity below three flashes a second is uncommon, and not absent (`docs/research/effects.md`). The manual says to keep fast sequences off the real tapes when a person sensitive to flashing light is in the room.
 

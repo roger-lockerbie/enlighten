@@ -136,9 +136,9 @@ The same file holds the other half of the promise: with no fade running, a chang
 
 ## Open: a colour that jumps as its level fades, in C5
 
-A scene or a typed line can jump tape B's colour to the other side and start a fade of the level in one transaction (S12b-N2). The two sides differ in brightness, so the light jumps up and fades down, or the other way. The limit takes it as one change, as the approved list has it. Sent again and again with a fade of 0.1 s, and with tape A brighter, it made 8 to 11 turns a second on the simulated bus. Through the hasseb 5 of 60 streams built to do it made 8 turns, which is four flashes.
+A scene, a typed line or a script of plain DALI commands can jump tape B's colour to the other side and start a fade of the level in one transaction (S12b-N2). The two sides differ in brightness, so the light jumps up and fades down, or the other way. The limit takes it as one change, as the approved list has it. Sent again and again with a fade of 0.1 to 0.3 s, and with tape A brighter, it made up to 13 turns a second on the simulated bus. Through the hasseb 5 of 60 streams built to do it made 8 turns, which is four flashes.
 
-Counting it would cost little. Of 160 C5 sequences tried, Check would refuse two that pass now: white at level 39 and blue at 135, 0.1 s a step, and white at 160 and green at 180, 0.2 s a step. It is not counted, because the owner approved one driver's colour and level as one change and has not been asked about this. It should be settled together with S12b-K1, before frames are sent faster.
+Counting it has a cost, and how much depends on how it is counted. With tape A at full, 124 C5 sequences that swap a white and a colour on tape B were tried. One way makes Check refuse two more of them: white at level 39 and blue at 135, 0.1 s a step, and white at 160 and green at 180, 0.2 s a step. Both make seven turns a second today. Another way refuses 16 more, and 15 of those are steps of 0.2 s that make no fourth flash. It is not counted, because the owner approved one driver's colour and level as one change and has not been asked about this. It should be settled together with S12b-K1, before frames are sent faster.
 
 ## Open: more than three flashes, with a fade running
 
