@@ -4,7 +4,16 @@ import type { Command } from '../../dali/codec.ts';
 import { framesForAll, rgbwafCommands, tcCommands } from '../../dali/sequences.ts';
 import { da5l } from '../../sim/profile.ts';
 import { Simulator } from '../../sim/simulator.ts';
-import { breach, DARK, FlashCount, glowOf, strongRed, Track, type Glow } from './flash.ts';
+import {
+  breach,
+  DARK,
+  FlashCount,
+  glowOf,
+  strongRed,
+  Track,
+  type Glow,
+  type Unsure,
+} from './flash.ts';
 
 const glow = (lum: number, red = 0): Glow => ({ lum, red, all: red > 0 ? red : lum });
 const c = (id: string, address?: Address, value?: number): Command => ({
@@ -91,6 +100,13 @@ describe('turns', () => {
     expect(light.turns().lum).toEqual([0]);
   });
 
+  it('in the room, counts strong red that shows at once and fades away', () => {
+    const t = new Track(glow(0.2), true);
+    t.begin(glow(0.2), 0);
+    t.reach(glow(0.2, 0.9), glow(0.2), false);
+    expect(t.turns().red).toEqual([0, 0]);
+  });
+
   it('counts a change to gear whose light is not known as a turn, whichever way', () => {
     const t = new Track(DARK);
     for (const at of [0, 100, 200]) {
@@ -132,6 +148,9 @@ describe('the limit', () => {
 
   it('never passes a change that turns seven times in itself', () => {
     expect(breach([0, 10, 20, 30, 40, 50, 60], 0)).toEqual({ ok: false });
+    // Over more than a second it is a slow change, as a long one through the hasseb is.
+    expect(breach([0, 200, 400, 600, 800, 1000, 1200, 1400], 0)).toEqual({ ok: true });
+    expect(breach([0, 160, 320, 480, 640, 800, 960], 0)).toEqual({ ok: false });
   });
 });
 
@@ -163,14 +182,21 @@ describe('strong red', () => {
 
 describe('what counts as one change', () => {
   /** Send transactions and count: what came of each light and the room. */
-  function count(txs: readonly (readonly Command[])[], sim = Simulator.bench()) {
-    const flashes = new FlashCount((u) => u.id);
+  function count(
+    txs: readonly (readonly Command[])[],
+    sim = Simulator.bench(),
+    numbered = true,
+    unsure: (c: Command) => readonly Unsure[] = () => [],
+  ) {
+    let flashes = new FlashCount((u) => u.id);
     let at = 1000;
     txs.forEach((cmds, tx) => {
       for (const cmd of cmds) {
         for (const f of framesForAll([cmd])) sim.send(f, (at += 30), 0);
         const units = cmd.address === undefined ? [] : sim.reached(cmd.address);
-        flashes.note(sim, cmd, at, tx, { units, unsure: [] });
+        flashes.note(sim, cmd, at, numbered ? tx : undefined, { units, unsure: unsure(cmd) });
+        // A copy goes on as the count it was made from would, part way through a change too.
+        flashes = flashes.copy();
       }
     });
     return new Map(flashes.turns().map((t) => [`${t.scope} ${t.what}`, t.times.length] as const));
@@ -208,6 +234,94 @@ describe('what counts as one change', () => {
     expect(count([[c('DAPC', b, 200), ...blue]]).get('B red')).toBe(0);
   });
 
+  it('a colour loaded and shown is over, so the level after it is the same change', () => {
+    const b = short(1);
+    const red = rgbwafCommands(b, [254, 0, 0, 0, 0, 255], true);
+    const blue = rgbwafCommands(b, [0, 0, 254, 0, 0, 255], true);
+    // From blue at a low level, to red and then up: strong red came once.
+    const lit = [...blue, c('DAPC', b, 100)];
+    expect(count([lit, [...red, c('DAPC', b, 200)], blue]).get('B red')).toBe(2);
+    expect(count([lit, [...red, c('DAPC', b, 200), c('DAPC', b, 100)]]).get('B red')).toBe(2);
+  });
+
+  it('a scene sets the level and the colour, so either one before or after it is another change', () => {
+    const b = short(1);
+    const scene = (n: number, arc: number, ch: Parameters<typeof rgbwafCommands>[1]): Command[] => [
+      ...rgbwafCommands(b, ch, false),
+      c('DTR0', undefined, arc),
+      c('SET_SCENE', b, n),
+    ];
+    const setUp = [
+      [c('DAPC', b, 200)],
+      rgbwafCommands(b, [0, 0, 254, 0, 0, 255], true),
+      scene(2, 200, [254, 0, 0, 0, 0, 255]),
+      scene(3, 200, [0, 0, 254, 0, 0, 255]),
+    ];
+    const go = (n: number): Command => c('GO_TO_SCENE', b, n);
+    const red = rgbwafCommands(b, [254, 0, 0, 0, 0, 255], true);
+    const blue = rgbwafCommands(b, [0, 0, 254, 0, 0, 255], true);
+    expect(count([...setUp, [go(2), go(3)]]).get('B red')).toBe(2);
+    expect(count([...setUp, [...red, go(3)]]).get('B red')).toBe(2);
+    expect(count([...setUp, [go(2), ...blue]]).get('B red')).toBe(2);
+    expect(count([...setUp, [go(2), c('OFF', b)]]).get('B red')).toBe(2);
+    expect(count([...setUp, [c('OFF', b), go(3)]]).get('B brightness')).toBe(3);
+  });
+
+  it('two steps of colour temperature are two changes', () => {
+    const a = short(0);
+    const step = c('DT8_TC_STEP_WARMER', a);
+    const flashes = new FlashCount((u) => u.id);
+    const sim = Simulator.bench();
+    for (const f of framesForAll([...tcCommands(a, 200, true), c('DAPC', a, 200)]))
+      sim.send(f, 1000, 0);
+    let at = 2000;
+    const begun: number[] = [];
+    for (const cmd of [step, step, step]) {
+      for (const f of framesForAll([cmd])) sim.send(f, (at += 30), 0);
+      // Gear that is not known counts a turn for each change, dated at the change.
+      flashes.note(sim, cmd, at, 7, { units: [], unsure: [{ id: 'x', light: 'x' }] });
+      begun.push(at);
+    }
+    const x = flashes.turns().find((t) => t.scope === 'x' && t.what === 'brightness');
+    expect(x?.times).toEqual(begun);
+  });
+
+  it('a broadcast after one light was set is another change, and other lights are not', () => {
+    const a = short(0);
+    const b = short(1);
+    const got = count([[c('DAPC', a, 200), c('OFF', broadcast), c('DAPC', broadcast, 200)]]);
+    expect(got.get('A brightness')).toBe(3);
+    expect(got.get('B brightness')).toBe(1);
+    // One after the other, the room only gets brighter.
+    expect(count([[c('DAPC', a, 200), c('DAPC', b, 200)]]).get('room brightness')).toBe(1);
+  });
+
+  it('commands with no transaction are each a change of their own', () => {
+    const b = short(1);
+    const red = rgbwafCommands(b, [254, 0, 0, 0, 0, 255], true);
+    const blue = rgbwafCommands(b, [0, 0, 254, 0, 0, 255], true);
+    const txs = [[c('DAPC', b, 200)], blue, red, [c('OFF', b)]];
+    const all = [txs.flat()];
+    // In one transaction the last colour and OFF are one change. Apart, red came and went.
+    expect(count(all, Simulator.bench(), false).get('B red')).toBe(2);
+    const sim = Simulator.bench({ b: da5l('C2') });
+    const apart = count([[c('DAPC', short(0), 200), c('OFF', b)]], sim, false);
+    expect(apart.get('A brightness')).toBe(1);
+  });
+
+  it('gear that is not known counts for its own light and the room, not for another light', () => {
+    const a = short(0);
+    const got = count(
+      [[c('DAPC', a, 200)], [c('DAPC', a, 201)], [c('DAPC', a, 202)]],
+      Simulator.bench(),
+      true,
+      () => [{ id: 'x', light: 'x' }],
+    );
+    expect(got.get('A brightness')).toBe(1);
+    expect(got.get('x brightness')).toBe(3);
+    expect(got.get('room brightness')).toBe(3);
+  });
+
   it('each light a group or a broadcast reaches is counted, and the room once', () => {
     const got = count([[c('DAPC', broadcast, 200)], [c('OFF', broadcast)]]);
     expect(got.get('A brightness')).toBe(2);
@@ -230,5 +344,6 @@ describe('what counts as one change', () => {
     );
     expect(got.get('room brightness')).toBe(1);
     expect(got.get('A brightness')).toBe(3);
+    expect(got.get('B brightness')).toBe(2);
   });
 });
